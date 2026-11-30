@@ -4,14 +4,11 @@ import com.typefree.ime.data.InputScheme
 import com.typefree.ime.data.SnippetEntry
 import com.typefree.ime.ime.ImeLogic
 import com.typefree.ime.ime.engine.EngineResult
-import com.typefree.ime.ime.engine.FlypyInputEngine
 import com.typefree.ime.ime.engine.InputEngine
 import com.typefree.ime.ime.engine.KeyInput
 import com.typefree.ime.ime.engine.RimeDataManager
 import com.typefree.ime.ime.engine.RimeDeploymentState
 import com.typefree.ime.ime.engine.RimeInputEngine
-import com.typefree.ime.ime.flypy.FlypyDictionary
-import com.typefree.ime.ime.flypy.FlypyEngine
 import com.typefree.rime.RimeBridge
 import com.typefree.rime.RimeCandidate
 import com.typefree.rime.RimeContextSnapshot
@@ -34,33 +31,6 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 class InputEngineContractAndRimeTest {
-
-    companion object {
-        private lateinit var sharedFlypyDict: FlypyDictionary
-
-        @JvmStatic
-        @BeforeClass
-        fun loadFlypyAssetsOnce() {
-            val dictFile = listOf(
-                File("src/main/assets/flypy_dict.tsv"),
-                File("app/src/main/assets/flypy_dict.tsv")
-            ).firstOrNull { it.exists() }
-            val dzFile = listOf(
-                File("src/main/assets/flypy_dz.tsv"),
-                File("app/src/main/assets/flypy_dz.tsv")
-            ).firstOrNull { it.exists() }
-
-            assertNotNull("Expected flypy_dict.tsv in assets", dictFile)
-            assertNotNull("Expected flypy_dz.tsv in assets", dzFile)
-
-            FileInputStream(dictFile!!).use { dictIn ->
-                FileInputStream(dzFile!!).use { dzIn ->
-                    sharedFlypyDict = FlypyDictionary.loadFromStreams(dictIn, dzIn)
-                }
-            }
-            assertTrue(sharedFlypyDict.isLoaded)
-        }
-    }
 
     /**
      * Lightweight test fake implementing [RimeSessionClient] strictly inside `src/test`
@@ -242,9 +212,7 @@ class InputEngineContractAndRimeTest {
     fun inputEngineContract_bothFlypyAndRimeHonorCoreKeystrokeSemantics() {
         val (tempRoot, _, rimeEngine) = createTempRimeSetup(InputScheme.RIME_PINYIN)
         try {
-            val flypyEngine = FlypyInputEngine(FlypyEngine(sharedFlypyDict))
             val engines: List<Pair<String, InputEngine>> = listOf(
-                "FlypyInputEngine" to flypyEngine,
                 "RimeInputEngine" to rimeEngine
             )
 
@@ -259,7 +227,7 @@ class InputEngineContractAndRimeTest {
                 assertEquals("", engine.state.value.rawCode)
 
                 // 2) Space commits 1st candidate (`空格首选上屏`)
-                val sampleCode = if (engine is FlypyInputEngine) "nh" else "nihao"
+                val sampleCode = "nihao"
                 typeChars(engine, sampleCode)
                 assertTrue("$label should have candidates for $sampleCode", engine.state.value.candidates.isNotEmpty())
                 val expectedFirst = engine.state.value.candidates.first().text
@@ -556,11 +524,6 @@ class InputEngineContractAndRimeTest {
             val ready = deployState as RimeDeploymentState.Ready
             assertEquals("极客自定义方案", ready.customSchemaName)
 
-            engine.setInputScheme(InputScheme.RIME_CUSTOM)
-            typeChars(engine, "fanzhongliyinqing")
-            assertEquals("fan'zhong'li'yin'qing", engine.state.value.preedit)
-            assertEquals("反重力引擎", engine.state.value.candidates.first().text)
-
             val longPreedit = "ni'hao'shi'jie'fan'zhong'li'yin'qing"
             val formattedRime = ImeLogic.formatPreeditDisplay(
                 preedit = longPreedit,
@@ -570,14 +533,6 @@ class InputEngineContractAndRimeTest {
             )
             assertEquals("…" + longPreedit.takeLast(18), formattedRime)
             assertTrue(formattedRime.endsWith("yin'qing"))
-
-            val formattedFlypy = ImeLogic.formatPreeditDisplay(
-                preedit = longPreedit,
-                rawCode = "uijm",
-                scheme = InputScheme.FLYPY_TABLE,
-                maxVisibleChars = 18
-            )
-            assertEquals("uijm", formattedFlypy)
         } finally {
             tempRoot.deleteRecursively()
         }

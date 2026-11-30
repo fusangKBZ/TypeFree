@@ -14,8 +14,8 @@ import com.typefree.ime.ui.AppDestinations
 import com.typefree.ime.ui.screens.KeyGestureActionKind
 import com.typefree.ime.ui.screens.KeyGestureBindingSpec
 import com.typefree.ime.ui.screens.KeyGestureConfigCodec
+import com.typefree.core.ime.enhancer.CodetableCodeDeriver
 import com.typefree.ime.ui.screens.SchemeIsolationKind
-import com.typefree.ime.ui.screens.XiaohePhraseCodeHelper
 import com.typefree.ime.ui.screens.resolveSchemeIsolationKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -64,6 +64,7 @@ class V362SettingsAndNavTest {
             secretVault = SecretVault(secretStore, cipher)
         )
         val loaded = repo.settings.value
+        assertEquals(InputScheme.RIME_PINYIN, loaded.inputScheme)
         assertFalse(loaded.englishPrefixVetoEnabled)
         assertFalse(loaded.codetableAutoEncodeEnabled)
         assertFalse(loaded.codetableFiveKeyBottomRow)
@@ -167,26 +168,22 @@ class V362SettingsAndNavTest {
     }
 
     @Test
-    fun `resolveSchemeIsolationKind strictly isolates Xiaohe, Custom Codetable, and Pinyin`() {
-        assertEquals(
-            SchemeIsolationKind.XIAOHE_YINXING,
-            resolveSchemeIsolationKind(InputScheme.FLYPY_TABLE, SchemaArchetype.FIXED_YINXING)
-        )
-        assertEquals(
-            SchemeIsolationKind.CUSTOM_CODETABLE,
-            resolveSchemeIsolationKind(InputScheme.RIME_CUSTOM, SchemaArchetype.FIXED_SHAPECODE, hasCustomSchema = true)
-        )
-        assertEquals(
-            SchemeIsolationKind.CUSTOM_CODETABLE,
-            resolveSchemeIsolationKind(InputScheme.RIME_CUSTOM, SchemaArchetype.PUSH_TOPUP_CODE, hasCustomSchema = true)
-        )
+    fun `resolveSchemeIsolationKind maps all kept Pinyin, T9, and Shuangpin schemes to PINYIN_OR_DOUBLE_PINYIN`() {
         assertEquals(
             SchemeIsolationKind.PINYIN_OR_DOUBLE_PINYIN,
             resolveSchemeIsolationKind(InputScheme.RIME_PINYIN, SchemaArchetype.SENTENCE_PINYIN)
         )
         assertEquals(
             SchemeIsolationKind.PINYIN_OR_DOUBLE_PINYIN,
+            resolveSchemeIsolationKind(InputScheme.RIME_T9_PINYIN, SchemaArchetype.SENTENCE_PINYIN)
+        )
+        assertEquals(
+            SchemeIsolationKind.PINYIN_OR_DOUBLE_PINYIN,
             resolveSchemeIsolationKind(InputScheme.RIME_DOUBLE_PINYIN_FLYPY, SchemaArchetype.SENTENCE_PINYIN)
+        )
+        assertEquals(
+            SchemeIsolationKind.PINYIN_OR_DOUBLE_PINYIN,
+            resolveSchemeIsolationKind(InputScheme.RIME_DOUBLE_PINYIN_FLYPY_14, SchemaArchetype.SENTENCE_PINYIN)
         )
     }
 
@@ -237,15 +234,15 @@ class V362SettingsAndNavTest {
         )
 
         // 2 chars: AaAbBaBb -> ul + pb = ulpb
-        assertEquals("ulpb", XiaohePhraseCodeHelper.deriveXiaohe4Code("双拼", reverseMap))
+        assertEquals("ulpb", CodetableCodeDeriver.deriveXiaohe4Code("双拼", reverseMap))
         // 3 chars: AaBaCaCb -> x + h + yb = xhyb
-        assertEquals("xhyb", XiaohePhraseCodeHelper.deriveXiaohe4Code("小鹤音", reverseMap))
+        assertEquals("xhyb", CodetableCodeDeriver.deriveXiaohe4Code("小鹤音", reverseMap))
         // 4 chars: AaBaCaZa -> x + h + y + x = xhyx
-        assertEquals("xhyx", XiaohePhraseCodeHelper.deriveXiaohe4Code("小鹤音形", reverseMap))
+        assertEquals("xhyx", CodetableCodeDeriver.deriveXiaohe4Code("小鹤音形", reverseMap))
         // 5 chars: AaBaCaZa -> s/u + p + u + f -> upuf (first3 + last1: 双拼输入法 -> u + p + u + f)
-        assertEquals("upuf", XiaohePhraseCodeHelper.deriveXiaohe4Code("双拼输入法", reverseMap))
+        assertEquals("upuf", CodetableCodeDeriver.deriveXiaohe4Code("双拼输入法", reverseMap))
         // Non-Hanzi or single char -> null
-        assertNull(XiaohePhraseCodeHelper.deriveXiaohe4Code("双", reverseMap))
-        assertNull(XiaohePhraseCodeHelper.deriveXiaohe4Code("TypeFree", reverseMap))
+        assertNull(CodetableCodeDeriver.deriveXiaohe4Code("双", reverseMap))
+        assertNull(CodetableCodeDeriver.deriveXiaohe4Code("TypeFree", reverseMap))
     }
 }

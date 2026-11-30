@@ -151,7 +151,7 @@ data class ImeUiState(
     val lockedSyllables: List<String> = emptyList(),
     val activeSyllable: String = "",
     val hasMoreCandidates: Boolean = false,
-    val activeInputScheme: InputScheme = InputScheme.FLYPY_TABLE,
+    val activeInputScheme: InputScheme = InputScheme.RIME_PINYIN,
     val codetableEnhancerActive: Boolean = false,
     val singleCharModeEnabled: Boolean = false,
     val pinnedWordsForCurrentCode: Set<String> = emptySet(),

@@ -357,12 +357,12 @@ object SchemeStatsKeys {
 
     fun displayNameForKey(key: String): String {
         return when (key) {
-            InputScheme.FLYPY_TABLE.name -> "小鹤音形"
+            "FLYPY_TABLE" -> "小鹤音形（旧）"
             InputScheme.RIME_PINYIN.name -> "雾凇全拼"
             InputScheme.RIME_T9_PINYIN.name -> "九键拼音"
             InputScheme.RIME_DOUBLE_PINYIN_FLYPY.name -> "小鹤双拼"
             InputScheme.RIME_DOUBLE_PINYIN_FLYPY_14.name -> "小鹤14键"
-            InputScheme.RIME_CUSTOM.name -> "自定义码表"
+            "RIME_CUSTOM" -> "自定义码表（旧）"
             ENGLISH_DIRECT -> "英文直输"
             else -> key
         }

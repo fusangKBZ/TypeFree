@@ -231,10 +231,7 @@ object QwertySecondaryKeyMap {
         isComposing: Boolean,
         isChineseMode: Boolean = true
     ): Boolean {
-        return symbol == "`" &&
-            inputScheme == InputScheme.FLYPY_TABLE &&
-            isChineseMode &&
-            isComposing
+        return false
     }
 }
 
@@ -276,7 +273,7 @@ private val KEY_BOTTOM_RIM = 1.25.dp
 fun BuiltInQwertyKeyboard(
     enterActionInfo: EnterActionInfo,
     isFlypyChineseMode: Boolean,
-    activeInputScheme: InputScheme = InputScheme.FLYPY_TABLE,
+    activeInputScheme: InputScheme = InputScheme.RIME_PINYIN,
     flypyComposingCode: String,
     flypyCandidateCount: Int,
     commaPeriodQuickSelect: Boolean,
@@ -1286,7 +1283,7 @@ private fun QwertyCharKey(
 @Composable
 private fun QwertySpaceBarKey(
     isFlypyChineseMode: Boolean,
-    activeInputScheme: InputScheme = InputScheme.FLYPY_TABLE,
+    activeInputScheme: InputScheme = InputScheme.RIME_PINYIN,
     hasComposing: Boolean,
     verticalCellPad: Dp = KEY_CELL_VPAD_5ROW,
     isVoiceRecording: Boolean = false,

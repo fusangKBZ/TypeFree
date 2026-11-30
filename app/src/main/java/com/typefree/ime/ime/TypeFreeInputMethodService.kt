@@ -34,7 +34,6 @@ import com.typefree.ime.data.VoiceIntentMode
 import com.typefree.ime.data.stats.SchemeStatsKeys
 import com.typefree.core.ime.coordinator.DirectCommandType
 import com.typefree.ime.commit.AndroidCommitExecutor
-import com.typefree.ime.ime.engine.CodetableEnhancedInputEngine
 import com.typefree.ime.ime.engine.RimeDeploymentState
 import com.typefree.ime.ime.clipboard.ClipboardFilterTab
 import com.typefree.ime.network.AiPipelineEngine
@@ -124,28 +123,10 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
                 activeLiftLevel = initialSettings.keyboardLiftLevel
             )
         }
-        TypeFreeApp.instance.ensureFlypyDictionaryLoaded()
         typingController.rimeInputEngine = TypeFreeApp.instance.rimeInputEngine
-        typingController.enhancedSchemePredicate = { scheme ->
-            TypeFreeApp.instance.rimeDataManager.isSchemeHandledByEnhancedEngine(scheme)
-        }
         typingController.onUndoRequested = { performUndo() }
-        typingController.reverseLookupMapProvider = {
-            TypeFreeApp.instance.rimeDataManager.activeReverseLookupMap
-        }
-        typingController.onSaveUserPhrase = { word, code ->
-            saveUserPhraseAsync(word, code)
-        }
         typingController.isRimeReady = TypeFreeApp.instance.rimeDataManager.isReady
-        bindCodetableEnhancedEngineIfAvailable()
         TypeFreeApp.instance.ensureRimeDeployed()
-        serviceScope.launch {
-            TypeFreeApp.instance.flypyDictionary.collect { dict ->
-                if (dict.isLoaded) {
-                    typingController.updateFlypyDictionary(dict)
-                }
-            }
-        }
         serviceScope.launch(Dispatchers.IO) {
             runCatching {
                 typingController.staticPredictor.loadFromContextIfAvailable(applicationContext)
@@ -158,13 +139,7 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
                 if (ready) {
                     val activeScheme = repository.settings.value.inputScheme
                     val dm = TypeFreeApp.instance.rimeDataManager
-                    if (dm.isSchemeHandledByEnhancedEngine(activeScheme)) {
-                        dm.activateEnhancedSchemeSync(activeScheme)
-                    }
-                    bindCodetableEnhancedEngineIfAvailable()
-                    if (!dm.isSchemeHandledByEnhancedEngine(activeScheme)) {
-                        TypeFreeApp.instance.rimeInputEngine.setInputScheme(activeScheme)
-                    }
+                    TypeFreeApp.instance.rimeInputEngine.setInputScheme(activeScheme)
                     typingController.setFixedCandidateOrder(repository.settings.value.fixedCandidateOrder)
                     typingController.setIncognitoMode(_imeState.value.isIncognitoMode)
                     serviceScope.launch(Dispatchers.IO) {
@@ -176,9 +151,9 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
                 _imeState.update { prev ->
                     prev.copy(
                         isRimeDeploying = prev.activeInputScheme.usesRime && !ready,
-                        codetableEnhancerActive = typingController.activeEngine is CodetableEnhancedInputEngine,
-                        singleCharModeEnabled = typingController.codetableEnhancedEngine?.singleCharModeEnabled ?: false,
-                        pinnedWordsForCurrentCode = typingController.codetableEnhancedEngine?.currentPinnedWordsForBuffer().orEmpty()
+                        codetableEnhancerActive = false,
+                        singleCharModeEnabled = false,
+                        pinnedWordsForCurrentCode = emptySet()
                     )
                 }
                 if (ready && typingController.isComposing) {
@@ -192,13 +167,6 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
                 if (version != lastVersion) {
                     lastVersion = version
                     val dm = TypeFreeApp.instance.rimeDataManager
-                    bindCodetableEnhancedEngineIfAvailable()
-                    typingController.codetableEnhancedEngine?.let { eng ->
-                        eng.reloadUserDictWordsCache()
-                        eng.reloadShadowRules()
-                        applyCodetableV362Settings(eng, repository.settings.value)
-                    }
-                    syncCodetableUiFlags()
                     serviceScope.launch(Dispatchers.IO) {
                         runCatching {
                             typingController.staticPredictor.reloadFromRimeSharedDir(dm.sharedDir)
@@ -211,29 +179,10 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
             var lastFlypySetting: Boolean? = null
             var lastScheme = initialSettings.inputScheme
             repository.settings.collect { currentSettings ->
-                val dm = TypeFreeApp.instance.rimeDataManager
                 val schemeChanged = lastScheme != currentSettings.inputScheme
                 TypeFreeApp.instance.rimeInputEngine.setInputScheme(currentSettings.inputScheme)
-                if (dm.isReady && dm.isSchemeHandledByEnhancedEngine(currentSettings.inputScheme)) {
-                    val expectedSchemaId = if (currentSettings.inputScheme == InputScheme.FLYPY_TABLE) {
-                        "flypy"
-                    } else {
-                        dm.resolveCustomSchemaId()
-                    }
-                    val needsActivation = schemeChanged ||
-                        typingController.codetableEnhancedEngine == null ||
-                        dm.rimeBridge.activeSchemaId != expectedSchemaId ||
-                        typingController.codetableEnhancedEngine?.activeProfile?.schemaId != expectedSchemaId
-                    if (needsActivation) {
-                        dm.activateEnhancedSchemeSync(currentSettings.inputScheme)
-                        bindCodetableEnhancedEngineIfAvailable()
-                    }
-                }
                 typingController.updateSnippets(currentSettings.snippets)
                 typingController.setFixedCandidateOrder(currentSettings.fixedCandidateOrder)
-                typingController.codetableEnhancedEngine?.let { eng ->
-                    applyCodetableV362Settings(eng, currentSettings)
-                }
                 if (schemeChanged) {
                     lastScheme = currentSettings.inputScheme
                     typingController.resetComposing()
@@ -247,9 +196,9 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
                 _imeState.update {
                     it.copy(
                         activeInputScheme = currentSettings.inputScheme,
-                        codetableEnhancerActive = typingController.activeEngine is CodetableEnhancedInputEngine,
-                        singleCharModeEnabled = typingController.codetableEnhancedEngine?.singleCharModeEnabled ?: false,
-                        pinnedWordsForCurrentCode = typingController.codetableEnhancedEngine?.currentPinnedWordsForBuffer().orEmpty(),
+                        codetableEnhancerActive = false,
+                        singleCharModeEnabled = false,
+                        pinnedWordsForCurrentCode = emptySet(),
                         isRimeDeploying = currentSettings.inputScheme.usesRime && !typingController.isRimeReady,
                         activeHeightLevel = currentSettings.keyboardHeightLevel,
                         activeHeightMode = currentSettings.keyboardHeightMode,
@@ -352,11 +301,6 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
             }
         }
         syncEditorMetadata(info, restarting)
-        typingController.codetableEnhancedEngine?.let { eng ->
-            eng.reloadShadowRules()
-            eng.reloadUserDictWordsCache()
-        }
-        syncCodetableUiFlags()
         syncSystemClipboardIfNeeded(allowFreshBanner = true)
         syncCurrentEditorText()
         voiceController.warmVoiceConnectionsInBackground()
@@ -516,9 +460,6 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
                 isFlypyCandidateSheetExpanded = if (!restarting) false else prev.isFlypyCandidateSheetExpanded,
                 undoSnapshot = if (!restarting) null else prev.undoSnapshot
             )
-        }
-        if (shouldEnsureFlypyDict) {
-            TypeFreeApp.instance.ensureFlypyDictionaryLoaded()
         }
         if (!restarting) {
             typingController.englishSmartTyper.resetSession()
@@ -884,9 +825,6 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
         if (prevMode == targetMode && !_imeState.value.isClipboardOpen && !_imeState.value.isToolPanelOpen) return
 
         performKeyFeedback(strong = false)
-        if (targetMode == KeyboardTabMode.QWERTY && !typingController.isDictionaryLoaded) {
-            TypeFreeApp.instance.ensureFlypyDictionaryLoaded()
-        }
 
         if (prevMode == KeyboardTabMode.QWERTY && targetMode != KeyboardTabMode.QWERTY) {
             typingController.resetComposing()
@@ -1752,212 +1690,13 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
         voiceController.openJevCopilotPanel()
     }
 
-    private fun applyCodetableV362Settings(
-        eng: CodetableEnhancedInputEngine,
-        settings: com.typefree.ime.data.AppSettings
-    ) {
-        eng.setXiaoheDirectCommandsEnabled(settings.xiaoheDirectCommandsEnabled)
-        eng.setXiaoheReverseSplitEnabled(settings.xiaoheReverseSplitEnabled)
-        eng.setXiaoheNaturalContinuationEnabled(settings.xiaoheNaturalContinuationEnabled)
-        eng.setXiaoheNaturalContinuationLimit(settings.xiaoheNaturalContinuationLimit)
-        eng.setPhraseSuggestionL2Enabled(settings.phraseSuggestionL2Enabled)
-    }
+    private fun pinCandidateFromBar(@Suppress("UNUSED_PARAMETER") word: String) = Unit
 
-    private fun saveUserPhraseAsync(word: String, code: String) {
-        val cleanWord = word.trim()
-        val cleanCode = code.trim().lowercase()
-        if (cleanWord.isEmpty() || cleanCode.isEmpty()) return
-        serviceScope.launch(Dispatchers.IO) {
-            val dm = TypeFreeApp.instance.rimeDataManager
-            val schemaId = dm.activeSchemaProfile.schemaId.ifBlank { "flypy" }
-            val result = runCatching {
-                dm.getUserPhraseEditor(schemaId).addPhrase(cleanWord, cleanCode, isTopPinned = false)
-                val sharedUserFile = File(dm.sharedDir, "${schemaId}_user.txt")
-                if (sharedUserFile.isFile) {
-                    runCatching {
-                        dm.userDir.mkdirs()
-                        sharedUserFile.copyTo(File(dm.userDir, "${schemaId}_user.txt"), overwrite = true)
-                    }
-                }
-                dm.reloadActiveEnhancedSchemaSync(schemaId)
-            }
-            withContext(Dispatchers.Main) {
-                if (result.isSuccess) {
-                    typingController.codetableEnhancedEngine?.reloadUserDictWordsCache(schemaId)
-                    showQuickActionToast("✓ 已存入个人词：$cleanWord · $cleanCode")
-                } else {
-                    showQuickActionToast("保存个人词失败：${result.exceptionOrNull()?.message ?: "未知错误"}")
-                }
-            }
-        }
-    }
+    private fun unpinCandidateFromBar(@Suppress("UNUSED_PARAMETER") word: String) = Unit
 
-    private fun bindCodetableEnhancedEngineIfAvailable() {
-        val dm = TypeFreeApp.instance.rimeDataManager
-        if (!dm.hasXiaoheSchemaInstalled() && !dm.hasCustomSchemaImported()) return
+    private fun blockCandidateFromBar(@Suppress("UNUSED_PARAMETER") word: String) = Unit
 
-        val latestSettings = repository.settings.value
-        val existing = typingController.codetableEnhancedEngine
-        if (existing != null) {
-            existing.refreshFromMetadata(
-                profile = dm.activeSchemaProfile,
-                symbolTrie = dm.activeSymbolTrie,
-                briefIndex = dm.activeBriefIndex,
-                reverseLookupMap = dm.activeReverseLookupMap,
-                liveContinuationWordFrequencyLookup = dm.activeLiveWordFrequencyLookup
-            )
-            applyCodetableV362Settings(existing, latestSettings)
-            existing.updateSnippets(latestSettings.snippets)
-            syncCodetableUiFlags()
-            return
-        }
-
-        val executor = AndroidCommitExecutor.fromInputConnection(
-            inputConnectionProvider = { currentInputConnection() },
-            onCopyClipboard = { code, toast ->
-                copyTextToClipboard(code)
-                showQuickActionToast(toast)
-            },
-            onDirectCommand = { cmd ->
-                when (cmd) {
-                    DirectCommandType.OPEN_JEV_COPILOT ->
-                        openJevCopilotFromCommand()
-                    DirectCommandType.TOGGLE_FULL_CODE_DICT -> {
-                        val next = typingController.codetableEnhancedEngine
-                            ?.subDictToggleManager
-                            ?.toggleFullCodeDict(dm.activeSchemaProfile.schemaId) ?: false
-                        showQuickActionToast(if (next) "✓ 全码字词库已开启 (oqm)" else "✓ 全码字词库已关闭 (oqm)")
-                    }
-                    DirectCommandType.TOGGLE_ASCII_PUNCT -> {
-                        val next = !dm.rimeBridge.getOption("ascii_punct")
-                        dm.rimeBridge.setOption("ascii_punct", next)
-                        showQuickActionToast(if (next) "英文标点 (.)" else "中文标点 (。)")
-                    }
-                    DirectCommandType.TOGGLE_SIMPLIFICATION -> {
-                        val next = !dm.rimeBridge.getOption("simplification")
-                        dm.rimeBridge.setOption("simplification", next)
-                        showQuickActionToast(if (next) "繁體中文模式" else "简体中文模式")
-                    }
-                    DirectCommandType.TOGGLE_SINGLE_CHAR_MODE -> {
-                        val enabled = typingController.codetableEnhancedEngine?.singleCharModeEnabled ?: false
-                        _imeState.update { it.copy(singleCharModeEnabled = enabled) }
-                        showQuickActionToast(if (enabled) "✓ 单字模式已开启 (odz)" else "✓ 单字模式已关闭 (odz)")
-                    }
-                }
-            },
-            onAutoLearnEligibleCommit = { recordManualEditTouch() },
-            onTextCommitted = { committedText, allowAutoLearn ->
-                onEnhancedEngineCommitted(committedText, allowAutoLearn)
-            },
-            onUndoExecuted = {
-                onEnhancedEngineUndo()
-            }
-        )
-        androidCommitExecutor = executor
-        val created = CodetableEnhancedInputEngine(
-            rimeClient = dm.rimeBridge,
-            initialProfile = dm.activeSchemaProfile,
-            symbolTrie = dm.activeSymbolTrie,
-            briefIndex = dm.activeBriefIndex,
-            reverseLookupMap = dm.activeReverseLookupMap,
-            schemaDir = dm.sharedDir,
-            clipboardReader = { readSystemClipboardText() },
-            commitExecutor = executor,
-            onToast = { msg -> showQuickActionToast(msg) },
-            onOpenJevCopilot = { openJevCopilotFromCommand() },
-            onAsyncReloadSchema = { schemaId ->
-                serviceScope.launch(Dispatchers.IO) {
-                    dm.rimeBridge.deploy(schemaId)
-                    withContext(Dispatchers.Main) {
-                        typingController.codetableEnhancedEngine?.let { eng ->
-                            if (typingController.activeEngine === eng) {
-                                eng.coordinator.updateProfile(eng.activeProfile)
-                                val s = repository.settings.value
-                                applyCodetableV362Settings(eng, s)
-                                eng.setIncognitoMode(_imeState.value.isIncognitoMode)
-                                eng.setFixedCandidateOrder(s.fixedCandidateOrder)
-                            }
-                        }
-                    }
-                }
-            },
-            isActiveEnginePredicate = {
-                typingController.activeEngine === typingController.codetableEnhancedEngine
-            },
-            isIncognitoPredicate = {
-                _imeState.value.isIncognitoMode ||
-                    ImeLogic.isPasswordEditorInputType(_imeState.value.currentInputType)
-            },
-            onSingleCharModeChanged = { enabled ->
-                _imeState.update { it.copy(singleCharModeEnabled = enabled) }
-            },
-            onPhraseSuggestion = { suggestion ->
-                typingController.onL2PhraseSuggestion(suggestion)
-            },
-            onUiStateSynced = { _, singleCharEnabled, pinnedWords ->
-                _imeState.update {
-                    it.copy(
-                        codetableEnhancerActive = typingController.activeEngine is CodetableEnhancedInputEngine,
-                        singleCharModeEnabled = singleCharEnabled,
-                        pinnedWordsForCurrentCode = pinnedWords
-                    )
-                }
-            },
-            naturalContinuationLimit = latestSettings.xiaoheNaturalContinuationLimit,
-            liveContinuationWordFrequencyLookup = dm.activeLiveWordFrequencyLookup
-        )
-        applyCodetableV362Settings(created, latestSettings)
-        created.updateSnippets(latestSettings.snippets)
-        typingController.codetableEnhancedEngine = created
-        syncCodetableUiFlags()
-    }
-
-    private fun syncCodetableUiFlags() {
-        val eng = typingController.codetableEnhancedEngine
-        _imeState.update {
-            it.copy(
-                codetableEnhancerActive = typingController.activeEngine is CodetableEnhancedInputEngine,
-                singleCharModeEnabled = eng?.singleCharModeEnabled ?: false,
-                pinnedWordsForCurrentCode = eng?.currentPinnedWordsForBuffer().orEmpty()
-            )
-        }
-    }
-
-    private fun pinCandidateFromBar(word: String) {
-        val eng = typingController.codetableEnhancedEngine ?: return
-        performKeyFeedback(strong = false)
-        eng.pinCandidate(word)
-        typingController.syncEngineStateToUi()
-        syncCodetableUiFlags()
-        showQuickActionToast("📌 已置顶首选「$word」")
-    }
-
-    private fun unpinCandidateFromBar(word: String) {
-        val eng = typingController.codetableEnhancedEngine ?: return
-        performKeyFeedback(strong = false)
-        eng.unpinCandidate(word)
-        typingController.syncEngineStateToUi()
-        syncCodetableUiFlags()
-        showQuickActionToast("已取消置顶「$word」")
-    }
-
-    private fun blockCandidateFromBar(word: String) {
-        val eng = typingController.codetableEnhancedEngine ?: return
-        performKeyFeedback(strong = true)
-        eng.blockCandidate(word)
-        typingController.syncEngineStateToUi()
-        syncCodetableUiFlags()
-        showQuickActionToast("已屏蔽「$word」")
-    }
-
-    private fun toggleSingleCharMode() {
-        val eng = typingController.codetableEnhancedEngine ?: return
-        performKeyFeedback(strong = false)
-        val next = eng.toggleSingleCharMode()
-        typingController.syncEngineStateToUi()
-        syncCodetableUiFlags()
-        showQuickActionToast(if (next) "✓ 单字模式已开启" else "✓ 单字模式已关闭")
-    }
+    private fun toggleSingleCharMode() = Unit
 
     private fun onEnhancedEngineCommitted(committedText: String, @Suppress("UNUSED_PARAMETER") allowAutoLearn: Boolean) {
         if (committedText.isNotEmpty()) {

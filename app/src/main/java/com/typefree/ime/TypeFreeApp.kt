@@ -7,7 +7,6 @@ import com.typefree.ime.data.AppRepository
 import com.typefree.ime.ime.engine.RimeDataManager
 import com.typefree.ime.ime.engine.RimeDeploymentState
 import com.typefree.ime.ime.engine.RimeInputEngine
-import com.typefree.ime.ime.flypy.FlypyDictionary
 import com.typefree.ime.localai.LocalAiProcessInit
 import com.typefree.ime.localai.LocalAiServiceClient
 import com.typefree.ime.localai.LocalInferenceEngineBootstrap
@@ -44,10 +43,7 @@ class TypeFreeApp : Application() {
         private set
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val flypyLoading = AtomicBoolean(false)
     private val rimeDeploying = AtomicBoolean(false)
-    private val _flypyDictionary = MutableStateFlow(FlypyDictionary.empty())
-    val flypyDictionary: StateFlow<FlypyDictionary> = _flypyDictionary.asStateFlow()
 
     override fun onCreate() {
         super.onCreate()
@@ -70,13 +66,10 @@ class TypeFreeApp : Application() {
         rimeDataManager = RimeDataManager(this)
         rimeInputEngine = RimeInputEngine(
             rimeBridge = rimeDataManager.rimeBridge,
-            initialScheme = repository.settings.value.inputScheme,
-            externalEnhancedSchemePredicate = { rimeDataManager.isSchemeHandledByEnhancedEngine(it) },
-            customSchemaIdProvider = { rimeDataManager.resolveCustomSchemaId() }
+            initialScheme = repository.settings.value.inputScheme
         )
         rimeInputEngine.setFixedCandidateOrder(repository.settings.value.fixedCandidateOrder)
         TypeFreeBubbleController.syncBubbleService(this)
-        ensureFlypyDictionaryLoaded()
         ensureRimeDeployed()
     }
 
@@ -88,9 +81,6 @@ class TypeFreeApp : Application() {
                 val initialScheme = repository.settings.value.inputScheme
                 val state = rimeDataManager.deployDefaultSync(initialScheme)
                 val latestScheme = repository.settings.value.inputScheme
-                if (rimeDataManager.isSchemeHandledByEnhancedEngine(latestScheme)) {
-                    rimeDataManager.activateEnhancedSchemeSync(latestScheme)
-                }
                 rimeInputEngine.setInputScheme(latestScheme)
                 rimeInputEngine.setFixedCandidateOrder(repository.settings.value.fixedCandidateOrder)
                 if (state is RimeDeploymentState.Ready) {
@@ -103,40 +93,6 @@ class TypeFreeApp : Application() {
                 Log.e("TypeFreeRime", "Failed to deploy Rime in background", e)
             } finally {
                 rimeDeploying.set(false)
-            }
-        }
-    }
-
-    fun ensureFlypyDictionaryLoaded() {
-        if (_flypyDictionary.value.isLoaded) return
-        if (!flypyLoading.compareAndSet(false, true)) return
-        appScope.launch {
-            try {
-                val loaded = FlypyDictionary.load(this@TypeFreeApp)
-                _flypyDictionary.value = loaded
-                Log.i(
-                    "TypeFreeFlypy",
-                    "Loaded Flypy dictionary: codes=${loaded.codeCount}, dz=${loaded.reverseCharCount}, isCustom=${FlypyDictionary.isCustomDictionaryActive(this@TypeFreeApp)}"
-                )
-            } catch (e: Exception) {
-                Log.e("TypeFreeFlypy", "Failed to load Flypy dictionary", e)
-            } finally {
-                flypyLoading.set(false)
-            }
-        }
-    }
-
-    fun reloadFlypyDictionary() {
-        appScope.launch {
-            try {
-                val loaded = FlypyDictionary.load(this@TypeFreeApp)
-                _flypyDictionary.value = loaded
-                Log.i(
-                    "TypeFreeFlypy",
-                    "Reloaded Flypy dictionary: codes=${loaded.codeCount}, isCustom=${FlypyDictionary.isCustomDictionaryActive(this@TypeFreeApp)}"
-                )
-            } catch (e: Exception) {
-                Log.e("TypeFreeFlypy", "Failed to reload Flypy dictionary", e)
             }
         }
     }

@@ -8,7 +8,6 @@ schema_list:
   - schema: t9
   - schema: double_pinyin_flypy
   - schema: double_pinyin_flypy_14
-  - schema: flypy
 
 switcher:
   caption: "〔方案选单〕"

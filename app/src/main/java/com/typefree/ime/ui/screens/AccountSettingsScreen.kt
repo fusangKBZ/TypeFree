@@ -927,8 +927,7 @@ private fun AppearanceAndPreferencesPane(
                             InputScheme.RIME_PINYIN to "全拼",
                             InputScheme.RIME_T9_PINYIN to "九键拼音",
                             InputScheme.RIME_DOUBLE_PINYIN_FLYPY to "小鹤双拼",
-                            InputScheme.RIME_DOUBLE_PINYIN_FLYPY_14 to "小鹤14键",
-                            InputScheme.FLYPY_TABLE to "小鹤音形"
+                            InputScheme.RIME_DOUBLE_PINYIN_FLYPY_14 to "小鹤14键"
                         )
                     }
                     FlowRow(
@@ -996,21 +995,6 @@ private fun AppearanceAndPreferencesPane(
                         repository.updateSettings { it.copy(flypyEnabled = enabled) }
                     }
                 )
-
-                AnimatedVisibility(visible = settings.inputScheme == InputScheme.FLYPY_TABLE) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f))
-
-                        PreferenceSwitchRow(
-                            title = "候选状态下「, / .」快捷选第 2 / 第 3 候选",
-                            subtitle = "有重码时底排「,」上屏次选、「.」上屏三选；关闭则用逗号/句号顶字上屏",
-                            checked = settings.flypyCommaPeriodQuickSelect,
-                            onCheckedChange = { enabled ->
-                                repository.updateSettings { it.copy(flypyCommaPeriodQuickSelect = enabled) }
-                            }
-                        )
-                    }
-                }
             }
         }
 

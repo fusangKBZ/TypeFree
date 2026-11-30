@@ -157,11 +157,7 @@ fun KeyboardScreen(
     val isInSubPanel = uiState.tabMode == KeyboardTabMode.VOICE && resolvedSubPanel != VoiceSubPanel.NONE
     val isActiveQwertyGrid = !uiState.isClipboardOpen && !uiState.isEmojiOpen && !uiState.isToolPanelOpen &&
         !isInSubPanel && !uiState.isArcTranslateActive && uiState.tabMode == KeyboardTabMode.QWERTY
-    val fiveKeyBottomRowActive = settings.codetableFiveKeyBottomRow && (
-        uiState.activeInputScheme == InputScheme.FLYPY_TABLE ||
-            uiState.activeInputScheme == InputScheme.RIME_CUSTOM ||
-            uiState.codetableEnhancerActive
-        )
+    val fiveKeyBottomRowActive = false
     val effectiveKeyGestureProfile = remember(settings.customKeyGesturesJson, uiState.isFlypyChineseMode, settings.qwertyShowNumberRow) {
         KeyGestureConfig.fromJson(
             json = settings.customKeyGesturesJson,

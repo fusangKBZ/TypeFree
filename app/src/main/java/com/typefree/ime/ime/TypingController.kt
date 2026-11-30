@@ -20,12 +20,10 @@ import com.typefree.ime.data.SnippetMatcher
 import com.typefree.ime.data.stats.SchemeStatsKeys
 import com.typefree.ime.data.stats.TokenFeatureKeys
 import com.typefree.ime.i18n.AppStrings
-import com.typefree.ime.ime.engine.CodetableEnhancedInputEngine
 import com.typefree.ime.ime.engine.EngineResult
-import com.typefree.ime.ime.engine.FlypyInputEngine
 import com.typefree.ime.ime.engine.InputEngine
 import com.typefree.ime.ime.engine.KeyInput
-import com.typefree.ime.ime.flypy.FlypyDictionary
+import com.typefree.ime.ime.engine.RimeInputEngine
 import com.typefree.ime.ime.predict.AiSentenceCompleter
 import com.typefree.ime.ime.predict.EnglishWordSuggester
 import com.typefree.ime.ime.predict.PassiveCalculatorHelper
@@ -87,7 +85,7 @@ interface ImeHostCallbacks {
  */
 class TypingController(
     private val host: ImeHostCallbacks,
-    val flypyInputEngine: FlypyInputEngine = FlypyInputEngine(),
+    private val defaultRimeEngine: RimeInputEngine = RimeInputEngine(),
     val predictionStore: PredictionStore = PredictionStore.fromContextOrInMemory { host as? Context },
     val staticPredictor: StaticPredictor = StaticPredictor(),
     aiSentenceCompleter: AiSentenceCompleter? = null,
@@ -102,22 +100,6 @@ class TypingController(
             field = value
             value?.setIncognitoMode(isIncognitoMode)
         }
-
-    var codetableEnhancedEngine: CodetableEnhancedInputEngine? = null
-        set(value) {
-            field = value
-            value?.isActiveEnginePredicate = { activeEngine === value }
-            if (value != null && activeEngine === value) {
-                value.setIncognitoMode(isIncognitoMode)
-                value.setFixedCandidateOrder(safeSettings().fixedCandidateOrder)
-            }
-            value?.updateSnippets(safeSettings().snippets)
-        }
-
-    var enhancedSchemePredicate: (InputScheme) -> Boolean = { scheme ->
-        (scheme == InputScheme.FLYPY_TABLE && codetableEnhancedEngine?.activeProfile?.schemaId == "flypy") ||
-            scheme == InputScheme.RIME_CUSTOM
-    }
 
     var isRimeReady: Boolean = false
 
@@ -179,44 +161,20 @@ class TypingController(
     }
 
     val activeEngine: InputEngine
-        get() {
-            val scheme = safeSettings().inputScheme
-            val enhanced = codetableEnhancedEngine
-            if (enhanced != null && isRimeReady && enhancedSchemePredicate(scheme)) {
-                return enhanced
-            }
-            val rime = rimeInputEngine
-            return if (scheme.usesRime && isRimeReady && rime != null) {
-                rime
-            } else {
-                flypyInputEngine
-            }
-        }
+        get() = rimeInputEngine ?: defaultRimeEngine
 
     val activeAllowsAutoLearn: Boolean
-        get() {
-            val eng = activeEngine
-            if (eng is CodetableEnhancedInputEngine) {
-                return eng.activeProfile.allowAutoLearn
-            }
-            return safeSettings().inputScheme != InputScheme.FLYPY_TABLE
-        }
+        get() = true
 
     val isDictionaryLoaded: Boolean
-        get() = flypyInputEngine.dictionary.isLoaded
+        get() = isRimeReady
 
     val isComposing: Boolean
         get() = activeEngine.state.value.isComposing
 
-    fun updateFlypyDictionary(dict: FlypyDictionary) {
-        flypyInputEngine.updateDictionary(dict)
-        syncEngineStateToUi()
-    }
-
     fun updateSnippets(snippets: List<SnippetEntry>) {
-        flypyInputEngine.updateSnippets(snippets)
+        defaultRimeEngine.updateSnippets(snippets)
         rimeInputEngine?.updateSnippets(snippets)
-        codetableEnhancedEngine?.updateSnippets(snippets)
         if (isComposing) {
             syncEngineStateToUi()
         }
@@ -224,22 +182,19 @@ class TypingController(
 
     fun setIncognitoMode(incognito: Boolean) {
         isIncognitoMode = incognito
-        flypyInputEngine.setIncognitoMode(incognito)
+        defaultRimeEngine.setIncognitoMode(incognito)
         rimeInputEngine?.setIncognitoMode(incognito)
-        codetableEnhancedEngine?.setIncognitoMode(incognito)
         predictionCoordinator.setIncognitoMode(incognito)
     }
 
     fun setFixedCandidateOrder(fixedOrder: Boolean?) {
-        flypyInputEngine.setFixedCandidateOrder(fixedOrder)
+        defaultRimeEngine.setFixedCandidateOrder(fixedOrder)
         rimeInputEngine?.setFixedCandidateOrder(fixedOrder)
-        codetableEnhancedEngine?.setFixedCandidateOrder(fixedOrder)
     }
 
     fun resetComposing() {
-        flypyInputEngine.clear()
+        defaultRimeEngine.clear()
         rimeInputEngine?.clear()
-        codetableEnhancedEngine?.clear()
         englishSmartTyper.resetSession()
         predictionCoordinator.onPanelSwitched()
         syncEngineStateToUi()
@@ -259,9 +214,8 @@ class TypingController(
         if (text.isNotBlank()) {
             lastCommittedForRepeat = text
             lastCommitDuringDispatch = text
-            flypyInputEngine.recordExternalCommit(text)
+            defaultRimeEngine.recordExternalCommit(text)
             rimeInputEngine?.recordExternalCommit(text)
-            codetableEnhancedEngine?.recordExternalCommit(text)
         }
     }
 
@@ -406,12 +360,7 @@ class TypingController(
         }
     }
 
-    fun stepOrqDate(deltaDays: Int) {
-        val eng = codetableEnhancedEngine ?: return
-        host.performKeyFeedback(strong = false)
-        eng.adjustOrqDateOffset(deltaDays)
-        syncEngineStateToUi()
-    }
+    fun stepOrqDate(deltaDays: Int) = Unit
 
     fun handleKeyGesture(binding: KeyGestureBinding) {
         if (!binding.isEnabled) return
@@ -441,9 +390,7 @@ class TypingController(
         if (isComposing) {
             flushFlypyComposing()
         }
-        val last = codetableEnhancedEngine?.coordinator?.lastCommittedPreview?.ifEmpty { null }
-            ?: lastCommittedForRepeat.ifEmpty { null }
-            ?: flypyInputEngine.delegate.lastCommittedText.ifEmpty { null }
+        val last = lastCommittedForRepeat.ifEmpty { null }
             ?: return
         host.commitDirectText(
             text = last,
@@ -739,8 +686,6 @@ class TypingController(
                     recordedPhraseCode = null
                 )
             }
-            codetableEnhancedEngine?.addRuntimeUserPhrase(word, code)
-            codetableEnhancedEngine?.markPhraseSuggestionAccepted(word)
             onSaveUserPhrase?.invoke(word, code)
             return
         }
@@ -752,8 +697,6 @@ class TypingController(
         host.stateFlow.update {
             it.copy(l2PhraseSuggestionWord = null, l2PhraseSuggestionCode = null)
         }
-        codetableEnhancedEngine?.addRuntimeUserPhrase(l2Word, l2Code)
-        codetableEnhancedEngine?.markPhraseSuggestionAccepted(l2Word)
         onSaveUserPhrase?.invoke(l2Word, l2Code)
     }
 
@@ -769,10 +712,6 @@ class TypingController(
                 )
             }
             return
-        }
-        val l2Word = curr.l2PhraseSuggestionWord?.trim().orEmpty()
-        if (l2Word.isNotEmpty()) {
-            codetableEnhancedEngine?.markPhraseSuggestionDismissed(l2Word)
         }
         host.stateFlow.update {
             it.copy(l2PhraseSuggestionWord = null, l2PhraseSuggestionCode = null)
@@ -981,11 +920,6 @@ class TypingController(
     fun dismissPredictions() {
         host.performKeyFeedback(strong = false)
         predictionCoordinator.dismissPredictions(resetChain = false)
-        val curr = host.stateFlow.value
-        val l2Word = curr.l2PhraseSuggestionWord?.trim().orEmpty()
-        if (l2Word.isNotEmpty()) {
-            codetableEnhancedEngine?.markPhraseSuggestionDismissed(l2Word)
-        }
         host.stateFlow.update {
             it.copy(
                 passiveMathResult = null,
@@ -1265,16 +1199,6 @@ class TypingController(
     fun commitSecondarySymbol(symbol: String) {
         if (symbol.isEmpty()) return
         val state = host.stateFlow.value
-        // Special case: preserve Xiaohe Yinxing (`FLYPY_TABLE`) stroke reverse-lookup `ji\`` when composing
-        if (
-            symbol == "`" &&
-            state.activeInputScheme == InputScheme.FLYPY_TABLE &&
-            state.isFlypyChineseMode &&
-            isComposing
-        ) {
-            commitQwertyChar("`")
-            return
-        }
 
         if (isComposing) {
             flushFlypyComposing()

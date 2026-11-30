@@ -112,20 +112,6 @@ enum class InputScheme(
         usesRime = true,
         defaultFixedOrder = false,
         rimeSchemaId = "double_pinyin_flypy_14"
-    ),
-    FLYPY_TABLE(
-        label = "小鹤音形（四码）",
-        shortBadge = "鹤",
-        usesRime = false,
-        defaultFixedOrder = true,
-        rimeSchemaId = ""
-    ),
-    RIME_CUSTOM(
-        label = "自定义 Rime 方案",
-        shortBadge = "拼",
-        usesRime = true,
-        defaultFixedOrder = false,
-        rimeSchemaId = "custom"
     )
 }
 
@@ -497,7 +483,7 @@ data class AppSettings(
     val keyboardHeightMode: KeyboardHeightMode = KeyboardHeightMode.LIFT, // 统一底部垫高体系（0/8/16/24/32dp）
     val keyboardLiftLevel: Int = 0, // 垫高档位 0..4 → 0 / 8 / 16 / 24 / 32dp
     val liveWriteToEditor: Boolean = true, // 实时写入输入框（v3.0 默认开启）
-    val inputScheme: InputScheme = if (com.typefree.ime.BuildConfig.USE_PRIVATE_DICT) InputScheme.FLYPY_TABLE else InputScheme.RIME_PINYIN, // 音形专享版或老用户升级默认 FLYPY_TABLE；标准版新装默认 RIME_PINYIN (真实 librime 1.17.0)
+    val inputScheme: InputScheme = InputScheme.RIME_PINYIN,
     val fixedCandidateOrder: Boolean? = null, // null = 按方案自动
     val englishPrefixVetoEnabled: Boolean = false,
     val codetableAutoEncodeEnabled: Boolean = false,

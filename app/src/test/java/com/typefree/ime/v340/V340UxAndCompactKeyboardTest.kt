@@ -215,11 +215,11 @@ class V340UxAndCompactKeyboardTest {
         assertEquals("“重点内容”", wrappedQuote.first)
         assertEquals(6, wrappedQuote.second)
 
-        // Z key (`) preserves Xiaohe Yinxing stroke reverse-lookup when composing in FLYPY_TABLE
-        assertTrue(
+        // Backtick never hijacks composing in Pinyin/Shuangpin/T9 schemes
+        assertFalse(
             QwertySecondaryKeyMap.shouldRouteBacktickToComposingEngine(
                 symbol = "`",
-                inputScheme = InputScheme.FLYPY_TABLE,
+                inputScheme = InputScheme.RIME_DOUBLE_PINYIN_FLYPY_14,
                 isComposing = true
             )
         )
@@ -233,7 +233,7 @@ class V340UxAndCompactKeyboardTest {
         assertFalse(
             QwertySecondaryKeyMap.shouldRouteBacktickToComposingEngine(
                 symbol = "`",
-                inputScheme = InputScheme.FLYPY_TABLE,
+                inputScheme = InputScheme.RIME_DOUBLE_PINYIN_FLYPY,
                 isComposing = false
             )
         )

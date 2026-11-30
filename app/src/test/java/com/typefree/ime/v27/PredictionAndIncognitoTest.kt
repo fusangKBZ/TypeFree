@@ -22,11 +22,9 @@ import com.typefree.ime.ime.TypingController
 import com.typefree.ime.ime.UndoSnapshot
 import com.typefree.ime.ime.engine.EngineResult
 import com.typefree.ime.ime.engine.EngineState
-import com.typefree.ime.ime.engine.FlypyInputEngine
 import com.typefree.ime.ime.engine.InputEngine
 import com.typefree.ime.ime.engine.KeyInput
-import com.typefree.ime.ime.flypy.FlypyDictionary
-import com.typefree.ime.ime.flypy.FlypyEngine
+import com.typefree.ime.ime.flypy.FlypyCandidate
 import com.typefree.ime.ime.predict.AiSentenceCompleter
 import com.typefree.ime.ime.predict.PredictionCoordinator
 import com.typefree.ime.ime.predict.PredictionStore
@@ -60,25 +58,69 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class PredictionAndIncognitoTest {
 
-    private fun buildSampleFlypyDictionary(): FlypyDictionary {
-        val mainTsv = """
-            jntm	今天
-            xxwu	下午
-            womn	我们
-            keyi	可以
-            khui	开会
-            tlun	讨论
-            fgan	方案
-            uuln	上线
-            ;w	？
-        """.trimIndent()
-        val dzTsv = """
-            jntm	今
-        """.trimIndent()
-        return FlypyDictionary.loadFromStreams(
-            ByteArrayInputStream(mainTsv.toByteArray(Charsets.UTF_8)),
-            ByteArrayInputStream(dzTsv.toByteArray(Charsets.UTF_8))
+    private class FakeFourCodeWordEngine : InputEngine {
+        private val words = mapOf(
+            "jntm" to "今天",
+            "xxwu" to "下午",
+            "womn" to "我们",
+            "keyi" to "可以",
+            "khui" to "开会",
+            "tlun" to "讨论",
+            "fgan" to "方案",
+            "uuln" to "上线"
         )
+        private val buf = StringBuilder()
+        var isIncognitoMode: Boolean = false
+            private set
+        private val _state = MutableStateFlow(EngineState())
+        override val state: StateFlow<EngineState> = _state
+
+        override fun onKey(key: KeyInput): EngineResult {
+            return when (key) {
+                is KeyInput.CharKey -> {
+                    buf.append(key.char)
+                    val code = buf.toString()
+                    val exact = words[code]
+                    if (exact != null) {
+                        buf.clear()
+                        _state.value = EngineState()
+                        EngineResult.Commit(exact, remainComposing = false)
+                    } else {
+                        _state.value = EngineState(
+                            rawCode = code,
+                            preedit = code,
+                            isComposing = true,
+                            candidates = words.entries.filter { it.key.startsWith(code) }
+                                .map { FlypyCandidate(it.value, it.key) }
+                        )
+                        EngineResult.Consumed
+                    }
+                }
+                is KeyInput.CommaOrPeriod -> EngineResult.Commit(if (key.isComma) "，" else "。", remainComposing = false)
+                is KeyInput.Backspace -> {
+                    if (buf.isEmpty()) return EngineResult.PassThrough
+                    buf.deleteCharAt(buf.lastIndex)
+                    val code = buf.toString()
+                    _state.value = if (code.isEmpty()) EngineState() else EngineState(rawCode = code, preedit = code, isComposing = true)
+                    EngineResult.Consumed
+                }
+                else -> EngineResult.PassThrough
+            }
+        }
+
+        override fun select(index: Int): EngineResult = EngineResult.Consumed
+        override fun clear() {
+            buf.clear()
+            _state.value = EngineState()
+        }
+        override fun flush(): String {
+            val out = buf.toString()
+            clear()
+            return out
+        }
+        override fun setIncognitoMode(incognito: Boolean) {
+            isIncognitoMode = incognito
+        }
     }
 
     private class FakeImeHost(
@@ -88,7 +130,7 @@ class PredictionAndIncognitoTest {
             isFlypyChineseMode = true
         ),
         var currentSettings: AppSettings = AppSettings(
-            inputScheme = InputScheme.FLYPY_TABLE,
+            inputScheme = InputScheme.RIME_PINYIN,
             predictionEnabled = true,
             aiCompletionEnabled = false
         ),
@@ -258,14 +300,16 @@ class PredictionAndIncognitoTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         try {
             val host = FakeImeHost(scope = scope)
-            val flypyEngine = FlypyInputEngine(FlypyEngine(buildSampleFlypyDictionary()))
+            val testEngine = FakeFourCodeWordEngine()
             val controller = TypingController(
                 host = host,
-                flypyInputEngine = flypyEngine,
                 predictionStore = PredictionStore.inMemory(),
                 staticPredictor = StaticPredictor(),
                 predictionIdleDismissMs = 120L // Shortened for fast deterministic real-time test, plus 4000L constant verification
-            )
+            ).apply {
+                rimeInputEngine = testEngine
+                isRimeReady = true
+            }
 
             assertEquals(4_000L, PredictionCoordinator.IDLE_DISMISS_MS)
 
@@ -578,18 +622,7 @@ class PredictionAndIncognitoTest {
             assertEquals(1, store.totalBigramCount())
 
             val host = FakeImeHost(scope = scope)
-            val flypyEngine = FlypyInputEngine(FlypyEngine(buildSampleFlypyDictionary()))
-            var rimeIncognitoFlag = false
-            val fakeRimeEngine = object : InputEngine {
-                override val state: StateFlow<EngineState> = MutableStateFlow(EngineState())
-                override fun onKey(key: KeyInput): EngineResult = EngineResult.PassThrough
-                override fun select(index: Int): EngineResult = EngineResult.PassThrough
-                override fun clear() {}
-                override fun flush(): String = ""
-                override fun setIncognitoMode(incognito: Boolean) {
-                    rimeIncognitoFlag = incognito
-                }
-            }
+            val fakeRimeEngine = FakeFourCodeWordEngine()
 
             val aiNetworkCalls = AtomicInteger(0)
             val completer = AiSentenceCompleter(
@@ -603,18 +636,17 @@ class PredictionAndIncognitoTest {
 
             val controller = TypingController(
                 host = host,
-                flypyInputEngine = flypyEngine,
                 predictionStore = store,
                 staticPredictor = StaticPredictor(),
                 aiSentenceCompleter = completer
             )
             controller.rimeInputEngine = fakeRimeEngine
+            controller.isRimeReady = true
 
             // 3. Enter Incognito Mode
             controller.setIncognitoMode(true)
             assertTrue(controller.isIncognitoMode)
-            assertTrue(flypyEngine.isIncognitoMode)
-            assertTrue(rimeIncognitoFlag)
+            assertTrue(fakeRimeEngine.isIncognitoMode)
             assertTrue(store.isIncognitoMode)
             assertTrue(host.stateFlow.value.isIncognitoMode)
 
@@ -665,8 +697,7 @@ class PredictionAndIncognitoTest {
             // 7. Exit Incognito Mode -> learning resumes normally
             controller.setIncognitoMode(false)
             assertFalse(controller.isIncognitoMode)
-            assertFalse(flypyEngine.isIncognitoMode)
-            assertFalse(rimeIncognitoFlag)
+            assertFalse(fakeRimeEngine.isIncognitoMode)
             assertFalse(store.isIncognitoMode)
             assertTrue(store.recordBigram("今天", "下午"))
             assertEquals(1, store.getBigramCount("今天", "下午"))

@@ -103,11 +103,7 @@ class RimeDataManager(
     private val backgroundReloadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile
-    var activeSchemaProfile: SchemaProfile = if (BuildConfig.IS_XIAOHE_FLAVOR) {
-        SchemaProfile.defaultXiaoheFlypy()
-    } else {
-        SchemaProfile.defaultSentencePinyin()
-    }
+    var activeSchemaProfile: SchemaProfile = SchemaProfile.defaultSentencePinyin()
         private set
 
     @Volatile
@@ -260,86 +256,18 @@ class RimeDataManager(
         return if (hasXiaoheSchemaInstalled()) "flypy" else "custom"
     }
 
-    fun isSchemeHandledByEnhancedEngine(scheme: InputScheme): Boolean {
-        return when (scheme) {
-            InputScheme.FLYPY_TABLE -> hasXiaoheSchemaInstalled()
-            InputScheme.RIME_CUSTOM -> hasCustomSchemaImported()
-            else -> false
-        }
-    }
+    fun isSchemeHandledByEnhancedEngine(scheme: InputScheme): Boolean = false
 
-    fun activateEnhancedSchemeSync(scheme: InputScheme): Boolean = synchronized(deployLock) {
-        if (!isSchemeHandledByEnhancedEngine(scheme)) return@synchronized false
-        val targetSchemaId = when (scheme) {
-            InputScheme.FLYPY_TABLE -> "flypy"
-            InputScheme.RIME_CUSTOM -> resolveCustomSchemaId()
-            else -> return@synchronized false
-        }
-        if (targetSchemaId == "flypy") {
-            ensurePrecompiledXiaoheBinariesPresent()
-        }
-        var selected = rimeBridge.selectSchema(targetSchemaId)
-        if (!selected && rimeBridge.isNativeLoaded) {
-            ensureDefaultCustomYaml(sharedDir, primarySchemaId = targetSchemaId)
-            rimeBridge.initialize(sharedDir.absolutePath, userDir.absolutePath)
-            selected = rimeBridge.deploy(targetSchemaId)
-        }
-        refreshEnhancedMetadataFromDir(sharedDir, targetSchemaId)
-        selected
-    }
+    fun activateEnhancedSchemeSync(scheme: InputScheme): Boolean = false
 
     data class InstalledCustomSchema(
         val schemaId: String,
         val displayName: String
     )
 
-    fun listInstalledCustomSchemas(): List<InstalledCustomSchema> {
-        if (!sharedDir.isDirectory) return emptyList()
-        val builtinSchemas = setOf(
-            "rime_ice.schema.yaml",
-            "t9.schema.yaml",
-            "double_pinyin_flypy.schema.yaml",
-            "double_pinyin_flypy_14.schema.yaml",
-            "flypy.schema.yaml"
-        )
-        val out = ArrayList<InstalledCustomSchema>()
-        val seen = HashSet<String>()
-        sharedDir.listFiles().orEmpty()
-            .filter {
-                it.isFile &&
-                    it.name.endsWith(".schema.yaml") &&
-                    it.name !in builtinSchemas &&
-                    !it.name.endsWith("dz.schema.yaml")
-            }
-            .sortedBy { it.name }
-            .forEach { file ->
-                val (parsedId, parsedName) = parseSchemaMetadata(file)
-                val id = parsedId?.takeIf { it.isNotBlank() } ?: file.name.removeSuffix(".schema.yaml")
-                if (id.isNotBlank() && seen.add(id)) {
-                    val presetName = PresetSchemaCatalog.BUILT_IN_PRESETS.firstOrNull { it.id == id }?.displayName
-                    val name = parsedName?.takeIf { it.isNotBlank() } ?: presetName ?: id
-                    out.add(InstalledCustomSchema(schemaId = id, displayName = name))
-                }
-            }
-        return out
-    }
+    fun listInstalledCustomSchemas(): List<InstalledCustomSchema> = emptyList()
 
-    fun selectCustomSchemaSync(schemaId: String): Boolean = synchronized(deployLock) {
-        val cleanId = schemaId.trim()
-        if (cleanId.isEmpty()) return@synchronized false
-        val schemaFile = File(sharedDir, "$cleanId.schema.yaml")
-        if (!schemaFile.isFile) return@synchronized false
-        val (_, parsedName) = parseSchemaMetadata(schemaFile)
-        val presetName = PresetSchemaCatalog.BUILT_IN_PRESETS.firstOrNull { it.id == cleanId }?.displayName
-        val displayName = parsedName?.takeIf { it.isNotBlank() } ?: presetName ?: cleanId
-        File(sharedDir, CUSTOM_SCHEMA_ID_FILENAME).writeText(cleanId, Charsets.UTF_8)
-        File(sharedDir, CUSTOM_SCHEMA_META_FILENAME).writeText(displayName, Charsets.UTF_8)
-        ensureDefaultCustomYaml(sharedDir, primarySchemaId = cleanId)
-        rimeBridge.selectSchema(cleanId)
-        refreshEnhancedMetadataFromDir(sharedDir, cleanId)
-        _metadataVersion.value++
-        true
-    }
+    fun selectCustomSchemaSync(schemaId: String): Boolean = false
 
     fun readCustomSchemaName(): String? {
         val meta = File(sharedDir, CUSTOM_SCHEMA_META_FILENAME)
@@ -359,23 +287,14 @@ class RimeDataManager(
             userDir.mkdirs()
 
             extractBuiltInAssetsIfNeeded(forceOverwrite = false)
-            ensurePrecompiledXiaoheBinariesPresent()
             syncRimeIceDictYaml()
             syncGrammarPatches(installedGrammarModelId())
 
             _deploymentState.value = RimeDeploymentState.Deploying(0.55f, "正在编译 librime 音节棱镜与词典表…")
-            val hasXiaoheBundle = hasXiaoheSchemaInstalled()
-            val schemaId = when {
-                initialScheme == InputScheme.FLYPY_TABLE && hasXiaoheBundle -> "flypy"
-                initialScheme == InputScheme.RIME_CUSTOM && hasCustomSchemaImported() -> resolveCustomSchemaId()
-                initialScheme.rimeSchemaId.isNotBlank() -> initialScheme.rimeSchemaId
-                hasXiaoheBundle && BuildConfig.IS_XIAOHE_FLAVOR -> "flypy"
-                else -> "rime_ice"
-            }
+            val schemaId = initialScheme.rimeSchemaId.ifBlank { "rime_ice" }
             ensureDefaultCustomYaml(sharedDir, primarySchemaId = schemaId)
             rimeBridge.initialize(sharedDir.absolutePath, userDir.absolutePath)
             val ok = rimeBridge.deploy(schemaId)
-            refreshEnhancedMetadataFromDir(sharedDir, schemaId)
             if (!ok && rimeBridge.isNativeLoaded) {
                 throw IllegalStateException("librime 原生部署未完成 ($schemaId)")
             }
@@ -1743,12 +1662,7 @@ class RimeDataManager(
         val defaultYaml = File(sharedDir, "default.yaml")
         if (defaultYaml.exists()) {
             val defaultText = runCatching { defaultYaml.readText(Charsets.UTF_8) }.getOrDefault("")
-            if (!defaultText.contains("flypy")) return true
-        }
-        val flypySchema = File(sharedDir, "flypy.schema.yaml")
-        if (flypySchema.exists()) {
-            val schemaText = runCatching { flypySchema.readText(Charsets.UTF_8) }.getOrDefault("")
-            if (schemaText.contains("prefix: \"o\"") || schemaText.contains("prefix: 'o'")) return true
+            if (!defaultText.contains("double_pinyin_flypy_14")) return true
         }
         return false
     }
@@ -1762,17 +1676,14 @@ class RimeDataManager(
                 invalidateCompiledTableFiles()
             }
             val preserveFullBaseDict = !forceOverwrite && hasFullRimeIceDictionary()
-            val allAssets = BUILTIN_ASSET_FILES + XIAOHE_FLAVOR_OPTIONAL_ASSETS
-            var extractedFlypyDictYaml = false
-            var extractedPrecompiledFlypyTable = false
-            for (assetName in allAssets) {
+            for (assetName in BUILTIN_ASSET_FILES) {
                 if (preserveFullBaseDict && assetName == BASE_DICT_RELATIVE_PATH) {
                     continue
                 }
                 val target = File(sharedDir, assetName)
                 target.parentFile?.mkdirs()
                 val shouldCopy = effectiveForce || !target.exists() || target.length() == 0L
-                val existsInApk = runCatching {
+                runCatching {
                     ctx.assets.open("rime/$assetName").use { input ->
                         if (shouldCopy) {
                             FileOutputStream(target).use { output ->
@@ -1780,19 +1691,12 @@ class RimeDataManager(
                             }
                         }
                     }
-                    true
-                }.getOrDefault(false)
-                if (existsInApk) {
-                    if (assetName == "flypy.dict.yaml") extractedFlypyDictYaml = true
-                    if (assetName == "build/flypy.table.bin") extractedPrecompiledFlypyTable = true
                 }
             }
-            if (extractedPrecompiledFlypyTable && !extractedFlypyDictYaml) {
-                // Switching from a plain-text Xiaohe bundle to an official precompiled table.bin bundle:
-                // delete stale flypy.dict.yaml & brief.idx and mirror build/flypy.*.bin into user/build/ so librime reuses the official table.
-                runCatching { File(sharedDir, "flypy.dict.yaml").delete() }
-                runCatching { File(sharedDir, "flypy.brief.idx").delete() }
-                syncPrecompiledBinariesToUserBuild(File(sharedDir, "build"))
+            if (effectiveForce) {
+                for (obsolete in XIAOHE_FLAVOR_OPTIONAL_ASSETS) {
+                    runCatching { File(sharedDir, obsolete).delete() }
+                }
             }
             File(sharedDir, BUILTIN_ASSETS_VERSION_FILENAME).writeText(BUILTIN_ASSETS_VERSION, Charsets.UTF_8)
             return
@@ -1895,7 +1799,7 @@ class RimeDataManager(
         const val CUSTOM_SCHEMA_META_FILENAME = ".custom_schema_name"
         const val CUSTOM_SCHEMA_ID_FILENAME = ".custom_schema_id"
         const val BUILTIN_ASSETS_VERSION_FILENAME = ".builtin_assets_version"
-        const val BUILTIN_ASSETS_VERSION = "3.8.4-flypy14"
+        const val BUILTIN_ASSETS_VERSION = "3.9.0-pinyin-slim"
 
         val OPENCC_ASSET_FILES = listOf(
             "opencc/s2tw.json",

@@ -276,19 +276,12 @@ class AppRepository(
             } else {
                 true
             }
-            val migratedXiaoheScheme = !com.typefree.ime.BuildConfig.IS_XIAOHE_FLAVOR ||
-                publicStore.getBoolean(KEY_MIGRATED_V360_XIAOHE_SCHEME, false)
-            // 新用户默认 Rime 全拼 (真实 librime 1.17.0)；老用户升级（存在旧 JSON 但无 inputScheme 字段）保持 FLYPY_TABLE
-            val rawInputScheme = if (raw.contains("\"inputScheme\"")) {
+            // 仅保留全拼 / 九键 T9 / 小鹤双拼(26键/14键)；若老配置存有已移除的码表方案则平滑回落至全拼
+            val resolvedInputScheme = if (raw.contains("\"inputScheme\"")) {
                 parsed.inputScheme ?: InputScheme.RIME_PINYIN
             } else {
-                InputScheme.FLYPY_TABLE
+                InputScheme.RIME_PINYIN
             }
-            val resolvedInputScheme = resolveUpgradedInputScheme(
-                rawInputScheme = rawInputScheme,
-                isXiaoheFlavor = com.typefree.ime.BuildConfig.IS_XIAOHE_FLAVOR,
-                alreadyMigratedXiaoheScheme = migratedXiaoheScheme
-            )
             val resolvedFixedCandidateOrder = if (raw.contains("\"fixedCandidateOrder\"")) {
                 parsed.fixedCandidateOrder
             } else {
@@ -611,15 +604,12 @@ class AppRepository(
                 dictionary = safeDict
             )
             val hydrated = secretVault.hydrateSettingsWithSecrets(preliminary)
-            if (SecretVault.containsPlaintextSecrets(preliminary) || !migratedV340CompactLift || !migratedXiaoheScheme || !migratedDisableTapPopup) {
+            if (SecretVault.containsPlaintextSecrets(preliminary) || !migratedV340CompactLift || !migratedDisableTapPopup) {
                 secretVault.saveSecretsFromSettings(hydrated)
                 val sanitized = secretVault.stripSecretsForPublicPersistence(hydrated)
                 publicStore.putString(KEY_SETTINGS, gson.toJson(sanitized))
                 if (!migratedV340CompactLift) {
                     publicStore.putBoolean(KEY_MIGRATED_V340_COMPACT_4ROW_AND_LIFT, true)
-                }
-                if (!migratedXiaoheScheme) {
-                    publicStore.putBoolean(KEY_MIGRATED_V360_XIAOHE_SCHEME, true)
                 }
                 if (!migratedDisableTapPopup) {
                     publicStore.putBoolean(KEY_MIGRATED_DISABLE_TAP_KEY_POPUP, true)
@@ -1282,15 +1272,11 @@ class AppRepository(
         private val PUNCT_OR_SPACE_ONLY = Regex("^[\\s\\p{Punct}，。？！、：；“”‘’（）【】《》…—\\-]+$")
 
         internal fun resolveUpgradedInputScheme(
-            rawInputScheme: InputScheme,
-            isXiaoheFlavor: Boolean,
-            alreadyMigratedXiaoheScheme: Boolean
+            rawInputScheme: InputScheme?,
+            isXiaoheFlavor: Boolean = false,
+            alreadyMigratedXiaoheScheme: Boolean = true
         ): InputScheme {
-            return if (isXiaoheFlavor && !alreadyMigratedXiaoheScheme && rawInputScheme != InputScheme.RIME_CUSTOM) {
-                InputScheme.FLYPY_TABLE
-            } else {
-                rawInputScheme
-            }
+            return rawInputScheme ?: InputScheme.RIME_PINYIN
         }
 
         fun resolveFirstRunSettings(

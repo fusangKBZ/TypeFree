@@ -114,7 +114,6 @@ import com.typefree.ime.i18n.AppLang
 import com.typefree.ime.i18n.AppStrings
 import com.typefree.ime.i18n.LocalAppLanguage
 import com.typefree.ime.i18n.tr
-import com.typefree.ime.ime.engine.PresetSchemaCatalog
 import com.typefree.ime.localai.DeviceRamTierResolver
 import com.typefree.ime.localai.LocalInferenceEngineRegistry
 import com.typefree.ime.localai.ModelDownloadWorker
@@ -137,8 +136,7 @@ private enum class OnboardingTypingChoice {
     PINYIN_26,
     PINYIN_T9,
     DOUBLE_FLYPY,
-    DOUBLE_FLYPY_14,
-    CODETABLE
+    DOUBLE_FLYPY_14
 }
 
 private enum class OnboardingVoiceRoute {
@@ -221,17 +219,6 @@ fun OnboardingFlowScreen(
             if (appLang == AppLang.EN) OnboardingTypingChoice.ENGLISH_QWERTY else OnboardingTypingChoice.PINYIN_26
         )
     }
-    val orderedPresets = remember {
-        val priority = listOf("tigress", "tiger", "wubi86", "xkjd6")
-        PresetSchemaCatalog.BUILT_IN_PRESETS.sortedBy { p ->
-            val idx = priority.indexOf(p.id)
-            if (idx >= 0) idx else 99
-        }
-    }
-    var selectedPresetId by rememberSaveable {
-        mutableStateOf(orderedPresets.firstOrNull()?.id ?: "tigress")
-    }
-    var customZipImportedLabel by rememberSaveable { mutableStateOf<String?>(null) }
     var isApplyingScheme by remember { mutableStateOf(false) }
 
     // Step 3 state
@@ -268,33 +255,6 @@ fun OnboardingFlowScreen(
         val action = pendingAfterMicAction
         pendingAfterMicAction = null
         action?.invoke()
-    }
-
-    val zipPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            isApplyingScheme = true
-            scope.launch {
-                try {
-                    val imported = withContext(Dispatchers.IO) {
-                        context.contentResolver.openInputStream(uri)?.use { stream ->
-                            rimeDataManager.importEnhancedSchemaPackage(stream)
-                        } ?: throw IllegalArgumentException("无法读取所选方案包")
-                    }
-                    TypeFreeApp.instance.rimeInputEngine.setInputScheme(InputScheme.RIME_CUSTOM)
-                    repository.updateSettings { it.copy(inputScheme = InputScheme.RIME_CUSTOM) }
-                    val name = imported.displayName.ifBlank { "自定义方案" }
-                    customZipImportedLabel = name
-                    selectedPresetId = "__imported_zip__"
-                    Toast.makeText(context, "✓ 已导入「$name」", Toast.LENGTH_SHORT).show()
-                } catch (e: Exception) {
-                    Toast.makeText(context, "导入失败：${e.message ?: "格式不支持"}", Toast.LENGTH_LONG).show()
-                } finally {
-                    isApplyingScheme = false
-                }
-            }
-        }
     }
 
     fun refreshSystemImeStatus() {
@@ -546,14 +506,7 @@ fun OnboardingFlowScreen(
                 1 -> OnboardingStep2TypingScheme(
                     selectedChoice = selectedTypingChoice,
                     onSelectChoice = { selectedTypingChoice = it },
-                    presets = orderedPresets,
-                    selectedPresetId = selectedPresetId,
-                    importedZipLabel = customZipImportedLabel,
                     isApplying = isApplyingScheme,
-                    onSelectPreset = { id -> selectedPresetId = id },
-                    onPickLocalZip = {
-                        zipPickerLauncher.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
-                    },
                     onConfirmNext = {
                         isApplyingScheme = true
                         scope.launch {
@@ -573,24 +526,6 @@ fun OnboardingFlowScreen(
                                     OnboardingTypingChoice.PINYIN_T9 -> applyBuiltinScheme(repository, rimeDataManager, InputScheme.RIME_T9_PINYIN)
                                     OnboardingTypingChoice.DOUBLE_FLYPY -> applyBuiltinScheme(repository, rimeDataManager, InputScheme.RIME_DOUBLE_PINYIN_FLYPY)
                                     OnboardingTypingChoice.DOUBLE_FLYPY_14 -> applyBuiltinScheme(repository, rimeDataManager, InputScheme.RIME_DOUBLE_PINYIN_FLYPY_14)
-                                    OnboardingTypingChoice.CODETABLE -> {
-                                        if (selectedPresetId != "__imported_zip__") {
-                                            val preset = orderedPresets.firstOrNull { it.id == selectedPresetId }
-                                            if (preset != null) {
-                                                withContext(Dispatchers.IO) {
-                                                    rimeDataManager.installPresetSchema(context, preset.assetPath)
-                                                }
-                                            }
-                                        }
-                                        TypeFreeApp.instance.rimeInputEngine.setInputScheme(InputScheme.RIME_CUSTOM)
-                                        repository.updateSettings {
-                                            it.copy(
-                                                inputScheme = InputScheme.RIME_CUSTOM,
-                                                flypyEnabled = true,
-                                                lastQwertyIsChinese = true
-                                            )
-                                        }
-                                    }
                                 }
                                 currentStep = 2
                             } catch (e: Exception) {
@@ -1058,12 +993,7 @@ private fun OnboardingStep1EnableAndSwitch(
 private fun OnboardingStep2TypingScheme(
     selectedChoice: OnboardingTypingChoice,
     onSelectChoice: (OnboardingTypingChoice) -> Unit,
-    presets: List<PresetSchemaCatalog.PresetSchemaInfo>,
-    selectedPresetId: String,
-    importedZipLabel: String?,
     isApplying: Boolean,
-    onSelectPreset: (String) -> Unit,
-    onPickLocalZip: () -> Unit,
     onConfirmNext: () -> Unit
 ) {
     Column(
@@ -1235,78 +1165,6 @@ private fun OnboardingStep2TypingScheme(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                    }
-                }
-            )
-
-            MochiSelectCard(
-                selected = selectedChoice == OnboardingTypingChoice.CODETABLE,
-                onClick = { onSelectChoice(OnboardingTypingChoice.CODETABLE) },
-                headerContent = {
-                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(
-                            text = tr("五笔 / 虎码 / 形码方案", "Rime Codetable (Wubi / Tiger / Custom)", "五筆 / 虎碼 / 形碼方案"),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = tr("定长顶屏 · 零重码肌肉记忆", "Fixed-length shape codes or custom Rime .zip schemas", "定長頂屏 · 零重碼肌肉記憶"),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                },
-                expandedContent = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            presets.forEachIndexed { idx, preset ->
-                                val chipLabel = if (idx == 0 && preset.id == "tigress") {
-                                    tr("虎码官方字词（默认）", "Tiger Code (Default)", "虎碼官方字詞（預設）")
-                                } else {
-                                    preset.displayName
-                                }
-                                val isChosen = selectedPresetId == preset.id
-                                FilterChip(
-                                    selected = isChosen,
-                                    onClick = { onSelectPreset(preset.id) },
-                                    label = {
-                                        Text(
-                                            text = chipLabel,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = if (isChosen) FontWeight.Bold else FontWeight.Medium
-                                        )
-                                    },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                                    )
-                                )
-                            }
-
-                            val zipChosen = selectedPresetId == "__imported_zip__"
-                            FilterChip(
-                                selected = zipChosen,
-                                onClick = onPickLocalZip,
-                                label = {
-                                    Text(
-                                        text = if (zipChosen && !importedZipLabel.isNullOrBlank()) {
-                                            tr("已导入：$importedZipLabel", "Imported: $importedZipLabel", "已匯入：$importedZipLabel")
-                                        } else {
-                                            tr("导入本地 .zip 方案包", "Import .zip Schema", "匯入本機 .zip 方案包")
-                                        },
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = TypeFreeEmerald,
-                                    selectedLabelColor = Color.White
-                                )
-                            )
-                        }
                     }
                 }
             )

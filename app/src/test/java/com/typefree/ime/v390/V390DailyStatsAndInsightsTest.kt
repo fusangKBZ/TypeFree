@@ -132,7 +132,7 @@ class V390DailyStatsAndInsightsTest {
 
         store.recordKeyboardCommit(
             charCount = 12,
-            schemeKey = SchemeStatsKeys.fromInputScheme(InputScheme.FLYPY_TABLE, isChineseMode = true),
+            schemeKey = SchemeStatsKeys.fromInputScheme(InputScheme.RIME_DOUBLE_PINYIN_FLYPY_14, isChineseMode = true),
             appName = "飞书",
             nowMs = t1
         )
@@ -158,7 +158,7 @@ class V390DailyStatsAndInsightsTest {
         assertEquals("帮我委婉拒绝周末加班".length, day.helpWriteRawChars)
         assertEquals(12, day.keyChars)
         assertEquals(1, day.keyCommits)
-        assertEquals(12, day.schemeChars[InputScheme.FLYPY_TABLE.name])
+        assertEquals(12, day.schemeChars[InputScheme.RIME_DOUBLE_PINYIN_FLYPY_14.name])
         assertEquals(1, day.snippetHits)
         assertEquals(20, day.snippetSavedChars)
         assertEquals(1, day.predictionHits)
@@ -702,7 +702,7 @@ class V390DailyStatsAndInsightsTest {
             val repo = createInMemoryRepository()
             repo.updateSettings {
                 it.copy(
-                    inputScheme = InputScheme.FLYPY_TABLE,
+                    inputScheme = InputScheme.RIME_DOUBLE_PINYIN_FLYPY_14,
                     snippets = listOf(
                         SnippetEntry(
                             id = "s1",

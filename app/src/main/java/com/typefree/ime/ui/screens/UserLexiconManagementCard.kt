@@ -1,7 +1,9 @@
 package com.typefree.ime.ui.screens
 
 import android.Manifest
+import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -655,4 +657,19 @@ internal fun appendShortcutCandidatesToSnippets(
         if (additions.isEmpty()) curr else curr.copy(snippets = curr.snippets + additions)
     }
     return addedCount
+}
+
+private fun queryFileName(context: Context, uri: Uri): String? {
+    return try {
+        context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (nameIndex != -1 && cursor.moveToFirst()) {
+                cursor.getString(nameIndex)
+            } else {
+                null
+            }
+        }
+    } catch (_: Exception) {
+        null
+    }
 }

@@ -16,9 +16,9 @@ import com.typefree.ime.data.SttProtocol
 import com.typefree.ime.data.ThinkingMode
 import com.typefree.ime.data.UnifiedProviderCatalog
 import com.typefree.ime.data.VoiceIntentMode
-import com.typefree.ime.ime.flypy.FlypyAction
-import com.typefree.ime.ime.flypy.FlypyDictionary
-import com.typefree.ime.ime.flypy.FlypyEngine
+import com.typefree.ime.ime.engine.EngineResult
+import com.typefree.ime.ime.engine.KeyInput
+import com.typefree.ime.ime.engine.RimeInputEngine
 import com.typefree.ime.network.AiPipelineEngine
 import com.typefree.ime.network.EndpointResolver
 import com.typefree.ime.network.asr.GeminiLiveTranscribeClient
@@ -421,43 +421,29 @@ class V26GeminiLiveVaultAndSnippetsTest {
         assertNotNull(SnippetMatcher.matchVoiceTranscript("请帮我输入我的收货地址。", snippets))
         assertNull(SnippetMatcher.matchVoiceTranscript("请问我的收货地址改成功了吗？", snippets))
 
-        // 3. FlypyEngine `/sd` slash snippet vs built-in 2-char `;s` (`……`) & `;q` (`：“`)
-        val dictFile = listOf(
-            File("src/main/assets/flypy_dict.tsv"),
-            File("app/src/main/assets/flypy_dict.tsv")
-        ).first { it.exists() }
-        val dzFile = listOf(
-            File("src/main/assets/flypy_dz.tsv"),
-            File("app/src/main/assets/flypy_dz.tsv")
-        ).first { it.exists() }
-
-        val dict = FileInputStream(dictFile).use { dIn ->
-            FileInputStream(dzFile).use { zIn ->
-                FlypyDictionary.loadFromStreams(dIn, zIn)
-            }
-        }
-        val engine = FlypyEngine(dict)
+        // 3. RimeInputEngine `/sd` slash snippet vs built-in 2-char `;s` (`……`) & `;q` (`：“`)
+        val engine = RimeInputEngine()
         engine.updateSnippets(snippets) // legacy `;sd` auto-normalized to `/sd`
 
         // `;q` and `;s` stay 100% pure 2-key quick symbols with zero snippet interference!
-        assertEquals(FlypyAction.ConsumedComposing, engine.onCharInput(';'))
-        assertEquals(FlypyAction.CommitText("：“", remainComposing = false), engine.onCharInput('q'))
-        assertEquals(FlypyAction.ConsumedComposing, engine.onCharInput(';'))
-        assertEquals(FlypyAction.CommitText("……", remainComposing = false), engine.onCharInput('s'))
+        assertEquals(EngineResult.Consumed, engine.onKey(KeyInput.CharKey(';')))
+        assertEquals(EngineResult.Commit("：“", remainComposing = false), engine.onKey(KeyInput.CharKey('q')))
+        assertEquals(EngineResult.Consumed, engine.onKey(KeyInput.CharKey(';')))
+        assertEquals(EngineResult.Commit("……", remainComposing = false), engine.onKey(KeyInput.CharKey('s')))
 
         // `/sd` expands normalized snippet cleanly via `/` prefix
-        assertEquals(FlypyAction.ConsumedComposing, engine.onCharInput('/'))
-        assertTrue(engine.candidates.any { it.text == "上海市浦东新区张江高科技园区88号" })
-        assertEquals(FlypyAction.ConsumedComposing, engine.onCharInput('s'))
-        assertEquals(FlypyAction.ConsumedComposing, engine.onCharInput('d'))
+        assertEquals(EngineResult.Consumed, engine.onKey(KeyInput.CharKey('/')))
+        assertTrue(engine.state.value.candidates.any { it.text == "上海市浦东新区张江高科技园区88号" })
+        assertEquals(EngineResult.Consumed, engine.onKey(KeyInput.CharKey('s')))
+        assertEquals(EngineResult.Consumed, engine.onKey(KeyInput.CharKey('d')))
         assertEquals(
-            FlypyAction.CommitText("上海市浦东新区张江高科技园区88号", remainComposing = false),
-            engine.onSpace()
+            EngineResult.Commit("上海市浦东新区张江高科技园区88号", remainComposing = false),
+            engine.onKey(KeyInput.Space)
         )
 
         // `//` commits literal `/`
-        assertEquals(FlypyAction.ConsumedComposing, engine.onCharInput('/'))
-        assertEquals(FlypyAction.CommitText("/", remainComposing = false), engine.onCharInput('/'))
+        assertEquals(EngineResult.Consumed, engine.onKey(KeyInput.CharKey('/')))
+        assertEquals(EngineResult.Commit("/", remainComposing = false), engine.onKey(KeyInput.CharKey('/')))
     }
 
     @Test

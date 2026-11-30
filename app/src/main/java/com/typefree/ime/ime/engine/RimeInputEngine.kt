@@ -22,8 +22,8 @@ import kotlinx.coroutines.flow.asStateFlow
 class RimeInputEngine(
     val rimeBridge: RimeSessionClient = RimeBridge(),
     initialScheme: InputScheme = InputScheme.RIME_PINYIN,
-    var externalEnhancedSchemePredicate: (InputScheme) -> Boolean = { it == InputScheme.FLYPY_TABLE },
-    var customSchemaIdProvider: () -> String = { "custom" }
+    var externalEnhancedSchemePredicate: (InputScheme) -> Boolean = { false },
+    var customSchemaIdProvider: () -> String = { "rime_ice" }
 ) : InputEngine {
 
     var inputScheme: InputScheme = initialScheme
@@ -92,8 +92,7 @@ class RimeInputEngine(
             InputScheme.RIME_T9_PINYIN -> "t9"
             InputScheme.RIME_DOUBLE_PINYIN_FLYPY -> "double_pinyin_flypy"
             InputScheme.RIME_DOUBLE_PINYIN_FLYPY_14 -> "double_pinyin_flypy_14"
-            InputScheme.RIME_CUSTOM -> customSchemaIdProvider().ifBlank { "custom" }
-            else -> "rime_ice"
+            InputScheme.RIME_PINYIN -> "rime_ice"
         }
     }
 

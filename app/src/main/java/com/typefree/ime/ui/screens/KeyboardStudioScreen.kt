@@ -1,9 +1,6 @@
 package com.typefree.ime.ui.screens
 
-import android.net.Uri
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -72,7 +69,6 @@ import com.typefree.ime.i18n.tr
 import com.typefree.ime.ime.KeyboardMetrics
 import com.typefree.ime.ime.engine.RimeDataManager
 import com.typefree.ime.ime.engine.RimeDeploymentState
-import com.typefree.ime.ime.flypy.FlypyDictionary
 import com.typefree.ime.ui.AppDestinations
 import com.typefree.ime.ui.components.ContinuousRoundedCornerShape
 import com.typefree.ime.ui.components.SpringSegmentedControl
@@ -95,16 +91,6 @@ fun resolveSchemeIsolationKind(
     hasCustomSchema: Boolean = false
 ): SchemeIsolationKind {
     return when (inputScheme) {
-        InputScheme.FLYPY_TABLE -> SchemeIsolationKind.XIAOHE_YINXING
-        InputScheme.RIME_CUSTOM -> {
-            if (archetype == SchemaArchetype.SENTENCE_PINYIN && !hasCustomSchema) {
-                SchemeIsolationKind.PINYIN_OR_DOUBLE_PINYIN
-            } else if (archetype == SchemaArchetype.SENTENCE_PINYIN) {
-                SchemeIsolationKind.PINYIN_OR_DOUBLE_PINYIN
-            } else {
-                SchemeIsolationKind.CUSTOM_CODETABLE
-            }
-        }
         InputScheme.RIME_PINYIN,
         InputScheme.RIME_T9_PINYIN,
         InputScheme.RIME_DOUBLE_PINYIN_FLYPY,
@@ -126,48 +112,11 @@ fun KeyboardStudioScreen(
     val rimeDeployState by rimeDataManager.deploymentState.collectAsState()
     val metadataVersion by rimeDataManager.metadataVersion.collectAsState()
 
-    val hasCustomImported = remember(rimeDeployState, metadataVersion) {
-        rimeDataManager.hasCustomSchemaImported()
-    }
-    val installedCustomSchemas = remember(rimeDeployState, metadataVersion) {
-        rimeDataManager.listInstalledCustomSchemas()
-    }
-    val activeCustomSchemaId = remember(rimeDeployState, metadataVersion) {
-        rimeDataManager.resolveCustomSchemaId()
-    }
-    val customSchemaName = remember(rimeDeployState, metadataVersion) {
-        rimeDataManager.readCustomSchemaName()
-    }
     val activeProfile = remember(rimeDeployState, settings.inputScheme, metadataVersion) {
         rimeDataManager.activeSchemaProfile
     }
 
-    val effectiveArchetype = remember(settings.inputScheme, activeProfile, hasCustomImported) {
-        when (settings.inputScheme) {
-            InputScheme.FLYPY_TABLE -> SchemaArchetype.FIXED_YINXING
-            InputScheme.RIME_PINYIN,
-            InputScheme.RIME_T9_PINYIN,
-            InputScheme.RIME_DOUBLE_PINYIN_FLYPY,
-            InputScheme.RIME_DOUBLE_PINYIN_FLYPY_14 -> SchemaArchetype.SENTENCE_PINYIN
-            InputScheme.RIME_CUSTOM -> {
-                if (activeProfile.schemaId != "rime_ice" && activeProfile.schemaId != "t9" && activeProfile.schemaId != "double_pinyin_flypy" && activeProfile.schemaId != "double_pinyin_flypy_14") {
-                    activeProfile.archetype
-                } else if (hasCustomImported) {
-                    SchemaArchetype.FIXED_SHAPECODE
-                } else {
-                    SchemaArchetype.FIXED_SHAPECODE
-                }
-            }
-        }
-    }
-
-    val isolationKind = remember(settings.inputScheme, effectiveArchetype, hasCustomImported) {
-        resolveSchemeIsolationKind(
-            inputScheme = settings.inputScheme,
-            archetype = effectiveArchetype,
-            hasCustomSchema = hasCustomImported
-        )
-    }
+    val isolationKind = SchemeIsolationKind.PINYIN_OR_DOUBLE_PINYIN
 
     var activeSubTab by rememberSaveable {
         mutableIntStateOf(
@@ -185,16 +134,11 @@ fun KeyboardStudioScreen(
         onSubTabChanged?.invoke(coerced)
     }
 
-    val schemeDisplayBadge = remember(settings.inputScheme, customSchemaName, activeProfile, appLang, settings.lastQwertyIsChinese) {
+    val schemeDisplayBadge = remember(settings.inputScheme, appLang, settings.lastQwertyIsChinese) {
         if (!settings.lastQwertyIsChinese && appLang == com.typefree.ime.i18n.AppLang.EN) {
             "English QWERTY"
         } else {
-            when (settings.inputScheme) {
-                InputScheme.RIME_CUSTOM -> customSchemaName?.takeIf { it.isNotBlank() }
-                    ?: activeProfile.displayName.takeIf { it.isNotBlank() }
-                    ?: AppStrings.pick(appLang, "自定义方案", "Custom Rime", "自訂方案")
-                else -> AppStrings.inputSchemeLabel(settings.inputScheme, appLang)
-            }
+            AppStrings.inputSchemeLabel(settings.inputScheme, appLang)
         }
     }
 
@@ -255,32 +199,14 @@ fun KeyboardStudioScreen(
                         repository = repository,
                         settings = settings,
                         isolationKind = isolationKind,
-                        hasCustomImported = hasCustomImported,
-                        customSchemaName = customSchemaName,
-                        installedCustomSchemas = installedCustomSchemas,
-                        activeCustomSchemaId = activeCustomSchemaId,
-                        activeProfile = activeProfile,
                         onSwitchScheme = { nextScheme ->
                             repository.updateSettings { it.copy(inputScheme = nextScheme) }
                             scope.launch(Dispatchers.IO) {
                                 runCatching {
-                                    if (rimeDataManager.isSchemeHandledByEnhancedEngine(nextScheme)) {
-                                        rimeDataManager.activateEnhancedSchemeSync(nextScheme)
-                                    }
                                     TypeFreeApp.instance.rimeInputEngine.setInputScheme(nextScheme)
                                 }
                             }
-                        },
-                        onSelectCustomSchema = { targetSchemaId ->
-                            scope.launch(Dispatchers.IO) {
-                                runCatching {
-                                    rimeDataManager.selectCustomSchemaSync(targetSchemaId)
-                                    TypeFreeApp.instance.rimeInputEngine.setInputScheme(InputScheme.RIME_CUSTOM)
-                                }
-                            }
-                            repository.updateSettings { it.copy(inputScheme = InputScheme.RIME_CUSTOM) }
-                        },
-                        onGoToDictTab = { selectSubTab(AppDestinations.SUBTAB_KB_DICT) }
+                        }
                     )
                 }
 
@@ -288,7 +214,7 @@ fun KeyboardStudioScreen(
                     KeyboardGestureAndSnippetsPane(
                         repository = repository,
                         settings = settings,
-                        activeSchemaId = activeProfile.schemaId.ifBlank { "flypy" }
+                        activeSchemaId = settings.inputScheme.rimeSchemaId.ifBlank { "rime_ice" }
                     )
                 }
 
@@ -296,9 +222,8 @@ fun KeyboardStudioScreen(
                     KeyboardDictionaryPane(
                         repository = repository,
                         settings = settings,
-                        isolationKind = isolationKind,
-                        activeProfile = activeProfile,
-                        rimeDeployState = rimeDeployState
+                        rimeDeployState = rimeDeployState,
+                        metadataVersion = metadataVersion
                     )
                 }
             }
@@ -312,24 +237,9 @@ private fun KeyboardSchemeAndLayoutPane(
     repository: AppRepository,
     settings: AppSettings,
     isolationKind: SchemeIsolationKind,
-    hasCustomImported: Boolean,
-    customSchemaName: String?,
-    installedCustomSchemas: List<com.typefree.ime.ime.engine.RimeDataManager.InstalledCustomSchema>,
-    activeCustomSchemaId: String,
-    activeProfile: SchemaProfile,
-    onSwitchScheme: (InputScheme) -> Unit,
-    onSelectCustomSchema: (String) -> Unit,
-    onGoToDictTab: () -> Unit
+    onSwitchScheme: (InputScheme) -> Unit
 ) {
     var showCheatSheetDialog by remember { mutableStateOf(false) }
-
-    val customChipTitle = remember(hasCustomImported, customSchemaName, activeProfile) {
-        when {
-            hasCustomImported && !customSchemaName.isNullOrBlank() -> customSchemaName
-            hasCustomImported && activeProfile.displayName.isNotBlank() -> activeProfile.displayName
-            else -> "五笔 / 键道 / 自定义"
-        }
-    }
 
     Column(
         modifier = Modifier
@@ -367,9 +277,9 @@ private fun KeyboardSchemeAndLayoutPane(
                         )
                         Text(
                             text = tr(
-                                "仅显示当前激活方案的专属开关，互不干扰",
-                                "Configure Chinese Rime / Shuangpin / Codetable schemes alongside English QWERTY",
-                                "僅顯示目前啟用方案的專屬開關，互不干擾"
+                                "仅保留全拼、九键 T9 与小鹤双拼（26 键 / 14 键）",
+                                "Configure Full Pinyin, 9-Key T9, and Flypy Shuangpin alongside English QWERTY",
+                                "僅保留全拼、九鍵 T9 與小鶴雙拼（26 鍵 / 14 鍵）"
                             ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -390,7 +300,7 @@ private fun KeyboardSchemeAndLayoutPane(
                     }
                 }
 
-                // 顶部方案选择器（内置方案 + 所有已安装的自定义/预设方案）
+                // 顶部方案选择器（全拼 / 九键拼音 / 小鹤双拼 26键 / 小鹤双拼 14键）
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -400,8 +310,7 @@ private fun KeyboardSchemeAndLayoutPane(
                         InputScheme.RIME_PINYIN to tr("全拼", "Full Pinyin", "全拼"),
                         InputScheme.RIME_T9_PINYIN to tr("九键拼音", "9-Key T9", "九鍵拼音"),
                         InputScheme.RIME_DOUBLE_PINYIN_FLYPY to tr("小鹤双拼", "Double Pinyin", "小鶴雙拼"),
-                        InputScheme.RIME_DOUBLE_PINYIN_FLYPY_14 to tr("小鹤14键", "14-Key Flypy", "小鶴14鍵"),
-                        InputScheme.FLYPY_TABLE to tr("小鹤音形", "Flypy 4-Code", "小鶴音形")
+                        InputScheme.RIME_DOUBLE_PINYIN_FLYPY_14 to tr("小鹤14键", "14-Key Flypy", "小鶴14鍵")
                     )
                     builtinItems.forEach { (scheme, label) ->
                         val selected = settings.inputScheme == scheme
@@ -421,334 +330,43 @@ private fun KeyboardSchemeAndLayoutPane(
                             )
                         )
                     }
-                    if (installedCustomSchemas.isNotEmpty()) {
-                        installedCustomSchemas.forEach { customItem ->
-                            val selected = settings.inputScheme == InputScheme.RIME_CUSTOM &&
-                                activeCustomSchemaId == customItem.schemaId
-                            FilterChip(
-                                selected = selected,
-                                onClick = { onSelectCustomSchema(customItem.schemaId) },
-                                label = {
-                                    Text(
-                                        text = customItem.displayName,
-                                        fontSize = 12.sp,
-                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                    )
-                                },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                                )
-                            )
-                        }
-                    } else {
-                        val selected = settings.inputScheme == InputScheme.RIME_CUSTOM
-                        FilterChip(
-                            selected = selected,
-                            onClick = { onSwitchScheme(InputScheme.RIME_CUSTOM) },
-                            label = {
-                                Text(
-                                    text = customChipTitle,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                            )
-                        )
-                    }
                 }
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f))
 
-                // 按激活方案动态显示专属区
-                when (isolationKind) {
-                    SchemeIsolationKind.XIAOHE_YINXING -> {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(10.dp),
-                            color = TypeFreeEmerald.copy(alpha = 0.10f)
-                        ) {
-                            Text(
-                                text = "当前方案：小鹤音形（四码定长）",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = TypeFreeEmerald,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
-                        }
-
-                        PreferenceSwitchRow(
-                            title = "四码 5 键底排（宽次选 ,）",
-                            subtitle = "开启后底排变为「123 · ，次选 · 空格(长按切中英) · 。三选 · 回车」，更不易误触句号",
-                            checked = settings.codetableFiveKeyBottomRow,
-                            onCheckedChange = { enabled ->
-                                repository.updateSettings { it.copy(codetableFiveKeyBottomRow = enabled) }
-                            }
-                        )
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
-
-                        PreferenceSwitchRow(
-                            title = "候选状态下「, / .」选第 2 / 第 3 候选",
-                            subtitle = "有重码时底排「,」上屏次选、「.」上屏三选；关闭则用逗号/句号顶字上屏",
-                            checked = settings.flypyCommaPeriodQuickSelect,
-                            onCheckedChange = { enabled ->
-                                repository.updateSettings { it.copy(flypyCommaPeriodQuickSelect = enabled) }
-                            }
-                        )
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
-
-                        PreferenceSwitchRow(
-                            title = "小鹤 o* 快捷指令",
-                            subtitle = "支持 orq 日期星期、ouj 时间、ofi 反查、oqm 全码字、odz 单字、ovy/ojf/oai 等直通候选",
-                            checked = settings.xiaoheDirectCommandsEnabled,
-                            onCheckedChange = { enabled ->
-                                repository.updateSettings { it.copy(xiaoheDirectCommandsEnabled = enabled) }
-                            }
-                        )
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
-
-                        PreferenceSwitchRow(
-                            title = "空码二简逆切分",
-                            subtitle = "4 码无精确匹配时自动按「2+(1~2)」切分为前段二简字词与后段候选，加速连打",
-                            checked = settings.xiaoheReverseSplitEnabled,
-                            onCheckedChange = { enabled ->
-                                repository.updateSettings { it.copy(xiaoheReverseSplitEnabled = enabled) }
-                            }
-                        )
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
-
-                        val currentNatLimit = settings.xiaoheNaturalContinuationLimit
-                            .coerceIn(1, com.typefree.ime.data.MAX_NATURAL_CONTINUATION_LIMIT)
-                        PreferenceSwitchRow(
-                            title = "空码多条原序顺延",
-                            subtitle = "空码时展示最多 ${currentNatLimit} 条更长编码顺延词（明文码表按原行序，预编译包按常用词频）",
-                            checked = settings.xiaoheNaturalContinuationEnabled,
-                            onCheckedChange = { enabled ->
-                                repository.updateSettings { it.copy(xiaoheNaturalContinuationEnabled = enabled) }
-                            }
-                        )
-                        if (settings.xiaoheNaturalContinuationEnabled) {
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                com.typefree.ime.data.NATURAL_CONTINUATION_LIMIT_OPTIONS.forEach { count ->
-                                    val selected = currentNatLimit == count
-                                    FilterChip(
-                                        selected = selected,
-                                        onClick = {
-                                            repository.updateSettings {
-                                                it.copy(xiaoheNaturalContinuationLimit = count)
-                                            }
-                                        },
-                                        label = {
-                                            Text(
-                                                text = if (count == com.typefree.ime.data.DEFAULT_NATURAL_CONTINUATION_LIMIT) {
-                                                    "${count} 条 · 默认"
-                                                } else {
-                                                    "${count} 条"
-                                                },
-                                                fontSize = 12.sp,
-                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                            )
-                                        },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                                        )
-                                    )
-                                }
-                            }
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
-
-                        PreferenceSwitchRow(
-                            title = "L2 高频复现造词建议",
-                            subtitle = "仅在内存滑窗统计同一未收录 2~4 字词复现 ≥3 次时在候选条弹窗确认，绝不静默写盘",
-                            checked = settings.phraseSuggestionL2Enabled,
-                            onCheckedChange = { enabled ->
-                                repository.updateSettings { it.copy(phraseSuggestionL2Enabled = enabled) }
-                            }
-                        )
-                    }
-
-                    SchemeIsolationKind.CUSTOM_CODETABLE -> {
-                        if (!hasCustomImported) {
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(12.dp),
-                                color = TypeFreeAmber.copy(alpha = 0.12f),
-                                border = BorderStroke(1.dp, TypeFreeAmber.copy(alpha = 0.45f))
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = "尚未导入五笔 / 星空键道等自定义方案包",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    TextButton(onClick = onGoToDictTab) {
-                                        Text("去安装 →", fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                            }
-                        } else {
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(10.dp),
-                                color = TypeFreeEmerald.copy(alpha = 0.10f)
-                            ) {
-                                Text(
-                                    text = "当前码表方案：${customSchemaName ?: activeProfile.displayName} (${activeProfile.schemaId})",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = TypeFreeEmerald,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
-                            }
-                        }
-
-                        PreferenceSwitchRow(
-                            title = "四码 5 键底排（宽次选 ,）",
-                            subtitle = "开启后底排变为「123 · ，次选 · 空格(长按切中英) · 。三选 · 回车」",
-                            checked = settings.codetableFiveKeyBottomRow,
-                            onCheckedChange = { enabled ->
-                                repository.updateSettings { it.copy(codetableFiveKeyBottomRow = enabled) }
-                            }
-                        )
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
-
-                        PreferenceSwitchRow(
-                            title = "候选状态下「, / .」选第 2 / 第 3 候选",
-                            subtitle = "有重码时底排「,」上屏次选、「.」上屏三选；关闭则用逗号/句号顶字上屏",
-                            checked = settings.flypyCommaPeriodQuickSelect,
-                            onCheckedChange = { enabled ->
-                                repository.updateSettings { it.copy(flypyCommaPeriodQuickSelect = enabled) }
-                            }
-                        )
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
-
-                        PreferenceSwitchRow(
-                            title = "锁死码表原序",
-                            subtitle = "保持码表文件原始候选排序，关闭动态调频以保护定长肌肉记忆",
-                            checked = settings.fixedCandidateOrder ?: true,
-                            onCheckedChange = { fixed ->
-                                repository.updateSettings { it.copy(fixedCandidateOrder = fixed) }
-                            }
-                        )
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
-
-                        val customNatLimit = settings.xiaoheNaturalContinuationLimit
-                            .coerceIn(1, com.typefree.ime.data.MAX_NATURAL_CONTINUATION_LIMIT)
-                        PreferenceSwitchRow(
-                            title = "空码多条原序顺延",
-                            subtitle = "无精确匹配时展示最多 ${customNatLimit} 条更长编码顺延词（明文码表按原行序，预编译包按常用词频）",
-                            checked = settings.xiaoheNaturalContinuationEnabled,
-                            onCheckedChange = { enabled ->
-                                repository.updateSettings { it.copy(xiaoheNaturalContinuationEnabled = enabled) }
-                            }
-                        )
-                        if (settings.xiaoheNaturalContinuationEnabled) {
-                            FlowRow(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                com.typefree.ime.data.NATURAL_CONTINUATION_LIMIT_OPTIONS.forEach { count ->
-                                    val selected = customNatLimit == count
-                                    FilterChip(
-                                        selected = selected,
-                                        onClick = {
-                                            repository.updateSettings {
-                                                it.copy(xiaoheNaturalContinuationLimit = count)
-                                            }
-                                        },
-                                        label = {
-                                            Text(
-                                                text = if (count == com.typefree.ime.data.DEFAULT_NATURAL_CONTINUATION_LIMIT) {
-                                                    "${count} 条 · 默认"
-                                                } else {
-                                                    "${count} 条"
-                                                },
-                                                fontSize = 12.sp,
-                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                                            )
-                                        },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                                        )
-                                    )
-                                }
-                            }
-                        }
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
-
-                        PreferenceSwitchRow(
-                            title = "L2 高频复现造词建议",
-                            subtitle = "仅内存滑窗统计复现 ≥3 次后提示录入用户词库，绝不静默写盘",
-                            checked = settings.phraseSuggestionL2Enabled,
-                            onCheckedChange = { enabled ->
-                                repository.updateSettings { it.copy(phraseSuggestionL2Enabled = enabled) }
-                            }
-                        )
-                    }
-
-                    SchemeIsolationKind.PINYIN_OR_DOUBLE_PINYIN -> {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                        ) {
-                            Text(
-                                text = "当前拼音方案：${settings.inputScheme.label}",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
-                        }
-
-                        PreferenceSwitchRow(
-                            title = "智能词频动态调频",
-                            subtitle = "根据日常选词习惯自动提升常用词句权重，整句连打更顺手",
-                            checked = !(settings.fixedCandidateOrder ?: false),
-                            onCheckedChange = { dynamicFreq ->
-                                repository.updateSettings { it.copy(fixedCandidateOrder = !dynamicFreq) }
-                            }
-                        )
-
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
-
-                        PreferenceSwitchRow(
-                            title = "智能下一词联想预测",
-                            subtitle = "上屏中文词句后在候选条展示高概率后续词汇与常用搭配",
-                            checked = settings.predictionEnabled,
-                            onCheckedChange = { enabled ->
-                                repository.updateSettings { it.copy(predictionEnabled = enabled) }
-                            }
-                        )
-                    }
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                ) {
+                    Text(
+                        text = "当前拼音方案：${settings.inputScheme.label}",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
                 }
+
+                PreferenceSwitchRow(
+                    title = "智能词频动态调频",
+                    subtitle = "根据日常选词习惯自动提升常用词句权重，整句连打更顺手",
+                    checked = !(settings.fixedCandidateOrder ?: false),
+                    onCheckedChange = { dynamicFreq ->
+                        repository.updateSettings { it.copy(fixedCandidateOrder = !dynamicFreq) }
+                    }
+                )
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
+
+                PreferenceSwitchRow(
+                    title = "智能下一词联想预测",
+                    subtitle = "上屏中文词句后在候选条展示高概率后续词汇与常用搭配",
+                    checked = settings.predictionEnabled,
+                    onCheckedChange = { enabled ->
+                        repository.updateSettings { it.copy(predictionEnabled = enabled) }
+                    }
+                )
             }
         }
 
@@ -1007,30 +625,14 @@ private fun KeyboardSchemeAndLayoutPane(
     }
 
     if (showCheatSheetDialog) {
-        val (dialogTitle, tips) = when (isolationKind) {
-            SchemeIsolationKind.XIAOHE_YINXING -> "小鹤音形手势速查" to listOf(
-                "编码与顶字：四码唯一自动上屏；第 5 码顶首选上屏；Shift 有码时清码",
-                "o* 快捷指令：orq 日期星期、ouj 时间、ofi 反查、oqm 全码字、odz 单字",
-                "通配反查：长按 Z 输入 ` 反查（如 ji` 知音查形、`bo 知形查音）",
-                "短语与快符：空闲态上滑句号（.）出 / 触发编码短语；空闲态上滑或长按逗号输入分号 ;（长按 L 输入冒号 ：）",
-                "中英切换：长按空格或点击顶栏中/英切换；上滑字母键快速输出对应符号",
-                "编辑操作：长按 A/X/C/V 全选/剪切/复制/粘贴；上滑 I 撤回，上滑 F 重复"
-            )
-            SchemeIsolationKind.CUSTOM_CODETABLE -> "${customSchemaName ?: activeProfile.displayName} 手势速查" to listOf(
-                "定长与顶字：按当前码表方案规则上屏或第 5 码顶字上屏；Shift 有码时清码",
-                "重码选词：候选态点击底排 , / . 快速选第 2 / 第 3 候选",
-                "编码短语：空闲态上滑句号（.）出 / 触发自定义编码短语（如 /sd）",
-                "中英切换：长按空格或点击顶栏中/英按钮随时切换",
-                "26 键上滑 / 长按：上滑出快符，长按 Q–P 出数字 1–0，A/X/C/V 编辑操作"
-            )
-            SchemeIsolationKind.PINYIN_OR_DOUBLE_PINYIN -> "${settings.inputScheme.label} 手势速查" to listOf(
-                "整句连打：连续输入拼音或小鹤双拼，空格上屏首选，数字或点选候选词",
-                "空格滑移选词与中英：长按空格切中/英，左右滑动空格移动光标",
-                "编码短语：空闲态上滑句号（.）出 / 触发自定义编码短语（如 /sd、/yx）",
-                "26 键上滑 / 长按：上滑字母键出快捷符号，长按 Q–P 出数字 1–0",
-                "编辑与撤回：长按 A/X/C/V 全选/剪切/复制/粘贴；上滑 I 撤回上屏"
-            )
-        }
+        val (dialogTitle, tips) = "${settings.inputScheme.label} 手势速查" to listOf(
+            "整句连打：连续输入全拼、九键 T9 或小鹤双拼（26 键 / 14 键），空格上屏首选",
+            "14 键精准输入：点按双键由引擎整句消歧，左滑/右滑直接输入左/右精确字母",
+            "空格滑移与中英：长按空格切中/英，左右滑动空格移动光标",
+            "编码短语：空闲态上滑句号（.）出 / 触发自定义编码短语（如 /sd、/yx）",
+            "26 键上滑 / 长按：上滑字母键出快捷符号，长按 Q–P 出数字 1–0",
+            "编辑与撤回：长按 A/X/C/V 全选/剪切/复制/粘贴；上滑 I 撤回上屏"
+        )
         AlertDialog(
             onDismissRequest = { showCheatSheetDialog = false },
             title = { Text(dialogTitle) },
@@ -1091,15 +693,12 @@ private fun KeyboardGestureAndSnippetsPane(
 private fun KeyboardDictionaryPane(
     repository: AppRepository,
     settings: AppSettings,
-    isolationKind: SchemeIsolationKind,
-    activeProfile: SchemaProfile,
-    rimeDeployState: RimeDeploymentState
+    rimeDeployState: RimeDeploymentState,
+    metadataVersion: Long
 ) {
     val context = LocalContext.current
-    val appLang = LocalAppLanguage.current
     val scope = rememberCoroutineScope()
     val rimeDataManager = remember { TypeFreeApp.instance.rimeDataManager }
-    val flypyDict by TypeFreeApp.instance.flypyDictionary.collectAsState()
     val statsRev by repository.dailyStatsRevision.collectAsState()
     val allSnapshot = remember(settings, statsRev) {
         repository.computeInsightsSnapshot(StatsTimeRange.ALL)
@@ -1114,38 +713,12 @@ private fun KeyboardDictionaryPane(
     val primarySchemeLabel = mainSchemeStat?.displayName ?: SchemeStatsKeys.displayNameForKey(activeSchemeKey)
     val primarySchemeChars = mainSchemeStat?.chars ?: allSnapshot.keyChars
     val personalPredictionCount = allSnapshot.personalBigramCount + allSnapshot.personalTrigramCount
-    val isCustomActive = remember(flypyDict) { FlypyDictionary.isCustomDictionaryActive(context) }
     val isDeployingRime = rimeDeployState is RimeDeploymentState.Deploying
     val readyRimeState = rimeDeployState as? RimeDeploymentState.Ready
     val hasFullIce = readyRimeState?.hasFullRimeIce ?: rimeDataManager.hasFullRimeIceDictionary()
     val hasExtIce = readyRimeState?.hasExtRimeIce ?: rimeDataManager.hasExtRimeIceDictionary()
     val hasTencentIce = readyRimeState?.hasTencentRimeIce ?: rimeDataManager.hasTencentRimeIceDictionary()
     val activeGrammarId = readyRimeState?.activeGrammarModelId ?: rimeDataManager.installedGrammarModelId()
-
-    var showRimeImportDialog by remember { mutableStateOf(false) }
-    var showRestoreConfirmDialog by remember { mutableStateOf(false) }
-
-    val rimeZipPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        if (uri != null) {
-            scope.launch {
-                try {
-                    val importResult = withContext(Dispatchers.IO) {
-                        context.contentResolver.openInputStream(uri)?.use { stream ->
-                            rimeDataManager.importEnhancedSchemaPackage(stream)
-                        } ?: throw IllegalArgumentException("无法读取所选 ZIP 文件")
-                    }
-                    TypeFreeApp.instance.rimeInputEngine.setInputScheme(InputScheme.RIME_CUSTOM)
-                    repository.updateSettings { it.copy(inputScheme = InputScheme.RIME_CUSTOM) }
-                    val label = importResult.displayName.ifBlank { "自定义 Rime 方案" }
-                    Toast.makeText(context, "✓ 已导入并部署「$label」", Toast.LENGTH_LONG).show()
-                } catch (e: Exception) {
-                    Toast.makeText(context, "导入 Rime 方案包失败: ${e.message ?: "格式错误"}", Toast.LENGTH_LONG).show()
-                }
-            }
-        }
-    }
 
     Column(
         modifier = Modifier
@@ -1154,6 +727,13 @@ private fun KeyboardDictionaryPane(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        // 扩展词库导入器（Gboard / .scel / .dict.yaml / .txt）与纯本地通讯录人名
+        UserLexiconManagementCard(
+            repository = repository,
+            rimeDeployState = rimeDeployState,
+            metadataVersion = metadataVersion
+        )
+
         // 轻量级端侧输入资产卡（主方案累计字数 / 私人 L2 联想记忆 / 短语省字）
         Card(
             modifier = Modifier.fillMaxWidth(),
@@ -1209,103 +789,8 @@ private fun KeyboardDictionaryPane(
             }
         }
 
-        if (isolationKind != SchemeIsolationKind.PINYIN_OR_DOUBLE_PINYIN) {
-            // 小鹤 / 码表方案：精简后的 CodetableAdvancedManagementCard + ZIP 导入 & 兼容 TSV 导入
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.52f))
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = TypeFreeIcons.KeyboardGrid,
-                                contentDescription = null,
-                                tint = TypeFreeEmerald,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Text(
-                                text = "码表词库与方案包",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = TypeFreeEmerald.copy(alpha = 0.14f)
-                        ) {
-                            Text(
-                                text = if (isolationKind == SchemeIsolationKind.XIAOHE_YINXING) {
-                                    "小鹤音形 (${flypyDict.codeCount} 编码)"
-                                } else {
-                                    "${activeProfile.displayName} (${activeProfile.schemaId})"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = TypeFreeEmerald,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = {
-                                rimeZipPickerLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*"))
-                            },
-                            enabled = !isDeployingRime,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Text("导入 Rime 方案包 (.zip)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        }
-                        OutlinedButton(
-                            onClick = { showRimeImportDialog = true },
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Text("导入 TSV 码表", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-
-                    if (isCustomActive) {
-                        TextButton(
-                            onClick = { showRestoreConfirmDialog = true },
-                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
-                        ) {
-                            Text("恢复内置默认开源词库", style = MaterialTheme.typography.labelMedium)
-                        }
-                    }
-                }
-            }
-
-            CodetableAdvancedManagementCard(
-                repository = repository,
-                settings = settings,
-                activeProfile = activeProfile,
-                rimeDeployState = rimeDeployState,
-                defaultExpanded = true
-            )
-        } else {
-            // 全拼 / 小鹤双拼 / 九键拼音：雾凇拼音词库管理 + 八元组语法模型
-            Card(
+        // 全拼 / 九键拼音 / 小鹤双拼(26键/14键)：雾凇拼音词库管理 + 八元组语法模型
+        Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(18.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -1461,33 +946,19 @@ private fun KeyboardDictionaryPane(
                         )
                     }
 
-                    Row(
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                runCatching { rimeDataManager.restoreDefaultRimeData(settings.inputScheme) }
+                                    .onSuccess { Toast.makeText(context, "已恢复默认雾凇词库", Toast.LENGTH_SHORT).show() }
+                                    .onFailure { Toast.makeText(context, "恢复失败: ${it.message}", Toast.LENGTH_SHORT).show() }
+                            }
+                        },
+                        enabled = !isDeployingRime,
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        shape = RoundedCornerShape(10.dp)
                     ) {
-                        OutlinedButton(
-                            onClick = {
-                                rimeZipPickerLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*"))
-                            },
-                            enabled = !isDeployingRime,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Text("导入 Rime 方案包 (.zip)", fontSize = 12.sp)
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                scope.launch {
-                                    runCatching { rimeDataManager.restoreDefaultRimeData(settings.inputScheme) }
-                                        .onSuccess { Toast.makeText(context, "已恢复默认雾凇词库", Toast.LENGTH_SHORT).show() }
-                                        .onFailure { Toast.makeText(context, "恢复失败: ${it.message}", Toast.LENGTH_SHORT).show() }
-                                }
-                            },
-                            enabled = !isDeployingRime,
-                            shape = RoundedCornerShape(10.dp)
-                        ) {
-                            Text("恢复默认", fontSize = 12.sp)
-                        }
+                        Text("恢复默认雾凇词库（清空自定义扩展词库）", fontSize = 12.sp)
                     }
                 }
             }
@@ -1643,45 +1114,7 @@ private fun KeyboardDictionaryPane(
                 }
             }
 
-            BuiltInPresetSchemasCard(
-                repository = repository,
-                rimeDeployState = rimeDeployState,
-                defaultExpanded = true
-            )
-        }
-
         Spacer(modifier = Modifier.height(10.dp))
-    }
-
-    if (showRimeImportDialog) {
-        RimeDictionaryImportDialog(onDismiss = { showRimeImportDialog = false })
-    }
-
-    if (showRestoreConfirmDialog) {
-        AlertDialog(
-            onDismissRequest = { showRestoreConfirmDialog = false },
-            title = { Text("恢复内置开源词库") },
-            text = { Text("确定要清除当前自定义私有码表并恢复默认内置开源词库吗？") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        scope.launch {
-                            try {
-                                withContext(Dispatchers.IO) {
-                                    FlypyDictionary.restoreDefaultDictionary(context)
-                                    TypeFreeApp.instance.reloadFlypyDictionary()
-                                }
-                                Toast.makeText(context, "已恢复内置默认开源词库", Toast.LENGTH_SHORT).show()
-                            } catch (e: Exception) {
-                                Toast.makeText(context, "恢复失败: ${e.message}", Toast.LENGTH_SHORT).show()
-                            }
-                            showRestoreConfirmDialog = false
-                        }
-                    }
-                ) { Text("确认恢复") }
-            },
-            dismissButton = { TextButton(onClick = { showRestoreConfirmDialog = false }) { Text("取消") } }
-        )
     }
 }
 

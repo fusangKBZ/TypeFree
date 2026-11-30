@@ -311,7 +311,7 @@ fun PredictionCandidateBar(
 fun FloatingPreeditCapsule(
     composingCode: String,
     preeditDisplay: String = composingCode,
-    inputScheme: InputScheme = InputScheme.FLYPY_TABLE
+    inputScheme: InputScheme = InputScheme.RIME_PINYIN
 ) {
     val palette = LocalTypeFreeKeyboardPalette.current
     val displayPreedit = remember(preeditDisplay, composingCode, inputScheme) {
@@ -494,7 +494,7 @@ fun Flypy14PinyinOverhangBar(
 fun CandidateStrip(
     composingCode: String,
     preeditDisplay: String = composingCode,
-    inputScheme: InputScheme = InputScheme.FLYPY_TABLE,
+    inputScheme: InputScheme = InputScheme.RIME_PINYIN,
     candidates: List<FlypyCandidate>,
     hasMoreCandidates: Boolean = false,
     isSheetExpanded: Boolean,
@@ -829,7 +829,7 @@ fun FlypyComposingCandidateBar(
     CandidateStrip(
         composingCode = composingCode,
         preeditDisplay = composingCode,
-        inputScheme = InputScheme.FLYPY_TABLE,
+        inputScheme = InputScheme.RIME_PINYIN,
         candidates = candidates,
         isSheetExpanded = isSheetExpanded,
         onSelectCandidate = onSelectCandidate,
@@ -857,7 +857,7 @@ fun CandidateGridOverlay(
     activeSyllable: String = "",
     onSelectSyllable: (String) -> Unit = {},
     onUnlockSyllable: (Int) -> Unit = {},
-    inputScheme: InputScheme = InputScheme.FLYPY_TABLE,
+    inputScheme: InputScheme = InputScheme.RIME_PINYIN,
     onClearCode: (() -> Unit)? = null
 ) {
     val palette = LocalTypeFreeKeyboardPalette.current
