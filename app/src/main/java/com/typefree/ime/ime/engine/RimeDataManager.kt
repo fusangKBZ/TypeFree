@@ -11,6 +11,13 @@ import com.typefree.core.ime.importer.ImportMode
 import com.typefree.core.ime.importer.SchemaImportResult
 import com.typefree.core.ime.importer.SchemaPackageImporter
 import com.typefree.core.ime.importer.SubDictToggleManager
+import com.typefree.core.ime.lexicon.ExternalLexiconParseResult
+import com.typefree.core.ime.lexicon.ExternalLexiconParser
+import com.typefree.core.ime.lexicon.LexiconWordEntry
+import com.typefree.core.ime.lexicon.LocalHanziPinyinConverter
+import com.typefree.core.ime.lexicon.UserLexiconDescriptor
+import com.typefree.core.ime.lexicon.UserLexiconSource
+import com.typefree.core.ime.lexicon.UserRimeLexiconManager
 import com.typefree.core.ime.overlay.SymbolTrie
 import com.typefree.core.ime.profile.SchemaInspector
 import com.typefree.core.ime.profile.SchemaProfile
@@ -123,6 +130,36 @@ class RimeDataManager(
 
     @Volatile
     private var cachedOpenWordFrequencyMap: Map<String, Int>? = null
+
+    @Volatile
+    private var cachedPinyinConverter: LocalHanziPinyinConverter? = null
+
+    data class ContactsImportSummary(
+        val descriptor: UserLexiconDescriptor?,
+        val importedCount: Int,
+        val skippedCount: Int
+    )
+
+    fun getUserLexiconManager(): UserRimeLexiconManager = UserRimeLexiconManager(sharedDir)
+
+    fun listUserLexicons(): List<UserLexiconDescriptor> = getUserLexiconManager().listLexicons()
+
+    private fun getOrLoadPinyinConverter(): LocalHanziPinyinConverter {
+        cachedPinyinConverter?.takeIf { it.charCount > 0 }?.let { return it }
+        val charFile = File(sharedDir, CHAR_DICT_RELATIVE_PATH)
+        val baseFile = File(sharedDir, BASE_DICT_RELATIVE_PATH)
+        if (!charFile.isFile) {
+            extractBuiltInAssetsIfNeeded(forceOverwrite = false)
+        }
+        val loaded = LocalHanziPinyinConverter.loadFromFiles(
+            charDictFile = charFile,
+            phraseDictFile = baseFile.takeIf { it.isFile }
+        )
+        if (loaded.charCount > 0) {
+            cachedPinyinConverter = loaded
+        }
+        return loaded
+    }
 
     private fun getOrLoadOpenWordFrequencyMap(): Map<String, Int> {
         cachedOpenWordFrequencyMap?.let { return it }
@@ -974,6 +1011,11 @@ class RimeDataManager(
             tables.add("cn_dicts/8105")
             tables.add("cn_dicts/base")
         }
+        for (userTable in getUserLexiconManager().enabledImportTablePaths()) {
+            if (userTable !in tables) {
+                tables.add(userTable)
+            }
+        }
         val yaml = buildString {
             appendLine("# Auto-managed by TypeFree RimeDataManager (iDvel/rime-ice tag $RIME_ICE_RELEASE_TAG)")
             appendLine("# encoding: utf-8")
@@ -1059,6 +1101,8 @@ class RimeDataManager(
         }
         File(sharedDir, "lua").deleteRecursively()
         File(sharedDir, "opencc").deleteRecursively()
+        getUserLexiconManager().clearAllUserLexicons()
+        cachedPinyinConverter = null
         syncGrammarPatches(null)
         invalidateCompiledTableFiles()
         extractBuiltInAssetsIfNeeded(forceOverwrite = true)
@@ -1331,6 +1375,120 @@ class RimeDataManager(
         )
         reloadActiveEnhancedSchemaSync(targetId)
         descriptor
+    }
+
+    suspend fun previewExternalLexicon(
+        fileName: String,
+        inputStream: InputStream
+    ): ExternalLexiconParseResult = withContext(Dispatchers.IO) {
+        sharedDir.mkdirs()
+        val converter = getOrLoadPinyinConverter()
+        ExternalLexiconParser.parse(fileName, inputStream, converter)
+    }
+
+    suspend fun importParsedUserLexicon(
+        displayName: String,
+        source: UserLexiconSource,
+        entries: List<LexiconWordEntry>,
+        fixedId: String? = null
+    ): UserLexiconDescriptor = withContext(Dispatchers.IO) {
+        sharedDir.mkdirs()
+        userDir.mkdirs()
+        extractBuiltInAssetsIfNeeded(forceOverwrite = false)
+        val descriptor = getUserLexiconManager().saveLexicon(
+            displayName = displayName,
+            source = source,
+            entries = entries,
+            fixedId = fixedId,
+            enabled = true
+        )
+        redeployRimeIceAfterUserLexiconChangeSync("正在挂载扩展词库「${descriptor.displayName}」…")
+        descriptor
+    }
+
+    suspend fun setUserLexiconEnabled(id: String, enabled: Boolean): Boolean = withContext(Dispatchers.IO) {
+        val changed = getUserLexiconManager().setEnabled(id, enabled)
+        if (changed) {
+            redeployRimeIceAfterUserLexiconChangeSync("正在同步扩展词库配置…")
+        }
+        changed
+    }
+
+    suspend fun deleteUserLexicon(id: String): Boolean = withContext(Dispatchers.IO) {
+        val removed = getUserLexiconManager().deleteLexicon(id)
+        if (removed) {
+            redeployRimeIceAfterUserLexiconChangeSync("正在移除扩展词库并重编译…")
+        }
+        removed
+    }
+
+    suspend fun importLocalContactNames(
+        rawDisplayNames: Iterable<String>
+    ): ContactsImportSummary = withContext(Dispatchers.IO) {
+        sharedDir.mkdirs()
+        userDir.mkdirs()
+        extractBuiltInAssetsIfNeeded(forceOverwrite = false)
+        val converter = getOrLoadPinyinConverter()
+        val (entries, skipped) = ExternalLexiconParser.convertContactNamesToEntries(
+            rawDisplayNames = rawDisplayNames,
+            converter = converter
+        )
+        if (entries.isEmpty()) {
+            return@withContext ContactsImportSummary(
+                descriptor = null,
+                importedCount = 0,
+                skippedCount = skipped
+            )
+        }
+        val descriptor = getUserLexiconManager().saveLexicon(
+            displayName = "本机通讯录人名",
+            source = UserLexiconSource.CONTACTS,
+            entries = entries,
+            fixedId = UserRimeLexiconManager.CONTACTS_LEXICON_ID,
+            enabled = true
+        )
+        redeployRimeIceAfterUserLexiconChangeSync("正在挂载本地通讯录人名 (${entries.size} 条)…")
+        ContactsImportSummary(
+            descriptor = descriptor,
+            importedCount = entries.size,
+            skippedCount = skipped
+        )
+    }
+
+    suspend fun clearContactsLexicon(): Boolean = withContext(Dispatchers.IO) {
+        val removed = getUserLexiconManager().deleteLexicon(UserRimeLexiconManager.CONTACTS_LEXICON_ID)
+        if (removed) {
+            redeployRimeIceAfterUserLexiconChangeSync("已清空通讯录词库，正在重编译…")
+        }
+        removed
+    }
+
+    private fun redeployRimeIceAfterUserLexiconChangeSync(statusLabel: String): RimeDeploymentState = synchronized(deployLock) {
+        val t0 = System.currentTimeMillis()
+        try {
+            _deploymentState.value = RimeDeploymentState.Deploying(0.35f, statusLabel)
+            sharedDir.mkdirs()
+            userDir.mkdirs()
+            syncRimeIceDictYaml()
+            syncGrammarPatches(installedGrammarModelId())
+            invalidateCompiledTableFiles()
+            val targetSchemaId = rimeBridge.activeSchemaId.ifBlank { "rime_ice" }
+            ensureDefaultCustomYaml(sharedDir, primarySchemaId = targetSchemaId)
+            rimeBridge.initialize(sharedDir.absolutePath, userDir.absolutePath)
+            rimeBridge.deploy(targetSchemaId)
+            val elapsed = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
+            val ready = buildReadyState(
+                wordCount = rimeBridge.wordCount,
+                deployDurationMs = elapsed
+            )
+            _deploymentState.value = ready
+            _metadataVersion.value++
+            ready
+        } catch (e: Exception) {
+            val err = RimeDeploymentState.Error(e.message ?: "扩展词库部署失败")
+            _deploymentState.value = err
+            err
+        }
     }
 
     fun reloadActiveEnhancedSchemaSync(schemaId: String = activeSchemaProfile.schemaId): RimeDeploymentState {

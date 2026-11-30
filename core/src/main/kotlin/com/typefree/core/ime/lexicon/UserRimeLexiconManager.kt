@@ -1,0 +1,343 @@
+package com.typefree.core.ime.lexicon
+
+import java.io.File
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+
+enum class UserLexiconSource(val code: String, val label: String) {
+    GBOARD("gboard", "Gboard 词典"),
+    SOGOU_SCEL("scel", "搜狗细胞词库"),
+    RIME_DICT("rime", "Rime 词库"),
+    PLAIN_TEXT("txt", "文本词库"),
+    CONTACTS("contacts", "本机通讯录（仅本地）");
+
+    companion object {
+        fun fromCode(code: String): UserLexiconSource {
+            return entries.firstOrNull { it.code.equals(code, ignoreCase = true) } ?: PLAIN_TEXT
+        }
+
+        fun fromFormat(format: ExternalLexiconFormat): UserLexiconSource {
+            return when (format) {
+                ExternalLexiconFormat.GBOARD_TXT, ExternalLexiconFormat.GBOARD_ZIP -> GBOARD
+                ExternalLexiconFormat.SOGOU_SCEL -> SOGOU_SCEL
+                ExternalLexiconFormat.RIME_DICT_YAML -> RIME_DICT
+                ExternalLexiconFormat.PLAIN_TEXT -> PLAIN_TEXT
+            }
+        }
+    }
+}
+
+data class UserLexiconDescriptor(
+    val id: String,
+    val displayName: String,
+    val source: UserLexiconSource,
+    val enabled: Boolean,
+    val wordCount: Int,
+    val updatedAtMs: Long,
+    val relativeImportPath: String,
+    val relativeFilePath: String
+)
+
+/**
+ * Manages user-imported `.dict.yaml` extension tables stored under `<sharedDir>/cn_dicts/user_*.dict.yaml`
+ * and persists their metadata/toggle states in `<sharedDir>/cn_dicts/.user_lexicons.tsv`.
+ *
+ * All enabled tables are mounted into `rime_ice.dict.yaml` so Full Pinyin, 26-key Flypy,
+ * 14-key Flypy, and T9 share them automatically.
+ */
+class UserRimeLexiconManager(
+    private val sharedDir: File
+) {
+    private val cnDictsDir: File
+        get() = File(sharedDir, "cn_dicts")
+
+    private val manifestFile: File
+        get() = File(cnDictsDir, MANIFEST_FILENAME)
+
+    fun listLexicons(): List<UserLexiconDescriptor> {
+        val dir = cnDictsDir
+        if (!dir.isDirectory) return emptyList()
+
+        val stored = readManifest()
+        val existingFiles = dir.listFiles().orEmpty()
+            .filter { it.isFile && it.name.startsWith(USER_DICT_PREFIX) && it.name.endsWith(DICT_YAML_SUFFIX) }
+            .associateBy { it.name.removePrefix(USER_DICT_PREFIX).removeSuffix(DICT_YAML_SUFFIX) }
+
+        val result = ArrayList<UserLexiconDescriptor>()
+        val seen = HashSet<String>()
+
+        for (meta in stored) {
+            val file = existingFiles[meta.id] ?: continue
+            seen.add(meta.id)
+            result.add(
+                meta.copy(
+                    relativeImportPath = importPathFor(meta.id),
+                    relativeFilePath = filePathFor(meta.id)
+                )
+            )
+        }
+
+        for ((id, file) in existingFiles.entries.sortedBy { it.key }) {
+            if (seen.add(id)) {
+                val count = countEntries(file)
+                result.add(
+                    UserLexiconDescriptor(
+                        id = id,
+                        displayName = if (id == CONTACTS_LEXICON_ID) "本机通讯录人名" else id,
+                        source = if (id == CONTACTS_LEXICON_ID) UserLexiconSource.CONTACTS else UserLexiconSource.PLAIN_TEXT,
+                        enabled = true,
+                        wordCount = count,
+                        updatedAtMs = file.lastModified(),
+                        relativeImportPath = importPathFor(id),
+                        relativeFilePath = filePathFor(id)
+                    )
+                )
+            }
+        }
+
+        if (result.size != stored.size) {
+            writeManifest(result)
+        }
+        return result
+    }
+
+    fun enabledImportTablePaths(): List<String> {
+        return listLexicons()
+            .filter { it.enabled && it.wordCount > 0 }
+            .map { it.relativeImportPath }
+    }
+
+    fun findLexicon(id: String): UserLexiconDescriptor? {
+        return listLexicons().firstOrNull { it.id == id }
+    }
+
+    fun saveLexicon(
+        displayName: String,
+        source: UserLexiconSource,
+        entries: List<LexiconWordEntry>,
+        fixedId: String? = null,
+        enabled: Boolean = true,
+        nowMs: Long = System.currentTimeMillis()
+    ): UserLexiconDescriptor {
+        require(entries.isNotEmpty()) { "没有可写入词库的合法中文词条" }
+        cnDictsDir.mkdirs()
+
+        val existing = listLexicons().toMutableList()
+        val id = fixedId?.let { sanitizeId(it) }?.takeIf { it.isNotEmpty() }
+            ?: generateUniqueId(displayName, existing.map { it.id }.toSet())
+
+        val targetFile = File(sharedDir, filePathFor(id))
+        val dictName = "$USER_DICT_PREFIX$id"
+        val yaml = buildRimeDictYaml(dictName, displayName, source, entries)
+        targetFile.writeText(yaml, StandardCharsets.UTF_8)
+
+        val descriptor = UserLexiconDescriptor(
+            id = id,
+            displayName = displayName.trim().ifEmpty { id },
+            source = source,
+            enabled = enabled,
+            wordCount = entries.size,
+            updatedAtMs = nowMs,
+            relativeImportPath = importPathFor(id),
+            relativeFilePath = filePathFor(id)
+        )
+
+        val replaceIdx = existing.indexOfFirst { it.id == id }
+        if (replaceIdx >= 0) {
+            existing[replaceIdx] = descriptor
+        } else {
+            existing.add(0, descriptor)
+        }
+        writeManifest(existing)
+        return descriptor
+    }
+
+    fun setEnabled(id: String, enabled: Boolean): Boolean {
+        val current = listLexicons().toMutableList()
+        val idx = current.indexOfFirst { it.id == id }
+        if (idx < 0) return false
+        if (current[idx].enabled == enabled) return true
+        current[idx] = current[idx].copy(enabled = enabled)
+        writeManifest(current)
+        return true
+    }
+
+    fun deleteLexicon(id: String): Boolean {
+        val targetFile = File(sharedDir, filePathFor(id))
+        val existedFile = targetFile.exists()
+        if (existedFile) {
+            targetFile.delete()
+        }
+        val current = listLexicons().filterNot { it.id == id }
+        writeManifest(current)
+        return existedFile
+    }
+
+    fun clearAllUserLexicons() {
+        val dir = cnDictsDir
+        if (dir.isDirectory) {
+            dir.listFiles().orEmpty().forEach { f ->
+                if (f.isFile && f.name.startsWith(USER_DICT_PREFIX) && f.name.endsWith(DICT_YAML_SUFFIX)) {
+                    f.delete()
+                }
+            }
+        }
+        if (manifestFile.exists()) {
+            manifestFile.delete()
+        }
+    }
+
+    private fun buildRimeDictYaml(
+        dictName: String,
+        displayName: String,
+        source: UserLexiconSource,
+        entries: List<LexiconWordEntry>
+    ): String {
+        val safeTitle = displayName.replace("\n", " ").replace("\r", " ").trim()
+        return buildString(entries.size * 24 + 192) {
+            appendLine("# TypeNeo User Lexicon ($safeTitle · ${source.label})")
+            appendLine("# encoding: utf-8")
+            appendLine("---")
+            appendLine("name: $dictName")
+            appendLine("version: \"1.0\"")
+            appendLine("sort: by_weight")
+            appendLine("...")
+            for (e in entries) {
+                append(e.word)
+                append('\t')
+                append(e.pinyin)
+                append('\t')
+                append(e.weight.coerceAtLeast(1))
+                append('\n')
+            }
+        }
+    }
+
+    private fun readManifest(): List<UserLexiconDescriptor> {
+        val file = manifestFile
+        if (!file.isFile) return emptyList()
+        val out = ArrayList<UserLexiconDescriptor>()
+        file.bufferedReader(StandardCharsets.UTF_8).useLines { lines ->
+            for (raw in lines) {
+                if (raw.isBlank() || raw.startsWith("#")) continue
+                val cols = raw.split('\t')
+                if (cols.size < 6) continue
+                val id = sanitizeId(cols[0])
+                if (id.isEmpty()) continue
+                val displayName = cols[1].trim().ifEmpty { id }
+                val source = UserLexiconSource.fromCode(cols[2].trim())
+                val enabled = cols[3].trim() != "0" && !cols[3].trim().equals("false", ignoreCase = true)
+                val wordCount = cols[4].trim().toIntOrNull()?.coerceAtLeast(0) ?: 0
+                val updatedAt = cols[5].trim().toLongOrNull() ?: 0L
+                out.add(
+                    UserLexiconDescriptor(
+                        id = id,
+                        displayName = displayName,
+                        source = source,
+                        enabled = enabled,
+                        wordCount = wordCount,
+                        updatedAtMs = updatedAt,
+                        relativeImportPath = importPathFor(id),
+                        relativeFilePath = filePathFor(id)
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+    private fun writeManifest(items: List<UserLexiconDescriptor>) {
+        cnDictsDir.mkdirs()
+        val content = buildString {
+            appendLine("# TypeNeo user lexicon manifest (id\tdisplayName\tsource\tenabled\twordCount\tupdatedAtMs)")
+            for (item in items) {
+                val cleanName = item.displayName.replace('\t', ' ').replace('\n', ' ').replace('\r', ' ').trim()
+                append(item.id)
+                append('\t')
+                append(cleanName)
+                append('\t')
+                append(item.source.code)
+                append('\t')
+                append(if (item.enabled) "1" else "0")
+                append('\t')
+                append(item.wordCount)
+                append('\t')
+                append(item.updatedAtMs)
+                append('\n')
+            }
+        }
+        manifestFile.writeText(content, StandardCharsets.UTF_8)
+    }
+
+    private fun countEntries(file: File): Int {
+        var inHeader = false
+        var count = 0
+        file.bufferedReader(StandardCharsets.UTF_8).useLines { lines ->
+            for (raw in lines) {
+                val t = raw.trim()
+                if (t.isEmpty() || t.startsWith("#")) continue
+                if (t == "---") {
+                    inHeader = true
+                    continue
+                }
+                if (t == "...") {
+                    inHeader = false
+                    continue
+                }
+                if (!inHeader && '\t' in raw) count++
+            }
+        }
+        return count
+    }
+
+    private fun generateUniqueId(displayName: String, usedIds: Set<String>): String {
+        val asciiSlug = sanitizeId(displayName).take(24)
+        val hash = shortHash(displayName)
+        val base = when {
+            asciiSlug.isNotEmpty() && asciiSlug != CONTACTS_LEXICON_ID -> "${asciiSlug}_$hash"
+            else -> "pack_$hash"
+        }
+        if (base !in usedIds) return base
+        var suffix = 2
+        while ("${base}_$suffix" in usedIds) {
+            suffix++
+        }
+        return "${base}_$suffix"
+    }
+
+    private fun sanitizeId(raw: String): String {
+        val sb = StringBuilder(raw.length)
+        var lastUnderscore = false
+        for (ch in raw.lowercase()) {
+            when {
+                ch in 'a'..'z' || ch in '0'..'9' -> {
+                    sb.append(ch)
+                    lastUnderscore = false
+                }
+                ch == '_' || ch == '-' || ch == ' ' -> {
+                    if (sb.isNotEmpty() && !lastUnderscore) {
+                        sb.append('_')
+                        lastUnderscore = true
+                    }
+                }
+            }
+        }
+        return sb.toString().trim('_').take(36)
+    }
+
+    private fun shortHash(text: String): String {
+        val bytes = MessageDigest.getInstance("SHA-256")
+            .digest(text.toByteArray(StandardCharsets.UTF_8))
+        return bytes.take(3).joinToString("") { "%02x".format(it) }
+    }
+
+    companion object {
+        const val USER_DICT_PREFIX = "user_"
+        const val DICT_YAML_SUFFIX = ".dict.yaml"
+        const val CONTACTS_LEXICON_ID = "contacts"
+        const val MANIFEST_FILENAME = ".user_lexicons.tsv"
+
+        fun importPathFor(id: String): String = "cn_dicts/$USER_DICT_PREFIX$id"
+        fun filePathFor(id: String): String = "cn_dicts/$USER_DICT_PREFIX$id$DICT_YAML_SUFFIX"
+    }
+}

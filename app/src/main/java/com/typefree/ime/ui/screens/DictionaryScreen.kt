@@ -676,6 +676,15 @@ fun DictionaryScreen(repository: AppRepository) {
             }
         }
 
+        // 1.55 User Extension Lexicons & Local-Only Contacts Name Import Card
+        item(key = "user_lexicon_management_card") {
+            UserLexiconManagementCard(
+                repository = repository,
+                rimeDeployState = rimeDeployState,
+                metadataVersion = metadataVersion
+            )
+        }
+
         // 1.6 Codetable Advanced Management Card
         item(key = "codetable_advanced_management_card") {
             CodetableAdvancedManagementCard(
@@ -2083,7 +2092,7 @@ fun RimeDictionaryImportDialog(
     )
 }
 
-private fun queryFileName(context: Context, uri: Uri): String? {
+internal fun queryFileName(context: Context, uri: Uri): String? {
     return try {
         context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
             val nameIndex = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)

@@ -4,6 +4,8 @@
         <exclude domain="sharedpref" path="typefree_ime_prefs.xml" />
         <exclude domain="sharedpref" path="typefree_secure_secrets.xml" />
         <exclude domain="file" path="voice_history" />
+        <exclude domain="file" path="rime/shared/cn_dicts/user_contacts.dict.yaml" />
+        <exclude domain="file" path="rime/user" />
         <exclude domain="database" path="jev_memory_v2.db" />
         <exclude domain="database" path="jev_memory_v2.db-journal" />
         <exclude domain="database" path="jev_memory_v2.db-wal" />
@@ -12,6 +14,8 @@
         <exclude domain="sharedpref" path="typefree_ime_prefs.xml" />
         <exclude domain="sharedpref" path="typefree_secure_secrets.xml" />
         <exclude domain="file" path="voice_history" />
+        <exclude domain="file" path="rime/shared/cn_dicts/user_contacts.dict.yaml" />
+        <exclude domain="file" path="rime/user" />
         <exclude domain="database" path="jev_memory_v2.db" />
         <exclude domain="database" path="jev_memory_v2.db-journal" />
         <exclude domain="database" path="jev_memory_v2.db-wal" />
