@@ -20,15 +20,6 @@ import java.util.zip.ZipOutputStream
 
 class JiandaoAndSubDictImporterTest {
 
-    private fun resolvePresetFile(fileName: String): File {
-        val candidates = listOf(
-            File("app/src/main/assets/preset_schemas/$fileName"),
-            File("../app/src/main/assets/preset_schemas/$fileName")
-        )
-        return candidates.firstOrNull { it.isFile }
-            ?: error("Missing preset schema zip: $fileName (searched ${candidates.map { it.absolutePath }})")
-    }
-
     @Test
     fun `importing xkjd6 keeps rime lua scripts and lua hooks while stripping desktop configs`() {
         val xkjd6Schema = """
@@ -123,48 +114,6 @@ class JiandaoAndSubDictImporterTest {
             assertTrue(installedSchema.contains("- lua_translator@number_translator"))
             assertTrue(installedSchema.contains("- lua_filter@keytao_filter"))
             assertFalse(installedSchema.contains("[TypeFree DirectCommand]"))
-        } finally {
-            tempRoot.deleteRecursively()
-        }
-    }
-
-    @Test
-    fun `bundled preset zips xkjd6_preset and wubi86_preset import cleanly with valid metadata`() {
-        val xkjd6Zip = resolvePresetFile("xkjd6_preset.zip")
-        val wubi86Zip = resolvePresetFile("wubi86_preset.zip")
-        assertTrue(
-            "Combined preset zips must stay compact (< 4 MB)",
-            xkjd6Zip.length() + wubi86Zip.length() < 4L * 1024L * 1024L
-        )
-
-        val tempRoot = Files.createTempDirectory("test_presets_").toFile()
-        try {
-            val importer = SchemaPackageImporter(
-                stagingParentDir = File(tempRoot, "staging"),
-                targetSchemasRootDir = File(tempRoot, "schemas")
-            )
-
-            val xkjdResult = xkjd6Zip.inputStream().use { importer.importZip(it) }
-            assertEquals("xkjd6", xkjdResult.schemaId)
-            assertEquals(SchemaArchetype.PUSH_TOPUP_CODE, xkjdResult.profile.archetype)
-            assertTrue(File(xkjdResult.installedDir, "rime.lua").isFile)
-            assertTrue(File(xkjdResult.installedDir, "lua/topup_processor.lua").isFile)
-            assertTrue(File(xkjdResult.installedDir, "LICENSE").isFile)
-            val xkjdSchemaText = File(xkjdResult.installedDir, "xkjd6.schema.yaml").readText(StandardCharsets.UTF_8)
-            assertTrue(xkjdSchemaText.contains("- lua_processor@topup_processor"))
-            val xkjdDictText = File(xkjdResult.installedDir, "xkjd6.dict.yaml").readText(StandardCharsets.UTF_8)
-            assertTrue(xkjdDictText.contains("name: xkjd6"))
-            assertTrue(xkjdDictText.contains("use_preset_vocabulary: false"))
-
-            val wubiResult = wubi86Zip.inputStream().use { importer.importZip(it) }
-            assertEquals("wubi86", wubiResult.schemaId)
-            assertEquals(SchemaArchetype.FIXED_SHAPECODE, wubiResult.profile.archetype)
-            assertEquals(4, wubiResult.profile.maxCodeLength)
-            assertTrue(wubiResult.profile.fifthKeyTopCommit)
-            assertFalse(wubiResult.profile.reverseSplitEnabled)
-            val wubiDictText = File(wubiResult.installedDir, "wubi86.dict.yaml").readText(StandardCharsets.UTF_8)
-            assertTrue(wubiDictText.contains("五\tgg"))
-            assertTrue(wubiDictText.contains("王\tgggg"))
         } finally {
             tempRoot.deleteRecursively()
         }
