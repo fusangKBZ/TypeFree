@@ -1,9 +1,11 @@
 package com.typefree.ime.ime
 
+import com.typefree.core.ime.lexicon.CuratedLexiconCatalog
 import com.typefree.core.ime.lexicon.ExternalLexiconFormat
 import com.typefree.core.ime.lexicon.UserLexiconSource
 import com.typefree.core.ime.lexicon.UserRimeLexiconManager
 import com.typefree.ime.ime.engine.RimeDataManager
+import com.typefree.ime.ime.predict.LexiconPrefixIndex
 import com.typefree.rime.RimeContextSnapshot
 import com.typefree.rime.RimeSessionClient
 import kotlinx.coroutines.runBlocking
@@ -170,5 +172,55 @@ class UserRimeLexiconIntegrationTest {
         assertTrue(dm.listUserLexicons().none { it.id == UserRimeLexiconManager.CONTACTS_LEXICON_ID })
         val afterClearYaml = File(sharedDir, "rime_ice.dict.yaml").readText(StandardCharsets.UTF_8)
         assertFalse(afterClearYaml.contains("cn_dicts/user_contacts"))
+    }
+
+    @Test
+    fun curatedLexiconPack_togglesCleanlyIntoRimeAndL1Predictor_whileExcludingContactsFromL1() = runBlocking {
+        val sharedDir = tempFolder.newFolder("shared_curated")
+        val userDir = tempFolder.newFolder("user_curated")
+        seedBundledAssetsInto(sharedDir)
+
+        val bridge = FakeRimeClient()
+        val dm = RimeDataManager(sharedDir = sharedDir, userDir = userDir, rimeBridge = bridge, appContext = null)
+
+        // Import a local contact first so we can verify LexiconPrefixIndex excludes contacts
+        dm.importLocalContactNames(listOf("欧阳娜娜", "司马长空"))
+        assertTrue(File(sharedDir, "cn_dicts/user_contacts.dict.yaml").isFile)
+
+        // Enable curated slang/trends pack
+        val enabledDesc = dm.setCuratedLexiconPackEnabled(CuratedLexiconCatalog.PACK_ID_SLANG_TRENDS, true)
+        assertNotNull(enabledDesc)
+        assertTrue(enabledDesc!!.enabled)
+        assertEquals(UserLexiconSource.CURATED_PACK, enabledDesc.source)
+        assertTrue(dm.isCuratedLexiconPackEnabled(CuratedLexiconCatalog.PACK_ID_SLANG_TRENDS))
+
+        val rimeIceYaml = File(sharedDir, "rime_ice.dict.yaml").readText(StandardCharsets.UTF_8)
+        assertTrue(rimeIceYaml.contains("- cn_dicts/user_builtin_slang_trends"))
+
+        // L1 prefix index picks up curated pack terms while strictly excluding local contacts
+        val prefixIndex = LexiconPrefixIndex()
+        prefixIndex.rebuildFromRimeSharedDir(sharedDir)
+        assertTrue(
+            "Curated pack phrase '特种兵旅游' should power L1 prefix prediction",
+            "旅游" in prefixIndex.querySuffixes("特种兵")
+        )
+        assertTrue(
+            "Curated pack phrase '情绪价值' should power L1 prefix prediction",
+            "价值" in prefixIndex.querySuffixes("情绪")
+        )
+        assertFalse(
+            "Local contact name must NEVER leak into L1 generic prefix predictions",
+            "娜娜" in prefixIndex.querySuffixes("欧阳")
+        )
+        assertFalse(
+            "Local contact name must NEVER leak into L1 generic prefix predictions",
+            "长空" in prefixIndex.querySuffixes("司马")
+        )
+
+        // Disabling curated pack removes it from rime_ice.dict.yaml & L1 index
+        dm.setCuratedLexiconPackEnabled(CuratedLexiconCatalog.PACK_ID_SLANG_TRENDS, false)
+        assertFalse(dm.isCuratedLexiconPackEnabled(CuratedLexiconCatalog.PACK_ID_SLANG_TRENDS))
+        val afterDisableYaml = File(sharedDir, "rime_ice.dict.yaml").readText(StandardCharsets.UTF_8)
+        assertFalse(afterDisableYaml.contains("- cn_dicts/user_builtin_slang_trends"))
     }
 }

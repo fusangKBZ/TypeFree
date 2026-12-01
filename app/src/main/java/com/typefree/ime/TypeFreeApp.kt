@@ -69,6 +69,11 @@ class TypeFreeApp : Application() {
             initialScheme = repository.settings.value.inputScheme
         )
         rimeInputEngine.setFixedCandidateOrder(repository.settings.value.fixedCandidateOrder)
+        appScope.launch {
+            runCatching {
+                rimeInputEngine.flypy14MixedMatcher.loadFromContextAssets(this@TypeFreeApp)
+            }
+        }
         TypeFreeBubbleController.syncBubbleService(this)
         ensureRimeDeployed()
     }

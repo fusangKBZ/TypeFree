@@ -11,6 +11,8 @@ import com.typefree.core.ime.importer.ImportMode
 import com.typefree.core.ime.importer.SchemaImportResult
 import com.typefree.core.ime.importer.SchemaPackageImporter
 import com.typefree.core.ime.importer.SubDictToggleManager
+import com.typefree.core.ime.lexicon.CuratedLexiconCatalog
+import com.typefree.core.ime.lexicon.CuratedLexiconPackSpec
 import com.typefree.core.ime.lexicon.ExternalLexiconParseResult
 import com.typefree.core.ime.lexicon.ExternalLexiconParser
 import com.typefree.core.ime.lexicon.LexiconWordEntry
@@ -141,6 +143,12 @@ class RimeDataManager(
     fun getUserLexiconManager(): UserRimeLexiconManager = UserRimeLexiconManager(sharedDir)
 
     fun listUserLexicons(): List<UserLexiconDescriptor> = getUserLexiconManager().listLexicons()
+
+    fun listCuratedLexiconPacks(): List<CuratedLexiconPackSpec> = CuratedLexiconCatalog.allPacks()
+
+    fun isCuratedLexiconPackEnabled(packId: String): Boolean {
+        return getUserLexiconManager().findLexicon(packId)?.enabled == true
+    }
 
     private fun getOrLoadPinyinConverter(): LocalHanziPinyinConverter {
         cachedPinyinConverterRef?.get()?.takeIf { it.charCount > 0 }?.let { return it }
@@ -1336,6 +1344,52 @@ class RimeDataManager(
         changed
     }
 
+    /**
+     * Enables or disables one of the built-in curated packs (`builtin_idioms`,
+     * `builtin_daily_life`, `builtin_slang_trends`) via [UserRimeLexiconManager] and triggers a
+     * non-blocking hot redeploy so 14-key/26-key Flypy, Full Pinyin, and T9 share it immediately.
+     */
+    suspend fun setCuratedLexiconPackEnabled(
+        packId: String,
+        enabled: Boolean
+    ): UserLexiconDescriptor? = withContext(Dispatchers.IO + NonCancellable) {
+        val pack = CuratedLexiconCatalog.findPack(packId)
+            ?: throw IllegalArgumentException("未知精选词包: $packId")
+        val mgr = getUserLexiconManager()
+        if (enabled) {
+            sharedDir.mkdirs()
+            userDir.mkdirs()
+            extractBuiltInAssetsIfNeeded(forceOverwrite = false)
+            val existing = mgr.findLexicon(packId)
+            if (existing != null && existing.wordCount > 0 && File(sharedDir, existing.relativeFilePath).isFile) {
+                if (!existing.enabled) {
+                    mgr.setEnabled(packId, true)
+                    redeployRimeIceAfterUserLexiconChangeSync("正在启用精选词包「${pack.displayName}」…")
+                }
+                return@withContext mgr.findLexicon(packId)
+            }
+            val converter = getOrLoadPinyinConverter()
+            val entries = CuratedLexiconCatalog.buildEntries(packId, converter)
+            require(entries.isNotEmpty()) { "精选词包「${pack.displayName}」注音失败" }
+            val descriptor = mgr.saveLexicon(
+                displayName = pack.displayName,
+                source = UserLexiconSource.CURATED_PACK,
+                entries = entries,
+                fixedId = pack.id,
+                enabled = true
+            )
+            redeployRimeIceAfterUserLexiconChangeSync("正在挂载精选词包「${pack.displayName}」(${entries.size} 词)…")
+            descriptor
+        } else {
+            val existing = mgr.findLexicon(packId)
+            if (existing != null && existing.enabled) {
+                mgr.setEnabled(packId, false)
+                redeployRimeIceAfterUserLexiconChangeSync("正在停用精选词包「${pack.displayName}」…")
+            }
+            mgr.findLexicon(packId)
+        }
+    }
+
     suspend fun deleteUserLexicon(id: String): Boolean = withContext(Dispatchers.IO + NonCancellable) {
         val removed = getUserLexiconManager().deleteLexicon(id)
         if (removed) {
@@ -1814,7 +1868,7 @@ class RimeDataManager(
         const val CUSTOM_SCHEMA_META_FILENAME = ".custom_schema_name"
         const val CUSTOM_SCHEMA_ID_FILENAME = ".custom_schema_id"
         const val BUILTIN_ASSETS_VERSION_FILENAME = ".builtin_assets_version"
-        const val BUILTIN_ASSETS_VERSION = "3.9.0-pinyin-slim"
+        const val BUILTIN_ASSETS_VERSION = "3.9.1-flypy14-mixed-packs"
 
         val OPENCC_ASSET_FILES = listOf(
             "opencc/s2tw.json",

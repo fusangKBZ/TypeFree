@@ -51,6 +51,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.typefree.core.ime.lexicon.CuratedLexiconCatalog
 import com.typefree.core.ime.lexicon.ExternalLexiconParseResult
 import com.typefree.core.ime.lexicon.ShortcutPhraseCandidate
 import com.typefree.core.ime.lexicon.UserLexiconDescriptor
@@ -90,8 +91,17 @@ fun UserLexiconManagementCard(
     val lexicons = remember(metadataVersion, rimeDeployState) {
         rimeDataManager.listUserLexicons()
     }
-    val contactsLexicon = remember(lexicons) {
-        lexicons.firstOrNull { it.id == UserRimeLexiconManager.CONTACTS_LEXICON_ID }
+    val curatedPacks = remember {
+        rimeDataManager.listCuratedLexiconPacks()
+    }
+    val lexiconById = remember(lexicons) {
+        lexicons.associateBy { it.id }
+    }
+    val customImportedLexicons = remember(lexicons) {
+        lexicons.filterNot { CuratedLexiconCatalog.isCuratedPackId(it.id) }
+    }
+    val contactsLexicon = remember(lexiconById) {
+        lexiconById[UserRimeLexiconManager.CONTACTS_LEXICON_ID]
     }
 
     fun runLocalContactsImport() {
@@ -348,17 +358,119 @@ fun UserLexiconManagementCard(
                 }
             }
 
-            // Mounted user lexicons list
-            if (lexicons.isNotEmpty()) {
+            // Built-in Curated Open-Domain Packs (one-tap toggle, shared across all 4 schemes)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "内置精选词包（一键启停）",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "纯本地中文精选词包，开启后同步生效于 14/26 键小鹤双拼、全拼、九键与 L1 联想，零隐私风险。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    lineHeight = 16.sp
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (pack in curatedPacks) {
+                    val mounted = lexiconById[pack.id]
+                    val isPackEnabled = mounted?.enabled == true
+                    val displayWordCount = mounted?.wordCount?.takeIf { it > 0 } ?: pack.wordCount
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isPackEnabled) {
+                            TypeFreeEmerald.copy(alpha = 0.08f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
+                        },
+                        border = BorderStroke(
+                            0.8.dp,
+                            if (isPackEnabled) TypeFreeEmerald.copy(alpha = 0.40f)
+                            else MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = pack.displayName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "${displayWordCount} 词",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isPackEnabled) TypeFreeEmerald else MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                Text(
+                                    text = pack.subtitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    lineHeight = 15.sp
+                                )
+                            }
+
+                            Switch(
+                                checked = isPackEnabled,
+                                enabled = !isDeploying && !isBusy,
+                                onCheckedChange = { nextEnabled ->
+                                    scope.launch {
+                                        isBusy = true
+                                        try {
+                                            rimeDataManager.setCuratedLexiconPackEnabled(pack.id, nextEnabled)
+                                            Toast.makeText(
+                                                context,
+                                                if (nextEnabled) "✓ 已启用精选词包「${pack.displayName}」"
+                                                else "已停用精选词包「${pack.displayName}」",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        } catch (e: Exception) {
+                                            Toast.makeText(
+                                                context,
+                                                "切换词包失败: ${e.message ?: "请重试"}",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        } finally {
+                                            isBusy = false
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Mounted user lexicons list (external imports & local contacts; curated packs shown above)
+            if (customImportedLexicons.isNotEmpty()) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
                 Text(
-                    text = "已挂载扩展词库 (${lexicons.size})",
+                    text = "已挂载扩展词库 (${customImportedLexicons.size})",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (item in lexicons) {
+                    for (item in customImportedLexicons) {
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(12.dp),

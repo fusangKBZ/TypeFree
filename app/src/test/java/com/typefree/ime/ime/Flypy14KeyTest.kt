@@ -7,8 +7,10 @@ import com.typefree.ime.data.InMemoryKeyValueStore
 import com.typefree.ime.data.InputScheme
 import com.typefree.ime.data.JvmAesGcmCipher
 import com.typefree.ime.data.SecretVault
+import com.typefree.ime.data.SnippetEntry
 import com.typefree.ime.ime.engine.EngineResult
 import com.typefree.ime.ime.engine.Flypy14KeyHelper
+import com.typefree.ime.ime.engine.Flypy14MixedInputMatcher
 import com.typefree.ime.ime.engine.KeyInput
 import com.typefree.ime.ime.engine.RimeDataManager
 import com.typefree.ime.ime.engine.RimeInputEngine
@@ -76,6 +78,10 @@ class Flypy14KeyTest {
             "lO" to ("lO" to listOf(
                 RimeCandidate("落", "luo"),
                 RimeCandidate("列", "lie")
+            )),
+            "BCJ" to ("BC J" to listOf(
+                RimeCandidate("冰激", "bing ji"),
+                RimeCandidate("表姐", "biao jie")
             ))
         )
 
@@ -403,7 +409,94 @@ class Flypy14KeyTest {
         assertTrue(text.contains("prism: double_pinyin_flypy_14"))
         assertTrue(text.contains("derive/^[cv](.)$/C$1/"))
         assertTrue(text.contains("derive/^(.)[cv]$/$1C/"))
+        assertTrue(text.contains("table_translator@melt_eng"))
+        assertTrue(text.contains("table_translator@cn_en"))
+        assertTrue(text.contains("user_dict: en_dicts/cn_en_flypy"))
         assertTrue("double_pinyin_flypy_14.schema.yaml" in RimeDataManager.BUILTIN_ASSET_FILES)
+    }
+
+    @Test
+    fun flypy14MixedInput_supportsAmbiguousTapsSwipeConstraintsDynamicCommandsAndSnippets() {
+        val matcher = Flypy14MixedInputMatcher()
+        val cnEnFile = listOf(
+            File("src/main/assets/rime/en_dicts/cn_en_flypy.txt"),
+            File("app/src/main/assets/rime/en_dicts/cn_en_flypy.txt")
+        ).firstOrNull { it.isFile }
+        assertTrue("en_dicts/cn_en_flypy.txt asset must exist", cnEnFile != null)
+        val loaded = cnEnFile!!.inputStream().use { matcher.loadCnEnFlypyStream(it) }
+        assertTrue("Expected >= 200 cn_en_flypy entries loaded (got $loaded)", loaded >= 200)
+
+        // 1. Ambiguous dual-key tap matching & hybrid swipe constraints
+        assertTrue("BCJ" in setOf(Flypy14MixedInputMatcher.toFlypy14Signature("bvj")))
+        assertEquals("B站", matcher.match("BCJ", hasRimeChineseCandidates = true).firstOrNull()?.text)
+        assertEquals("B站", matcher.match("bCJ", hasRimeChineseCandidates = true).firstOrNull()?.text)
+        assertFalse("nCJ must not match B站", matcher.match("nCJ", hasRimeChineseCandidates = true).any { it.text == "B站" })
+        assertEquals("WiFi", matcher.match("QUDU", hasRimeChineseCandidates = false).firstOrNull()?.text)
+        assertEquals("PDF", matcher.match("ODD", hasRimeChineseCandidates = false).firstOrNull()?.text)
+        assertTrue(matcher.match("CGAT", hasRimeChineseCandidates = false).any { it.text == "ChatGPT" })
+        assertTrue(matcher.match("DEEO", hasRimeChineseCandidates = false).any { it.text == "DeepSeek" })
+        assertTrue(matcher.match("deep", hasRimeChineseCandidates = false).any { it.text == "DeepSeek" })
+
+        // 2. Engine integration: Chinese #0 stays anchored while mixed candidate surfaces at #1 and commits cleanly
+        val client = FakeFlypy14RimeClient()
+        val engine = RimeInputEngine(
+            rimeBridge = client,
+            initialScheme = InputScheme.RIME_DOUBLE_PINYIN_FLYPY_14,
+            externalEnhancedSchemePredicate = { false },
+            flypy14MixedMatcher = matcher
+        )
+        engine.updateSnippets(
+            listOf(
+                SnippetEntry(title = "邮箱", voiceTriggers = "", flypyCode = ";yx", content = "demo@typeneo.dev", enabled = true)
+            )
+        )
+
+        for (ch in "BCJ") {
+            engine.onKey(KeyInput.CharKey(ch))
+        }
+        val bcjCands = engine.state.value.candidates.map { it.text }
+        assertEquals("冰激", bcjCands[0])
+        assertEquals("B站", bcjCands[1])
+
+        // Tapping mixed candidate at index 1 must commit directly and exit composing (never trigger Rime partial selection)
+        val pickMixed = engine.select(1) as? EngineResult.Commit
+        assertEquals("B站", pickMixed?.text)
+        assertFalse(engine.state.value.isComposing)
+
+        // 3. Pure English via 14-key taps when Rime has no Chinese match ("QUDU" -> "WiFi" at index 0)
+        for (ch in "QUDU") {
+            engine.onKey(KeyInput.CharKey(ch))
+        }
+        assertEquals("WiFi", engine.state.value.candidates.firstOrNull()?.text)
+        val pickWifi = engine.select(0) as? EngineResult.Commit
+        assertEquals("WiFi", pickWifi?.text)
+        assertFalse(engine.state.value.isComposing)
+
+        // 4. Exact lowercase swipe fallback ("typeneo" -> "TypeNeo")
+        for (ch in "typeneo") {
+            engine.onKey(KeyInput.CharKey(ch))
+        }
+        assertEquals("TypeNeo", engine.state.value.candidates.firstOrNull()?.text)
+        engine.clear()
+
+        // 5. Dynamic date command works via both exact swipe ("orq") and 14-key tap ("OEQ")
+        for (ch in "OEQ") {
+            engine.onKey(KeyInput.CharKey(ch))
+        }
+        assertTrue(
+            "14-key OEQ must surface formatted date command",
+            engine.state.value.candidates.any { it.text.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) }
+        )
+        engine.clear()
+
+        // 6. ;xx snippet mode works in 14-key via both exact lowercase ";yx" and ambiguous ";TZ"
+        for (ch in ";TZ") {
+            engine.onKey(KeyInput.CharKey(ch))
+        }
+        assertEquals("demo@typeneo.dev", engine.state.value.candidates.firstOrNull()?.text)
+        val pickSnippet = engine.select(0) as? EngineResult.Commit
+        assertEquals("demo@typeneo.dev", pickSnippet?.text)
+        assertFalse(engine.state.value.isComposing)
     }
 
     @Test

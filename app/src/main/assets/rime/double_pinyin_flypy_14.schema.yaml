@@ -44,6 +44,8 @@ engine:
     - predict_translator
     - punct_translator
     - script_translator
+    - table_translator@melt_eng
+    - table_translator@cn_en
   filters:
     - uniquifier
 
@@ -69,6 +71,24 @@ translator:
   comment_format:
     - xform/([jqxy])v/$1u/
     - xform/([nl])ue/$1ve/
+
+melt_eng:
+  dictionary: melt_eng
+  enable_sentence: false
+  enable_user_dict: false
+  initial_quality: 0.75
+  comment_format:
+    - xform/.*//
+
+cn_en:
+  dictionary: ""
+  user_dict: en_dicts/cn_en_flypy
+  db_class: stabledb
+  enable_completion: true
+  enable_sentence: false
+  initial_quality: 0.65
+  comment_format:
+    - xform/^.+$//
 
 speller:
   alphabet: zyxwvutsrqponmlkjihgfedcbaQETUOADGJZCB'

@@ -23,7 +23,8 @@ class RimeInputEngine(
     val rimeBridge: RimeSessionClient = RimeBridge(),
     initialScheme: InputScheme = InputScheme.RIME_PINYIN,
     var externalEnhancedSchemePredicate: (InputScheme) -> Boolean = { false },
-    var customSchemaIdProvider: () -> String = { "rime_ice" }
+    var customSchemaIdProvider: () -> String = { "rime_ice" },
+    val flypy14MixedMatcher: Flypy14MixedInputMatcher = Flypy14MixedInputMatcher()
 ) : InputEngine {
 
     var inputScheme: InputScheme = initialScheme
@@ -43,6 +44,7 @@ class RimeInputEngine(
     private var t9PendingCommittedPrefix: String = ""
     private val t9LockedSegments: ArrayDeque<Pair<String, String>> = ArrayDeque()
     private val flypy14LockedSegments: ArrayDeque<Flypy14LockedSegment> = ArrayDeque()
+    private var flypy14CandidateRimeIndexMap: IntArray = IntArray(0)
 
     private val isT9Mode: Boolean
         get() = inputScheme == InputScheme.RIME_T9_PINYIN
@@ -163,6 +165,29 @@ class RimeInputEngine(
     override fun select(index: Int): EngineResult {
         val cands = _state.value.candidates
         val picked = cands.getOrNull(index) ?: return EngineResult.Consumed
+        if (isFlypy14Mode) {
+            if (!currentRawCode.startsWith(";") && !currentRawCode.startsWith("/")) {
+                val rimeIdx = flypy14CandidateRimeIndexMap.getOrNull(index) ?: -1
+                if (rimeIdx >= 0) {
+                    val committed = rimeBridge.selectCandidate(rimeIdx)
+                    val afterCtx = rimeBridge.getContext(currentMaxCandidates)
+                    if (committed == null && afterCtx.rawInput.isNotEmpty() && afterCtx.candidates.isNotEmpty()) {
+                        flypy14LockedSegments.clear()
+                        currentRawCode = afterCtx.rawInput
+                        syncState()
+                        return EngineResult.Consumed
+                    }
+                    val finalOut = t9PendingCommittedPrefix + (committed?.takeIf { it.isNotEmpty() } ?: picked.text)
+                    clear()
+                    lastCommittedText = finalOut
+                    return EngineResult.Commit(finalOut, remainComposing = false)
+                }
+            }
+            val finalOut = t9PendingCommittedPrefix + picked.text
+            clear()
+            lastCommittedText = finalOut
+            return EngineResult.Commit(finalOut, remainComposing = false)
+        }
         if (!currentRawCode.startsWith(";") && !currentRawCode.startsWith("/")) {
             val prefixCount = CandidateMerger.exactSnippetsForCode(currentRawCode, normalizedSnippets).size +
                 CandidateMerger.dynamicCommandCandidates(currentRawCode).size
@@ -172,9 +197,6 @@ class RimeInputEngine(
                 val afterCtx = rimeBridge.getContext(currentMaxCandidates)
                 if (committed == null && afterCtx.rawInput.isNotEmpty() && afterCtx.candidates.isNotEmpty()) {
                     // Partial segment selection in multi-syllable composition: stay composing remaining syllables
-                    if (isFlypy14Mode) {
-                        flypy14LockedSegments.clear()
-                    }
                     currentRawCode = afterCtx.rawInput
                     syncState()
                     return EngineResult.Consumed
@@ -348,6 +370,7 @@ class RimeInputEngine(
         t9PendingCommittedPrefix = ""
         t9LockedSegments.clear()
         flypy14LockedSegments.clear()
+        flypy14CandidateRimeIndexMap = IntArray(0)
         currentMaxCandidates = DEFAULT_PAGE_SIZE
         if (!externalEnhancedSchemePredicate(inputScheme) || wasComposing) {
             rimeBridge.pageSize = DEFAULT_PAGE_SIZE
@@ -420,9 +443,77 @@ class RimeInputEngine(
             return EngineResult.Commit(out, remainComposing = false)
         }
 
-        // 14-key Xiaohe Shuangpin mode: route ambiguous tap tokens (Q E T U O A D G J Z C B),
-        // exact lowercase swipe/solo letters (a-z), and delimiter `'` directly into Rime `double_pinyin_flypy_14`.
+        // 14-key Xiaohe Shuangpin mode: supports `/xx` & `;xx` snippets/quick-symbols,
+        // ambiguous tap tokens (Q E T U O A D G J Z C B), exact lowercase swipe/solo letters (a-z),
+        // delimiter `'`, and mixed CN-EN / English matching.
         if (isFlypy14Mode) {
+            if (ch == '/') {
+                return when {
+                    currentRawCode.isEmpty() -> {
+                        currentRawCode = "/"
+                        rimeBridge.clearComposition()
+                        syncState(nowMillis)
+                        EngineResult.Consumed
+                    }
+                    currentRawCode == "/" -> {
+                        clear()
+                        lastCommittedText = "/"
+                        EngineResult.Commit("/", remainComposing = false)
+                    }
+                    else -> {
+                        val pushed = flush()
+                        val out = pushed + '/'
+                        lastCommittedText = out
+                        EngineResult.Commit(out, remainComposing = false)
+                    }
+                }
+            }
+            if (ch == ';' || ch == '；') {
+                return when {
+                    currentRawCode.isEmpty() -> {
+                        currentRawCode = ";"
+                        rimeBridge.clearComposition()
+                        syncState(nowMillis)
+                        EngineResult.Consumed
+                    }
+                    currentRawCode == ";" -> {
+                        val semiSecond = _state.value.candidates.getOrNull(1)?.text ?: "；"
+                        clear()
+                        lastCommittedText = semiSecond
+                        EngineResult.Commit(semiSecond, remainComposing = false)
+                    }
+                    _state.value.candidates.size >= 2 -> select(1)
+                    else -> {
+                        val pushed = flush()
+                        val out = pushed + '；'
+                        lastCommittedText = out
+                        EngineResult.Commit(out, remainComposing = false)
+                    }
+                }
+            }
+            if (currentRawCode.startsWith("/") || currentRawCode.startsWith(";")) {
+                if (Flypy14KeyHelper.isFlypy14InputChar(ch)) {
+                    if (currentRawCode.length >= 10) {
+                        val pushed = flush()
+                        val follow = onCharInput(ch, nowMillis)
+                        return mergePushedWithFollowUp(pushed, follow)
+                    }
+                    currentRawCode += ch
+                    syncState(nowMillis)
+                    return EngineResult.Consumed
+                }
+                if (currentRawCode.length == 1) {
+                    val prefixCh = currentRawCode[0]
+                    clear()
+                    val out = "$prefixCh$ch"
+                    lastCommittedText = out
+                    return EngineResult.Commit(out, remainComposing = false)
+                }
+                val pushed = flush()
+                val out = pushed + ch
+                if (out.isNotBlank()) lastCommittedText = out
+                return EngineResult.Commit(out, remainComposing = false)
+            }
             if (Flypy14KeyHelper.isFlypy14InputChar(ch) || (ch == '\'' && currentRawCode.isNotEmpty())) {
                 if (currentRawCode.length >= MAX_RIME_INPUT_LENGTH) {
                     return EngineResult.Consumed
@@ -632,9 +723,6 @@ class RimeInputEngine(
 
     private fun onBackspace(nowMillis: Long): EngineResult {
         if (currentRawCode.isEmpty() && t9PendingCommittedPrefix.isEmpty()) return EngineResult.PassThrough
-        if (isT9Mode || isFlypy14Mode) {
-            return onT9Backspace(nowMillis)
-        }
         if (currentRawCode.startsWith(";") || currentRawCode.startsWith("/")) {
             currentRawCode = currentRawCode.dropLast(1)
             if (currentRawCode.isEmpty()) {
@@ -643,6 +731,9 @@ class RimeInputEngine(
                 syncState(nowMillis)
             }
             return EngineResult.Consumed
+        }
+        if (isT9Mode || isFlypy14Mode) {
+            return onT9Backspace(nowMillis)
         }
 
         rimeBridge.processKey(RimeBridge.XK_BackSpace, 0)
@@ -883,31 +974,97 @@ class RimeInputEngine(
             return
         }
         if (isFlypy14Mode) {
+            if (currentRawCode.startsWith(";") || currentRawCode.startsWith("/")) {
+                val merged = flypy14MixedMatcher.matchPrefixedSnippets(
+                    prefixedCode = currentRawCode,
+                    normalizedSnippets = normalizedSnippets,
+                    lastCommittedText = lastCommittedText,
+                    nowMillis = nowMillis
+                )
+                flypy14CandidateRimeIndexMap = IntArray(merged.size) { -1 }
+                _state.value = EngineState(
+                    preedit = currentRawCode,
+                    rawCode = currentRawCode,
+                    candidates = merged,
+                    hasMore = false,
+                    isComposing = true
+                )
+                return
+            }
+
             val rimeCtx = if (currentRawCode.isNotEmpty()) {
                 rimeBridge.getContext(currentMaxCandidates)
             } else {
                 com.typefree.rime.RimeContextSnapshot()
             }
             val topComment = rimeCtx.candidates.firstOrNull()?.comment.orEmpty()
-            val engineCands = if (rimeCtx.candidates.isNotEmpty()) {
-                rimeCtx.candidates.map { rc ->
-                    FlypyCandidate(text = rc.text, codeHint = "")
-                }
-            } else if (t9PendingCommittedPrefix.isNotEmpty()) {
-                listOf(FlypyCandidate(text = t9PendingCommittedPrefix, codeHint = ""))
+            val (inCompPrefix, tailCodeRaw) = T9PinyinHelper.splitRimePreedit(
+                rimeCtx.preedit.ifEmpty { currentRawCode }
+            )
+            val tailCode = tailCodeRaw.replace(" ", "")
+
+            val rimeCands = rimeCtx.candidates.map { rc ->
+                FlypyCandidate(text = rc.text, codeHint = "")
+            }
+            val dynamicCands = if (inCompPrefix.isEmpty() && t9PendingCommittedPrefix.isEmpty()) {
+                flypy14MixedMatcher.matchDynamicCommands(currentRawCode, nowMillis)
             } else {
                 emptyList()
             }
+            val rimeTextSet = rimeCands.mapTo(HashSet(rimeCands.size + dynamicCands.size)) { it.text }
+            dynamicCands.forEach { rimeTextSet.add(it.text) }
+
+            val mixedCands = if (inCompPrefix.isEmpty() && t9PendingCommittedPrefix.isEmpty()) {
+                flypy14MixedMatcher.match(
+                    rawCode = currentRawCode,
+                    hasRimeChineseCandidates = rimeCands.isNotEmpty(),
+                    existingTexts = rimeTextSet,
+                    maxResults = 4
+                )
+            } else {
+                emptyList()
+            }
+
+            // Build unified candidate list + exact index map into native Rime candidates (-1 = Kotlin mixed/dynamic)
+            val combined = ArrayList<FlypyCandidate>(rimeCands.size + dynamicCands.size + mixedCands.size + 1)
+            val indexMap = ArrayList<Int>(rimeCands.size + dynamicCands.size + mixedCands.size + 1)
+
+            for (dc in dynamicCands) {
+                combined.add(dc)
+                indexMap.add(-1)
+            }
+
+            if (rimeCands.isEmpty()) {
+                for (mc in mixedCands) {
+                    combined.add(mc)
+                    indexMap.add(-1)
+                }
+                if (combined.isEmpty() && t9PendingCommittedPrefix.isNotEmpty()) {
+                    combined.add(FlypyCandidate(text = t9PendingCommittedPrefix, codeHint = ""))
+                    indexMap.add(-1)
+                }
+            } else {
+                // Keep Rime #0 Chinese candidate anchored at slot 0 so Space-commit is never disrupted,
+                // and surface top mixed CN-EN / English matches right at slot 1..N for one-tap access.
+                combined.add(rimeCands[0])
+                indexMap.add(0)
+                for (mc in mixedCands) {
+                    combined.add(mc)
+                    indexMap.add(-1)
+                }
+                for (i in 1 until rimeCands.size) {
+                    combined.add(rimeCands[i])
+                    indexMap.add(i)
+                }
+            }
+            flypy14CandidateRimeIndexMap = indexMap.toIntArray()
+
             val preeditStr = Flypy14KeyHelper.formatFlypy14Preedit(
                 rimePreedit = rimeCtx.preedit.ifEmpty { currentRawCode },
                 topCandidateComment = topComment,
                 pendingCommittedPrefix = t9PendingCommittedPrefix
             ).ifEmpty { currentRawCode }
 
-            val (inCompPrefix, tailCodeRaw) = T9PinyinHelper.splitRimePreedit(
-                rimeCtx.preedit.ifEmpty { currentRawCode }
-            )
-            val tailCode = tailCodeRaw.replace(" ", "")
             val slot = Flypy14KeyHelper.findFirstAmbiguousSlot(tailCode)
             val commentSyllables = topComment.trim().split(' ').filter { it.isNotBlank() }
             val preferredSyl = if (slot != null) commentSyllables.getOrNull(slot.syllableIndex) else null
@@ -928,7 +1085,7 @@ class RimeInputEngine(
             _state.value = EngineState(
                 preedit = preeditStr,
                 rawCode = currentRawCode.ifEmpty { t9PendingCommittedPrefix },
-                candidates = engineCands,
+                candidates = combined,
                 hasMore = rimeCtx.hasMore,
                 isComposing = true,
                 t9Syllables = syllables,

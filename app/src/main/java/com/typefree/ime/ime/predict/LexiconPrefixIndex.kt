@@ -1,5 +1,6 @@
 package com.typefree.ime.ime.predict
 
+import com.typefree.core.ime.lexicon.UserRimeLexiconManager
 import java.io.BufferedReader
 import java.io.File
 import java.io.FileInputStream
@@ -54,11 +55,23 @@ class LexiconPrefixIndex(
             clear()
             return 0
         }
-        val files = listOf(
+        val baseFiles = listOf(
             File(cnDicts, "base.dict.yaml"),
             File(cnDicts, "ext.dict.yaml"),
             File(cnDicts, "others.dict.yaml")
         ).filter { it.isFile && it.length() > 0L }
+
+        // Also index enabled user extension & curated packs while strictly excluding local contacts
+        // so personal contact names never surface in generic L1 next-word predictions.
+        val enabledUserFiles = runCatching {
+            UserRimeLexiconManager(sharedDir)
+                .listLexicons()
+                .filter { it.enabled && it.id != UserRimeLexiconManager.CONTACTS_LEXICON_ID }
+                .map { File(sharedDir, it.relativeFilePath) }
+                .filter { it.isFile && it.length() > 0L }
+        }.getOrDefault(emptyList())
+
+        val files = baseFiles + enabledUserFiles
 
         if (files.isEmpty()) {
             clear()

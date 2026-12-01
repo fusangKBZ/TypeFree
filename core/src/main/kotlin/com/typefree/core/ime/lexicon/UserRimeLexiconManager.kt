@@ -9,6 +9,7 @@ enum class UserLexiconSource(val code: String, val label: String) {
     SOGOU_SCEL("scel", "搜狗细胞词库"),
     RIME_DICT("rime", "Rime 词库"),
     PLAIN_TEXT("txt", "文本词库"),
+    CURATED_PACK("curated", "精选词包"),
     CONTACTS("contacts", "本机通讯录（仅本地）");
 
     companion object {
@@ -83,8 +84,16 @@ class UserRimeLexiconManager(
                 result.add(
                     UserLexiconDescriptor(
                         id = id,
-                        displayName = if (id == CONTACTS_LEXICON_ID) "本机通讯录人名" else id,
-                        source = if (id == CONTACTS_LEXICON_ID) UserLexiconSource.CONTACTS else UserLexiconSource.PLAIN_TEXT,
+                        displayName = when {
+                            id == CONTACTS_LEXICON_ID -> "本机通讯录人名"
+                            CuratedLexiconCatalog.findPack(id) != null -> CuratedLexiconCatalog.findPack(id)!!.displayName
+                            else -> id
+                        },
+                        source = when {
+                            id == CONTACTS_LEXICON_ID -> UserLexiconSource.CONTACTS
+                            CuratedLexiconCatalog.isCuratedPackId(id) -> UserLexiconSource.CURATED_PACK
+                            else -> UserLexiconSource.PLAIN_TEXT
+                        },
                         enabled = true,
                         wordCount = count,
                         updatedAtMs = file.lastModified(),
