@@ -3,6 +3,7 @@ package com.typefree.core.ime
 import com.typefree.core.ime.lexicon.CuratedLexiconCatalog
 import com.typefree.core.ime.lexicon.ExternalLexiconParser
 import com.typefree.core.ime.lexicon.LocalHanziPinyinConverter
+import com.typefree.core.ime.lexicon.RemoteLexiconCatalog
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -27,12 +28,16 @@ class CuratedLexiconCatalogTest {
     @Test
     fun allCuratedPacks_arePureHanziUniqueAndPrivacyFree() {
         val packs = CuratedLexiconCatalog.allPacks()
-        assertEquals(3, packs.size)
+        assertEquals(7, packs.size)
         assertEquals(
             setOf(
                 CuratedLexiconCatalog.PACK_ID_IDIOMS,
                 CuratedLexiconCatalog.PACK_ID_DAILY_LIFE,
-                CuratedLexiconCatalog.PACK_ID_SLANG_TRENDS
+                CuratedLexiconCatalog.PACK_ID_SLANG_TRENDS,
+                CuratedLexiconCatalog.PACK_ID_SPORTS,
+                CuratedLexiconCatalog.PACK_ID_TECH_INTERNET,
+                CuratedLexiconCatalog.PACK_ID_ENTERTAINMENT,
+                CuratedLexiconCatalog.PACK_ID_GAMING
             ),
             packs.map { it.id }.toSet()
         )
@@ -88,5 +93,52 @@ class CuratedLexiconCatalogTest {
         assertEquals("jiang ben zeng xiao", slangByWord["降本增效"]?.pinyin)
         assertEquals("qing xu jia zhi", slangByWord["情绪价值"]?.pinyin)
         assertEquals("te zhong bing lv you", slangByWord["特种兵旅游"]?.pinyin)
+
+        val sportsByWord = CuratedLexiconCatalog.buildEntries(CuratedLexiconCatalog.PACK_ID_SPORTS, converter)
+            .associateBy { it.word }
+        assertEquals("chang chuan chong diao", sportsByWord["长传冲吊"]?.pinyin)
+        assertEquals("sun xing min", sportsByWord["孙兴慜"]?.pinyin)
+        assertEquals("quan hong chan", sportsByWord["全红婵"]?.pinyin)
+
+        val techByWord = CuratedLexiconCatalog.buildEntries(CuratedLexiconCatalog.PACK_ID_TECH_INTERNET, converter)
+            .associateBy { it.word }
+        assertEquals("qian wang chang jiao", techByWord["潜望长焦"]?.pinyin)
+        assertEquals("xiao long", techByWord["骁龙"]?.pinyin)
+        assertEquals("ji ke", techByWord["极氪"]?.pinyin)
+
+        val entByWord = CuratedLexiconCatalog.buildEntries(CuratedLexiconCatalog.PACK_ID_ENTERTAINMENT, converter)
+            .associateBy { it.word }
+        assertEquals("yi ren fen shi liang jue", entByWord["一人分饰两角"]?.pinyin)
+        assertEquals("jia na dian ying jie", entByWord["戛纳电影节"]?.pinyin)
+
+        val gamingByWord = CuratedLexiconCatalog.buildEntries(CuratedLexiconCatalog.PACK_ID_GAMING, converter)
+            .associateBy { it.word }
+        assertEquals("zhong shang xiao guo", gamingByWord["重伤效果"]?.pinyin)
+        assertEquals("tan fan", gamingByWord["弹反"]?.pinyin)
+        assertEquals("ming chao", gamingByWord["鸣潮"]?.pinyin)
+    }
+
+    @Test
+    fun remoteLexiconCatalog_hasValidVerifiedPresetsAndSmoothThuoclWeightScaling() {
+        val presets = RemoteLexiconCatalog.allPresets()
+        assertEquals(8, presets.size)
+        assertEquals(presets.size, presets.map { it.id }.distinct().size)
+
+        val shaRegex = Regex("^[0-9a-f]{64}$")
+        for (preset in presets) {
+            assertTrue("Preset URL must be HTTPS: ${preset.url}", preset.url.startsWith("https://"))
+            assertTrue("Preset ID must be recognized", RemoteLexiconCatalog.isRemotePresetId(preset.id))
+            preset.expectedSha256?.let { sha ->
+                assertTrue("Invalid SHA-256 format for ${preset.id}: $sha", shaRegex.matches(sha))
+            }
+        }
+
+        val wLow = RemoteLexiconCatalog.normalizeThuoclWeight(1L)
+        val wMid = RemoteLexiconCatalog.normalizeThuoclWeight(1_000L)
+        val wHigh = RemoteLexiconCatalog.normalizeThuoclWeight(400_000L)
+        assertEquals(60, wLow)
+        assertTrue(wMid in 600..900)
+        assertTrue(wHigh in 1200..1500)
+        assertTrue(wLow < wMid && wMid < wHigh)
     }
 }

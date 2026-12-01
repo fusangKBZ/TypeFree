@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.typefree.core.ime.lexicon.CuratedLexiconCatalog
 import com.typefree.core.ime.lexicon.ExternalLexiconParseResult
+import com.typefree.core.ime.lexicon.RemoteLexiconCatalog
 import com.typefree.core.ime.lexicon.ShortcutPhraseCandidate
 import com.typefree.core.ime.lexicon.UserLexiconDescriptor
 import com.typefree.core.ime.lexicon.UserLexiconSource
@@ -85,6 +86,8 @@ fun UserLexiconManagementCard(
     val isDeploying = rimeDeployState is RimeDeploymentState.Deploying
 
     var isBusy by remember { mutableStateOf(false) }
+    var showAllCuratedPacks by remember { mutableStateOf(false) }
+    var showRemoteOpenCatalog by remember { mutableStateOf(false) }
     var pendingPreview by remember { mutableStateOf<ExternalLexiconParseResult?>(null) }
     var pendingDeleteTarget by remember { mutableStateOf<UserLexiconDescriptor?>(null) }
 
@@ -94,11 +97,22 @@ fun UserLexiconManagementCard(
     val curatedPacks = remember {
         rimeDataManager.listCuratedLexiconPacks()
     }
+    val remotePresets = remember {
+        rimeDataManager.listRemoteOpenLexiconPresets()
+    }
     val lexiconById = remember(lexicons) {
         lexicons.associateBy { it.id }
     }
+    val enabledCuratedCount = remember(curatedPacks, lexiconById) {
+        curatedPacks.count { lexiconById[it.id]?.enabled == true }
+    }
+    val installedRemoteCount = remember(remotePresets, lexiconById) {
+        remotePresets.count { lexiconById.containsKey(it.id) }
+    }
     val customImportedLexicons = remember(lexicons) {
-        lexicons.filterNot { CuratedLexiconCatalog.isCuratedPackId(it.id) }
+        lexicons.filterNot {
+            CuratedLexiconCatalog.isCuratedPackId(it.id) || RemoteLexiconCatalog.isRemotePresetId(it.id)
+        }
     }
     val contactsLexicon = remember(lexiconById) {
         lexiconById[UserRimeLexiconManager.CONTACTS_LEXICON_ID]
@@ -358,23 +372,44 @@ fun UserLexiconManagementCard(
                 }
             }
 
-            // Built-in Curated Open-Domain Packs (one-tap toggle, shared across all 4 schemes)
+            // Built-in Curated Open-Domain Packs (7 packs, one-tap toggle, shared across all 4 schemes)
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
                 Text(
-                    text = "内置精选词包（一键启停）",
+                    text = "内置精选词包（${curatedPacks.size} 套一键启停）",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
-                Text(
-                    text = "纯本地中文精选词包，开启后同步生效于 14/26 键小鹤双拼、全拼、九键与 L1 联想，零隐私风险。",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    lineHeight = 16.sp
-                )
+                if (enabledCuratedCount > 0) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = TypeFreeEmerald.copy(alpha = 0.16f)
+                    ) {
+                        Text(
+                            text = "已启 $enabledCuratedCount/${curatedPacks.size}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = TypeFreeEmerald,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+            Text(
+                text = "纯本地零隐私词包，覆盖俗语、生活、热词、体育、科技、娱乐与游戏；开启后 4 方案与 L1 联想同步生效。",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                lineHeight = 16.sp
+            )
+            val displayedCuratedPacks = remember(curatedPacks, showAllCuratedPacks) {
+                if (showAllCuratedPacks) curatedPacks else curatedPacks.take(3)
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (pack in curatedPacks) {
+                for (pack in displayedCuratedPacks) {
                     val mounted = lexiconById[pack.id]
                     val isPackEnabled = mounted?.enabled == true
                     val displayWordCount = mounted?.wordCount?.takeIf { it > 0 } ?: pack.wordCount
@@ -459,8 +494,203 @@ fun UserLexiconManagementCard(
                     }
                 }
             }
+            if (curatedPacks.size > 3) {
+                OutlinedButton(
+                    onClick = { showAllCuratedPacks = !showAllCuratedPacks },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = if (showAllCuratedPacks) {
+                            "收起部分内置词包"
+                        } else {
+                            "展开全部 ${curatedPacks.size} 套垂直词包（含体育 / 科技 / 影视 / 游戏）"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
 
-            // Mounted user lexicons list (external imports & local contacts; curated packs shown above)
+            // Online Open-Source Domain Lexicons (Tsinghua THUOCL + ZhWiktionary / ZhWikipedia)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "开源垂直词库在线下载（清华 THUOCL / 维基）",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "按需下载万级～数十万级开源专业词库（IT/美食/汽车/财经/医疗/法律/维基百科），不占安装包体积。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        lineHeight = 15.sp
+                    )
+                }
+                TextButton(
+                    onClick = { showRemoteOpenCatalog = !showRemoteOpenCatalog },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = if (showRemoteOpenCatalog) {
+                            "收起"
+                        } else if (installedRemoteCount > 0) {
+                            "管理 ($installedRemoteCount)"
+                        } else {
+                            "展开 (${remotePresets.size})"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            if (showRemoteOpenCatalog) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (preset in remotePresets) {
+                        val mounted = lexiconById[preset.id]
+                        val isInstalled = mounted != null
+                        val isPresetEnabled = mounted?.enabled == true
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isPresetEnabled) {
+                                TypeFreeEmerald.copy(alpha = 0.08f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
+                            },
+                            border = BorderStroke(
+                                0.8.dp,
+                                if (isPresetEnabled) TypeFreeEmerald.copy(alpha = 0.40f)
+                                else MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = preset.displayName,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = if (isInstalled) "${mounted!!.wordCount} 词" else preset.sizeLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isPresetEnabled) TypeFreeEmerald else MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                    Text(
+                                        text = "${preset.categoryLabel} · ${preset.subtitle}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        lineHeight = 15.sp
+                                    )
+                                }
+
+                                if (isInstalled) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Switch(
+                                            checked = isPresetEnabled,
+                                            enabled = !isDeploying && !isBusy,
+                                            onCheckedChange = { nextEnabled ->
+                                                scope.launch {
+                                                    isBusy = true
+                                                    try {
+                                                        rimeDataManager.setUserLexiconEnabled(preset.id, nextEnabled)
+                                                        Toast.makeText(
+                                                            context,
+                                                            if (nextEnabled) "已启用「${preset.displayName}」"
+                                                            else "已停用「${preset.displayName}」",
+                                                            Toast.LENGTH_SHORT
+                                                        ).show()
+                                                    } catch (e: Exception) {
+                                                        Toast.makeText(context, "切换失败: ${e.message}", Toast.LENGTH_SHORT).show()
+                                                    } finally {
+                                                        isBusy = false
+                                                    }
+                                                }
+                                            }
+                                        )
+                                        IconButton(
+                                            onClick = { pendingDeleteTarget = mounted },
+                                            enabled = !isDeploying && !isBusy
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Delete,
+                                                contentDescription = "卸载词库",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    FilledTonalButton(
+                                        onClick = {
+                                            scope.launch {
+                                                isBusy = true
+                                                try {
+                                                    val desc = rimeDataManager.downloadRemoteOpenLexicon(preset.id)
+                                                    Toast.makeText(
+                                                        context,
+                                                        "✓ 已下载并挂载「${preset.displayName}」(${desc.wordCount} 词)",
+                                                        Toast.LENGTH_LONG
+                                                    ).show()
+                                                } catch (e: Exception) {
+                                                    Toast.makeText(
+                                                        context,
+                                                        "下载失败: ${e.message ?: "请检查网络"}",
+                                                        Toast.LENGTH_LONG
+                                                    ).show()
+                                                } finally {
+                                                    isBusy = false
+                                                }
+                                            }
+                                        },
+                                        enabled = !isDeploying && !isBusy,
+                                        shape = RoundedCornerShape(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            text = "下载",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Mounted user lexicons list (external imports & local contacts; built-in & remote packs shown above)
             if (customImportedLexicons.isNotEmpty()) {
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
                 Text(

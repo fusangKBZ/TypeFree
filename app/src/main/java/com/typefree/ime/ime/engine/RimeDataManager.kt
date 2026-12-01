@@ -17,6 +17,9 @@ import com.typefree.core.ime.lexicon.ExternalLexiconParseResult
 import com.typefree.core.ime.lexicon.ExternalLexiconParser
 import com.typefree.core.ime.lexicon.LexiconWordEntry
 import com.typefree.core.ime.lexicon.LocalHanziPinyinConverter
+import com.typefree.core.ime.lexicon.RemoteLexiconCatalog
+import com.typefree.core.ime.lexicon.RemoteLexiconFormat
+import com.typefree.core.ime.lexicon.RemoteLexiconPreset
 import com.typefree.core.ime.lexicon.UserLexiconDescriptor
 import com.typefree.core.ime.lexicon.UserLexiconSource
 import com.typefree.core.ime.lexicon.UserRimeLexiconManager
@@ -145,6 +148,8 @@ class RimeDataManager(
     fun listUserLexicons(): List<UserLexiconDescriptor> = getUserLexiconManager().listLexicons()
 
     fun listCuratedLexiconPacks(): List<CuratedLexiconPackSpec> = CuratedLexiconCatalog.allPacks()
+
+    fun listRemoteOpenLexiconPresets(): List<RemoteLexiconPreset> = RemoteLexiconCatalog.allPresets()
 
     fun isCuratedLexiconPackEnabled(packId: String): Boolean {
         return getUserLexiconManager().findLexicon(packId)?.enabled == true
@@ -1438,6 +1443,139 @@ class RimeDataManager(
         }
         removed
     }
+
+    /**
+     * Installs an open-source remote lexicon preset from an already-opened [InputStream]
+     * (used both by [downloadRemoteOpenLexicon] and offline JVM integration tests).
+     */
+    fun installRemoteOpenLexiconFromStreamSync(
+        preset: RemoteLexiconPreset,
+        inputStream: InputStream
+    ): UserLexiconDescriptor {
+        sharedDir.mkdirs()
+        userDir.mkdirs()
+        extractBuiltInAssetsIfNeeded(forceOverwrite = false)
+        val mgr = getUserLexiconManager()
+        val descriptor = when (preset.format) {
+            RemoteLexiconFormat.THUOCL_PLAIN_TSV -> {
+                _deploymentState.value = RimeDeploymentState.Deploying(
+                    progress = 0.72f,
+                    message = "正在本地注音「${preset.displayName}」…"
+                )
+                mgr.saveThuoclTsv(
+                    fixedId = preset.id,
+                    displayName = preset.displayName,
+                    inputStream = inputStream,
+                    converter = getOrLoadPinyinConverter(),
+                    enabled = true
+                )
+            }
+            RemoteLexiconFormat.RIME_DICT_YAML -> {
+                _deploymentState.value = RimeDeploymentState.Deploying(
+                    progress = 0.72f,
+                    message = "正在流式写入「${preset.displayName}」…"
+                )
+                mgr.saveStreamingRimeDictYaml(
+                    fixedId = preset.id,
+                    displayName = preset.displayName,
+                    source = UserLexiconSource.REMOTE_OPEN_SOURCE,
+                    inputStream = inputStream,
+                    enabled = true
+                )
+            }
+        }
+        val compileHint = if (preset.isLargeWarning) {
+            "正在编译「${preset.displayName}」(${descriptor.wordCount} 词，大词库首次编译约需 20–40 秒)…"
+        } else {
+            "正在编译挂载「${preset.displayName}」(${descriptor.wordCount} 词)…"
+        }
+        redeployRimeIceAfterUserLexiconChangeSync(compileHint)
+        return descriptor
+    }
+
+    /**
+     * Downloads a verified open-source lexicon preset (Tsinghua THUOCL / Chinese Wiktionary /
+     * Chinese Wikipedia) via streaming HTTPS, checks optional SHA-256 digest, converts/mounts
+     * it into `rime_ice.dict.yaml`, and triggers a non-blocking hot redeploy.
+     */
+    suspend fun downloadRemoteOpenLexicon(presetId: String): UserLexiconDescriptor = withContext(Dispatchers.IO + NonCancellable) {
+        val preset = RemoteLexiconCatalog.findPreset(presetId)
+            ?: throw IllegalArgumentException("未知开源词库: $presetId")
+        val cnDictsDir = File(sharedDir, "cn_dicts").apply { mkdirs() }
+        val tmpFile = File(cnDictsDir, ".${preset.id}.download.tmp")
+        try {
+            _deploymentState.value = RimeDeploymentState.Deploying(
+                progress = 0.04f,
+                message = "正在连接 GitHub 下载「${preset.displayName}」(${preset.sizeLabel})…"
+            )
+            val client = OkHttpClient.Builder()
+                .connectTimeout(25, TimeUnit.SECONDS)
+                .readTimeout(180, TimeUnit.SECONDS)
+                .followRedirects(true)
+                .build()
+            val req = Request.Builder().url(preset.url).get().build()
+            val digest = MessageDigest.getInstance("SHA-256")
+            var totalBytes = 0L
+            var lastReportMs = 0L
+
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    throw IllegalStateException("HTTP ${resp.code}")
+                }
+                val body = resp.body ?: throw IllegalStateException("空响应体")
+                val expectedLen = preset.expectedBytes.takeIf { it > 0L } ?: body.contentLength()
+                body.byteStream().use { input ->
+                    FileOutputStream(tmpFile).use { output ->
+                        val buf = ByteArray(32 * 1024)
+                        var n = input.read(buf)
+                        while (n > 0) {
+                            output.write(buf, 0, n)
+                            digest.update(buf, 0, n)
+                            totalBytes += n
+                            val now = System.currentTimeMillis()
+                            if (now - lastReportMs >= 200L) {
+                                lastReportMs = now
+                                val frac = if (expectedLen > 0L) {
+                                    (totalBytes.toFloat() / expectedLen.toFloat()).coerceIn(0f, 1f)
+                                } else {
+                                    0.5f
+                                }
+                                val pct = (frac * 100).toInt()
+                                _deploymentState.value = RimeDeploymentState.Deploying(
+                                    progress = 0.05f + 0.62f * frac,
+                                    message = "正在下载「${preset.displayName}」($pct%)…"
+                                )
+                            }
+                            n = input.read(buf)
+                        }
+                    }
+                }
+            }
+            if (totalBytes <= 0L) {
+                throw IllegalStateException("下载内容为空")
+            }
+            val expectedSha = preset.expectedSha256?.trim()?.lowercase()
+            if (!expectedSha.isNullOrEmpty()) {
+                val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+                if (actualSha != expectedSha) {
+                    throw SecurityException("SHA-256 校验未通过，已中止挂载")
+                }
+            }
+
+            FileInputStream(tmpFile).use { fileStream ->
+                installRemoteOpenLexiconFromStreamSync(preset, fileStream)
+            }
+        } catch (e: Exception) {
+            _deploymentState.value = RimeDeploymentState.Error(
+                "开源词库下载失败: ${e.message ?: "请检查网络"}"
+            )
+            throw e
+        } finally {
+            runCatching { tmpFile.delete() }
+        }
+    }
+
+    suspend fun removeRemoteOpenLexicon(presetId: String): Boolean = deleteUserLexicon(presetId)
 
     private fun redeployRimeIceAfterUserLexiconChangeSync(statusLabel: String): RimeDeploymentState = synchronized(deployLock) {
         val t0 = System.currentTimeMillis()

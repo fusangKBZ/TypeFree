@@ -2,6 +2,7 @@ package com.typefree.ime.ime
 
 import com.typefree.core.ime.lexicon.CuratedLexiconCatalog
 import com.typefree.core.ime.lexicon.ExternalLexiconFormat
+import com.typefree.core.ime.lexicon.RemoteLexiconCatalog
 import com.typefree.core.ime.lexicon.UserLexiconSource
 import com.typefree.core.ime.lexicon.UserRimeLexiconManager
 import com.typefree.ime.ime.engine.RimeDataManager
@@ -222,5 +223,76 @@ class UserRimeLexiconIntegrationTest {
         assertFalse(dm.isCuratedLexiconPackEnabled(CuratedLexiconCatalog.PACK_ID_SLANG_TRENDS))
         val afterDisableYaml = File(sharedDir, "rime_ice.dict.yaml").readText(StandardCharsets.UTF_8)
         assertFalse(afterDisableYaml.contains("- cn_dicts/user_builtin_slang_trends"))
+    }
+
+    @Test
+    fun remoteOpenLexicon_installsThuoclAndStreamingWikiDict_andRemovesCleanly() = runBlocking {
+        val sharedDir = tempFolder.newFolder("shared_remote")
+        val userDir = tempFolder.newFolder("user_remote")
+        seedBundledAssetsInto(sharedDir)
+
+        val bridge = FakeRimeClient()
+        val dm = RimeDataManager(sharedDir = sharedDir, userDir = userDir, rimeBridge = bridge, appContext = null)
+
+        // 1. THUOCL TSV offline stream -> local pinyin annotation + compressed weight + L1 indexing
+        val thuoclPreset = RemoteLexiconCatalog.findPreset(RemoteLexiconCatalog.ID_THUOCL_IT)!!
+        val thuoclSample = """
+            字符串 	 395499
+            微服务架构 	 18000
+            编译器 	 134456
+            ChatGPT 	 99999
+        """.trimIndent()
+        val thuoclDesc = dm.installRemoteOpenLexiconFromStreamSync(
+            preset = thuoclPreset,
+            inputStream = ByteArrayInputStream(thuoclSample.toByteArray(StandardCharsets.UTF_8))
+        )
+        assertEquals(3, thuoclDesc.wordCount)
+        assertEquals(UserLexiconSource.REMOTE_OPEN_SOURCE, thuoclDesc.source)
+        val thuoclFile = File(sharedDir, thuoclDesc.relativeFilePath)
+        assertTrue(thuoclFile.isFile)
+        val thuoclContent = thuoclFile.readText(StandardCharsets.UTF_8)
+        assertTrue(thuoclContent.contains("name: user_remote_thuocl_it"))
+        assertTrue(thuoclContent.contains("字符串\tzi fu chuan\t"))
+        assertFalse("Raw 395499 weight must be smoothly compressed", thuoclContent.contains("395499"))
+
+        // 2. Streaming Rime .dict.yaml (Wiktionary/Wikipedia format) -> header rewrite without OOM
+        val wikiPreset = RemoteLexiconCatalog.findPreset(RemoteLexiconCatalog.ID_ZHWIKTIONARY)!!
+        val wikiSample = """
+            # Rime dictionary
+            ---
+            name: zhwiktionary
+            version: "20261018"
+            sort: by_weight
+            ...
+            阿尔卡拉斯	a er ka la si	100
+            黑神话悟空	hei shen hua wu kong	150
+            invalidAscii	abc	10
+        """.trimIndent()
+        val wikiDesc = dm.installRemoteOpenLexiconFromStreamSync(
+            preset = wikiPreset,
+            inputStream = ByteArrayInputStream(wikiSample.toByteArray(StandardCharsets.UTF_8))
+        )
+        assertEquals(2, wikiDesc.wordCount)
+        val wikiFile = File(sharedDir, wikiDesc.relativeFilePath)
+        val wikiContent = wikiFile.readText(StandardCharsets.UTF_8)
+        assertTrue(wikiContent.contains("name: user_remote_zhwiktionary"))
+        assertTrue(wikiContent.contains("阿尔卡拉斯\ta er ka la si\t100"))
+        assertTrue(wikiContent.contains("黑神话悟空\thei shen hua wu kong\t150"))
+
+        val rimeIceYaml = File(sharedDir, "rime_ice.dict.yaml").readText(StandardCharsets.UTF_8)
+        assertTrue(rimeIceYaml.contains("- cn_dicts/user_remote_thuocl_it"))
+        assertTrue(rimeIceYaml.contains("- cn_dicts/user_remote_zhwiktionary"))
+
+        // L1 prefix index picks up small THUOCL phrases
+        val prefixIndex = LexiconPrefixIndex()
+        prefixIndex.rebuildFromRimeSharedDir(sharedDir)
+        assertTrue("架构" in prefixIndex.querySuffixes("微服务"))
+
+        // Remove uninstalls cleanly from disk & rime_ice.dict.yaml
+        assertTrue(dm.removeRemoteOpenLexicon(RemoteLexiconCatalog.ID_THUOCL_IT))
+        assertFalse(thuoclFile.exists())
+        val afterRemoveYaml = File(sharedDir, "rime_ice.dict.yaml").readText(StandardCharsets.UTF_8)
+        assertFalse(afterRemoveYaml.contains("- cn_dicts/user_remote_thuocl_it"))
+        assertTrue(afterRemoveYaml.contains("- cn_dicts/user_remote_zhwiktionary"))
     }
 }

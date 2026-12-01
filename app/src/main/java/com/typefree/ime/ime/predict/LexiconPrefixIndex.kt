@@ -62,13 +62,13 @@ class LexiconPrefixIndex(
         ).filter { it.isFile && it.length() > 0L }
 
         // Also index enabled user extension & curated packs while strictly excluding local contacts
-        // so personal contact names never surface in generic L1 next-word predictions.
+        // and skipping multi-megabyte encyclopedia dicts (> 3 MB) to keep mobile rebuild < 250ms.
         val enabledUserFiles = runCatching {
             UserRimeLexiconManager(sharedDir)
                 .listLexicons()
                 .filter { it.enabled && it.id != UserRimeLexiconManager.CONTACTS_LEXICON_ID }
                 .map { File(sharedDir, it.relativeFilePath) }
-                .filter { it.isFile && it.length() > 0L }
+                .filter { it.isFile && it.length() in 1L..MAX_USER_DICT_INDEX_BYTES }
         }.getOrDefault(emptyList())
 
         val files = baseFiles + enabledUserFiles
@@ -244,6 +244,7 @@ class LexiconPrefixIndex(
         const val DEFAULT_IMPLICIT_WEIGHT = 100
         const val MIN_WEIGHT_THRESHOLD = 10
         const val SINGLE_CHAR_PREFIX_MIN_WEIGHT = 500
+        const val MAX_USER_DICT_INDEX_BYTES = 3L * 1024L * 1024L
 
         private fun isPureCjk(text: String): Boolean {
             if (text.isEmpty()) return false

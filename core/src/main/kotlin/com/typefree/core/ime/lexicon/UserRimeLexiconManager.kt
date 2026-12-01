@@ -1,6 +1,12 @@
 package com.typefree.core.ime.lexicon
 
+import java.io.BufferedReader
+import java.io.BufferedWriter
 import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 
@@ -10,6 +16,7 @@ enum class UserLexiconSource(val code: String, val label: String) {
     RIME_DICT("rime", "Rime 词库"),
     PLAIN_TEXT("txt", "文本词库"),
     CURATED_PACK("curated", "精选词包"),
+    REMOTE_OPEN_SOURCE("open", "开源在线词库"),
     CONTACTS("contacts", "本机通讯录（仅本地）");
 
     companion object {
@@ -87,11 +94,13 @@ class UserRimeLexiconManager(
                         displayName = when {
                             id == CONTACTS_LEXICON_ID -> "本机通讯录人名"
                             CuratedLexiconCatalog.findPack(id) != null -> CuratedLexiconCatalog.findPack(id)!!.displayName
+                            RemoteLexiconCatalog.findPreset(id) != null -> RemoteLexiconCatalog.findPreset(id)!!.displayName
                             else -> id
                         },
                         source = when {
                             id == CONTACTS_LEXICON_ID -> UserLexiconSource.CONTACTS
                             CuratedLexiconCatalog.isCuratedPackId(id) -> UserLexiconSource.CURATED_PACK
+                            RemoteLexiconCatalog.isRemotePresetId(id) -> UserLexiconSource.REMOTE_OPEN_SOURCE
                             else -> UserLexiconSource.PLAIN_TEXT
                         },
                         enabled = true,
@@ -159,6 +168,158 @@ class UserRimeLexiconManager(
         }
         writeManifest(existing)
         return descriptor
+    }
+
+    /**
+     * Streams a pre-annotated Rime `.dict.yaml` (such as `zhwiktionary` or 55 MB `zhwiki`)
+     * directly to disk while rewriting its YAML `name:` header to `user_<id>`, keeping Java
+     * heap usage constant and OOM-safe even for 50+ MB encyclopedia dictionaries.
+     */
+    fun saveStreamingRimeDictYaml(
+        fixedId: String,
+        displayName: String,
+        source: UserLexiconSource,
+        inputStream: InputStream,
+        enabled: Boolean = true,
+        nowMs: Long = System.currentTimeMillis()
+    ): UserLexiconDescriptor {
+        val id = sanitizeId(fixedId)
+        require(id.isNotEmpty()) { "无效词库 ID: $fixedId" }
+        cnDictsDir.mkdirs()
+
+        val targetFile = File(sharedDir, filePathFor(id))
+        val tmpFile = File(targetFile.parentFile, "${targetFile.name}.tmp")
+        val dictName = "$USER_DICT_PREFIX$id"
+        val safeTitle = displayName.replace("\n", " ").replace("\r", " ").trim()
+        var wordCount = 0
+
+        try {
+            BufferedReader(InputStreamReader(inputStream, StandardCharsets.UTF_8)).use { reader ->
+                BufferedWriter(OutputStreamWriter(FileOutputStream(tmpFile), StandardCharsets.UTF_8), 64 * 1024).use { writer ->
+                    writer.write("# TypeNeo Streaming Rime Lexicon ($safeTitle · ${source.label})\n")
+                    writer.write("# encoding: utf-8\n")
+                    writer.write("---\n")
+                    writer.write("name: $dictName\n")
+                    writer.write("version: \"1.0\"\n")
+                    writer.write("sort: by_weight\n")
+                    writer.write("...\n")
+
+                    var inHeader = false
+                    var sawHeaderEnd = false
+                    var line = reader.readLine()
+                    while (line != null) {
+                        val trimmed = line.trim()
+                        if (trimmed.isEmpty() || trimmed.startsWith("#")) {
+                            line = reader.readLine()
+                            continue
+                        }
+                        if (!sawHeaderEnd && trimmed == "---") {
+                            inHeader = true
+                            line = reader.readLine()
+                            continue
+                        }
+                        if (inHeader) {
+                            if (trimmed == "...") {
+                                inHeader = false
+                                sawHeaderEnd = true
+                            }
+                            line = reader.readLine()
+                            continue
+                        }
+                        if ('\t' in line) {
+                            val firstTab = line.indexOf('\t')
+                            val word = line.substring(0, firstTab).trim()
+                            if (word.isNotEmpty() && LocalHanziPinyinConverter.isPureHanzi(word)) {
+                                writer.write(line)
+                                writer.write('\n'.code)
+                                wordCount++
+                            }
+                        }
+                        line = reader.readLine()
+                    }
+                }
+            }
+            require(wordCount > 0) { "未解析到有效 Rime 词条" }
+            if (!tmpFile.renameTo(targetFile)) {
+                tmpFile.copyTo(targetFile, overwrite = true)
+                tmpFile.delete()
+            }
+        } catch (e: Exception) {
+            runCatching { tmpFile.delete() }
+            throw e
+        }
+
+        val existing = listLexicons().toMutableList()
+        val descriptor = UserLexiconDescriptor(
+            id = id,
+            displayName = safeTitle.ifEmpty { id },
+            source = source,
+            enabled = enabled,
+            wordCount = wordCount,
+            updatedAtMs = nowMs,
+            relativeImportPath = importPathFor(id),
+            relativeFilePath = filePathFor(id)
+        )
+        val replaceIdx = existing.indexOfFirst { it.id == id }
+        if (replaceIdx >= 0) {
+            existing[replaceIdx] = descriptor
+        } else {
+            existing.add(0, descriptor)
+        }
+        writeManifest(existing)
+        return descriptor
+    }
+
+    /**
+     * Parses a Tsinghua THUOCL plain TSV (`word\tfreq`) stream, annotates each pure-Hanzi word
+     * locally via [converter], compresses raw corpus frequencies via
+     * [RemoteLexiconCatalog.normalizeThuoclWeight], and persists it as a Rime `.dict.yaml`.
+     */
+    fun saveThuoclTsv(
+        fixedId: String,
+        displayName: String,
+        inputStream: InputStream,
+        converter: LocalHanziPinyinConverter,
+        enabled: Boolean = true,
+        nowMs: Long = System.currentTimeMillis()
+    ): UserLexiconDescriptor {
+        val dedup = LinkedHashMap<Pair<String, String>, Int>(4096)
+        BufferedReader(InputStreamReader(inputStream, StandardCharsets.UTF_8)).use { reader ->
+            var line = reader.readLine()
+            while (line != null) {
+                val trimmed = line.trim()
+                if (trimmed.isNotEmpty() && !trimmed.startsWith("#")) {
+                    val parts = trimmed.split('\t')
+                    val word = parts.getOrNull(0)?.trim().orEmpty()
+                    if (word.length in 2..12 && LocalHanziPinyinConverter.isPureHanzi(word)) {
+                        if (ExternalLexiconParser.detectPrivacyReason("", word) == null) {
+                            val py = converter.convert(word, PinyinAnnotateMode.STANDARD)
+                            if (py != null) {
+                                val rawFreq = parts.getOrNull(1)?.trim()?.toLongOrNull() ?: 100L
+                                val scaledWeight = RemoteLexiconCatalog.normalizeThuoclWeight(rawFreq)
+                                val key = word to py
+                                val prev = dedup[key]
+                                if (prev == null || scaledWeight > prev) {
+                                    dedup[key] = scaledWeight
+                                }
+                            }
+                        }
+                    }
+                }
+                line = reader.readLine()
+            }
+        }
+        val entries = dedup.entries.map { (k, w) ->
+            LexiconWordEntry(word = k.first, pinyin = k.second, weight = w)
+        }
+        return saveLexicon(
+            displayName = displayName,
+            source = UserLexiconSource.REMOTE_OPEN_SOURCE,
+            entries = entries,
+            fixedId = fixedId,
+            enabled = enabled,
+            nowMs = nowMs
+        )
     }
 
     fun setEnabled(id: String, enabled: Boolean): Boolean {
