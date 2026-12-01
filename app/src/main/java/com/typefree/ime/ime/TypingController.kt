@@ -85,13 +85,16 @@ interface ImeHostCallbacks {
  */
 class TypingController(
     private val host: ImeHostCallbacks,
-    private val defaultRimeEngine: RimeInputEngine = RimeInputEngine(),
+    private val defaultRimeEngine: RimeInputEngine? = null,
     val predictionStore: PredictionStore = PredictionStore.fromContextOrInMemory { host as? Context },
     val staticPredictor: StaticPredictor = StaticPredictor(),
     aiSentenceCompleter: AiSentenceCompleter? = null,
     predictionIdleDismissMs: Long = PredictionCoordinator.IDLE_DISMISS_MS,
     private val settingsOverride: (() -> AppSettings)? = null
 ) {
+    private val fallbackRimeEngine: RimeInputEngine by lazy {
+        defaultRimeEngine ?: RimeInputEngine()
+    }
     var isIncognitoMode: Boolean = false
         private set
 
@@ -161,7 +164,7 @@ class TypingController(
     }
 
     val activeEngine: InputEngine
-        get() = rimeInputEngine ?: defaultRimeEngine
+        get() = rimeInputEngine ?: fallbackRimeEngine
 
     val activeAllowsAutoLearn: Boolean
         get() = true
@@ -173,8 +176,7 @@ class TypingController(
         get() = activeEngine.state.value.isComposing
 
     fun updateSnippets(snippets: List<SnippetEntry>) {
-        defaultRimeEngine.updateSnippets(snippets)
-        rimeInputEngine?.updateSnippets(snippets)
+        activeEngine.updateSnippets(snippets)
         if (isComposing) {
             syncEngineStateToUi()
         }
@@ -182,19 +184,16 @@ class TypingController(
 
     fun setIncognitoMode(incognito: Boolean) {
         isIncognitoMode = incognito
-        defaultRimeEngine.setIncognitoMode(incognito)
-        rimeInputEngine?.setIncognitoMode(incognito)
+        activeEngine.setIncognitoMode(incognito)
         predictionCoordinator.setIncognitoMode(incognito)
     }
 
     fun setFixedCandidateOrder(fixedOrder: Boolean?) {
-        defaultRimeEngine.setFixedCandidateOrder(fixedOrder)
-        rimeInputEngine?.setFixedCandidateOrder(fixedOrder)
+        activeEngine.setFixedCandidateOrder(fixedOrder)
     }
 
     fun resetComposing() {
-        defaultRimeEngine.clear()
-        rimeInputEngine?.clear()
+        activeEngine.clear()
         englishSmartTyper.resetSession()
         predictionCoordinator.onPanelSwitched()
         syncEngineStateToUi()
@@ -214,8 +213,7 @@ class TypingController(
         if (text.isNotBlank()) {
             lastCommittedForRepeat = text
             lastCommitDuringDispatch = text
-            defaultRimeEngine.recordExternalCommit(text)
-            rimeInputEngine?.recordExternalCommit(text)
+            activeEngine.recordExternalCommit(text)
         }
     }
 

@@ -51,6 +51,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks {
 
@@ -69,6 +70,8 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
     private var autoLearnToastJob: Job? = null
     private var quickToastJob: Job? = null
     private var freshClipBannerJob: Job? = null
+    private val staticPredictorReloading = AtomicBoolean(false)
+    private val staticPredictorReloadPending = AtomicBoolean(false)
 
     private var clipboardManager: ClipboardManager? = null
     private var lastObservedSystemClip: String? = null
@@ -99,6 +102,25 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
         onExternalCommitToEngine = { text -> typingController.recordExternalCommit(text) },
         onResetComposing = { typingController.resetComposing() }
     )
+
+    private fun scheduleStaticPredictorReload(sharedDir: File) {
+        if (!staticPredictorReloading.compareAndSet(false, true)) {
+            staticPredictorReloadPending.set(true)
+            return
+        }
+        serviceScope.launch(Dispatchers.IO) {
+            try {
+                do {
+                    staticPredictorReloadPending.set(false)
+                    runCatching {
+                        typingController.staticPredictor.reloadFromRimeSharedDir(sharedDir)
+                    }
+                } while (staticPredictorReloadPending.get())
+            } finally {
+                staticPredictorReloading.set(false)
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -142,11 +164,7 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
                     TypeFreeApp.instance.rimeInputEngine.setInputScheme(activeScheme)
                     typingController.setFixedCandidateOrder(repository.settings.value.fixedCandidateOrder)
                     typingController.setIncognitoMode(_imeState.value.isIncognitoMode)
-                    serviceScope.launch(Dispatchers.IO) {
-                        runCatching {
-                            typingController.staticPredictor.reloadFromRimeSharedDir(dm.sharedDir)
-                        }
-                    }
+                    scheduleStaticPredictorReload(dm.sharedDir)
                 }
                 _imeState.update { prev ->
                     prev.copy(
@@ -167,11 +185,7 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
                 if (version != lastVersion) {
                     lastVersion = version
                     val dm = TypeFreeApp.instance.rimeDataManager
-                    serviceScope.launch(Dispatchers.IO) {
-                        runCatching {
-                            typingController.staticPredictor.reloadFromRimeSharedDir(dm.sharedDir)
-                        }
-                    }
+                    scheduleStaticPredictorReload(dm.sharedDir)
                 }
             }
         }

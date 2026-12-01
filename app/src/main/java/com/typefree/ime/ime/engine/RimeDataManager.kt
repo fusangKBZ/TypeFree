@@ -28,6 +28,7 @@ import com.typefree.rime.RimeBridge
 import com.typefree.rime.RimeSessionClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -40,6 +41,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.lang.ref.SoftReference
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipInputStream
@@ -128,7 +130,7 @@ class RimeDataManager(
     private var cachedOpenWordFrequencyMap: Map<String, Int>? = null
 
     @Volatile
-    private var cachedPinyinConverter: LocalHanziPinyinConverter? = null
+    private var cachedPinyinConverterRef: SoftReference<LocalHanziPinyinConverter>? = null
 
     data class ContactsImportSummary(
         val descriptor: UserLexiconDescriptor?,
@@ -141,7 +143,7 @@ class RimeDataManager(
     fun listUserLexicons(): List<UserLexiconDescriptor> = getUserLexiconManager().listLexicons()
 
     private fun getOrLoadPinyinConverter(): LocalHanziPinyinConverter {
-        cachedPinyinConverter?.takeIf { it.charCount > 0 }?.let { return it }
+        cachedPinyinConverterRef?.get()?.takeIf { it.charCount > 0 }?.let { return it }
         val charFile = File(sharedDir, CHAR_DICT_RELATIVE_PATH)
         val baseFile = File(sharedDir, BASE_DICT_RELATIVE_PATH)
         if (!charFile.isFile) {
@@ -152,7 +154,7 @@ class RimeDataManager(
             phraseDictFile = baseFile.takeIf { it.isFile }
         )
         if (loaded.charCount > 0) {
-            cachedPinyinConverter = loaded
+            cachedPinyinConverterRef = SoftReference(loaded)
         }
         return loaded
     }
@@ -1021,7 +1023,7 @@ class RimeDataManager(
         File(sharedDir, "lua").deleteRecursively()
         File(sharedDir, "opencc").deleteRecursively()
         getUserLexiconManager().clearAllUserLexicons()
-        cachedPinyinConverter = null
+        cachedPinyinConverterRef = null
         syncGrammarPatches(null)
         invalidateCompiledTableFiles()
         extractBuiltInAssetsIfNeeded(forceOverwrite = true)
@@ -1038,14 +1040,15 @@ class RimeDataManager(
         }
     }
 
-    private fun invalidateCompiledTableFiles() {
+    private fun invalidateCompiledTableFiles(preserveEnglishTables: Boolean = false) {
         // Never wipe precompiled binaries stored in `sharedDir/build/` (e.g. official Xiaohe `flypy.table.bin`
         // that has no `.dict.yaml` source). Only invalidate compiled outputs in `userDir/build/` and then
         // re-mirror any precompiled `sharedDir/build/*.bin` back into `userDir/build/`.
         val userBuildDir = File(userDir, "build")
         if (userBuildDir.exists()) {
             userBuildDir.listFiles().orEmpty().forEach { f ->
-                if (f.name.endsWith(".bin") || f.name.endsWith(".yaml")) {
+                val isEnglishBin = preserveEnglishTables && f.name.startsWith("melt_eng.") && f.name.endsWith(".bin")
+                if (!isEnglishBin && (f.name.endsWith(".bin") || f.name.endsWith(".yaml"))) {
                     runCatching { f.delete() }
                 }
             }
@@ -1310,7 +1313,7 @@ class RimeDataManager(
         source: UserLexiconSource,
         entries: List<LexiconWordEntry>,
         fixedId: String? = null
-    ): UserLexiconDescriptor = withContext(Dispatchers.IO) {
+    ): UserLexiconDescriptor = withContext(Dispatchers.IO + NonCancellable) {
         sharedDir.mkdirs()
         userDir.mkdirs()
         extractBuiltInAssetsIfNeeded(forceOverwrite = false)
@@ -1325,7 +1328,7 @@ class RimeDataManager(
         descriptor
     }
 
-    suspend fun setUserLexiconEnabled(id: String, enabled: Boolean): Boolean = withContext(Dispatchers.IO) {
+    suspend fun setUserLexiconEnabled(id: String, enabled: Boolean): Boolean = withContext(Dispatchers.IO + NonCancellable) {
         val changed = getUserLexiconManager().setEnabled(id, enabled)
         if (changed) {
             redeployRimeIceAfterUserLexiconChangeSync("正在同步扩展词库配置…")
@@ -1333,7 +1336,7 @@ class RimeDataManager(
         changed
     }
 
-    suspend fun deleteUserLexicon(id: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun deleteUserLexicon(id: String): Boolean = withContext(Dispatchers.IO + NonCancellable) {
         val removed = getUserLexiconManager().deleteLexicon(id)
         if (removed) {
             redeployRimeIceAfterUserLexiconChangeSync("正在移除扩展词库并重编译…")
@@ -1343,7 +1346,7 @@ class RimeDataManager(
 
     suspend fun importLocalContactNames(
         rawDisplayNames: Iterable<String>
-    ): ContactsImportSummary = withContext(Dispatchers.IO) {
+    ): ContactsImportSummary = withContext(Dispatchers.IO + NonCancellable) {
         sharedDir.mkdirs()
         userDir.mkdirs()
         extractBuiltInAssetsIfNeeded(forceOverwrite = false)
@@ -1374,7 +1377,7 @@ class RimeDataManager(
         )
     }
 
-    suspend fun clearContactsLexicon(): Boolean = withContext(Dispatchers.IO) {
+    suspend fun clearContactsLexicon(): Boolean = withContext(Dispatchers.IO + NonCancellable) {
         val removed = getUserLexiconManager().deleteLexicon(UserRimeLexiconManager.CONTACTS_LEXICON_ID)
         if (removed) {
             redeployRimeIceAfterUserLexiconChangeSync("已清空通讯录词库，正在重编译…")
@@ -1390,13 +1393,20 @@ class RimeDataManager(
             userDir.mkdirs()
             syncRimeIceDictYaml()
             syncGrammarPatches(installedGrammarModelId())
-            invalidateCompiledTableFiles()
             val targetSchemaId = rimeBridge.activeSchemaId.ifBlank { "rime_ice" }
-            ensureDefaultCustomYaml(sharedDir, primarySchemaId = targetSchemaId)
             if (!rimeBridge.isDeployed) {
                 rimeBridge.initialize(sharedDir.absolutePath, userDir.absolutePath)
             }
-            val ok = rimeBridge.deploy(targetSchemaId)
+            val prepareBeforeMaintenance = {
+                invalidateCompiledTableFiles(preserveEnglishTables = true)
+                ensureDefaultCustomYaml(sharedDir, primarySchemaId = targetSchemaId)
+            }
+            val ok = if (rimeBridge is RimeBridge) {
+                rimeBridge.deployWithCleanup(targetSchemaId, prepareBeforeMaintenance)
+            } else {
+                prepareBeforeMaintenance()
+                rimeBridge.deploy(targetSchemaId)
+            }
             if (!ok && rimeBridge.isNativeLoaded) {
                 throw IllegalStateException("Rime 词库重编译未完成 ($targetSchemaId)")
             }

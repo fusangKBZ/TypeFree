@@ -83,15 +83,13 @@ class RimeBridge : RimeSessionClient {
     override var isDeployed: Boolean = false
         private set
 
-    @Volatile
-    var isDeploying: Boolean = false
-        private set
+    val isDeploying: Boolean
+        get() = processIsDeploying
 
     @Volatile
     override var wordCount: Int = 0
         private set
 
-    private val nativeLock = ReentrantLock()
     private val optionCache = ConcurrentHashMap<String, Boolean>()
     private val pendingOptions = ConcurrentHashMap<String, Boolean>()
 
@@ -113,25 +111,44 @@ class RimeBridge : RimeSessionClient {
     override fun initialize(sharedDir: String, userDir: String): Boolean {
         File(sharedDir).mkdirs()
         File(userDir).mkdirs()
-        nativeLock.lock()
+        processNativeLock.lock()
         try {
             currentSharedDir = sharedDir
             currentUserDir = userDir
             if (!nativeLibraryLoaded) return false
             return runCatching { nativeInitialize(sharedDir, userDir) }.getOrDefault(false)
         } finally {
-            nativeLock.unlock()
+            processNativeLock.unlock()
         }
     }
 
     override fun deploy(schemaId: String): Boolean {
+        return deployInternal(schemaId, beforeMaintenance = null)
+    }
+
+    /**
+     * Runs [beforeMaintenance] strictly under the process-wide native lock AFTER cleanly
+     * destroying active `librime` sessions (releasing mmap'd `.bin` handles), then compiles
+     * and re-activates [schemaId].
+     */
+    fun deployWithCleanup(
+        schemaId: String = activeSchemaId,
+        beforeMaintenance: () -> Unit
+    ): Boolean {
+        return deployInternal(schemaId, beforeMaintenance = beforeMaintenance)
+    }
+
+    private fun deployInternal(
+        schemaId: String,
+        beforeMaintenance: (() -> Unit)?
+    ): Boolean {
         if (schemaId.isNotBlank()) {
             activeSchemaId = schemaId
         }
         var ok = false
         val sharedPath: String
-        nativeLock.lock()
-        isDeploying = true
+        processNativeLock.lock()
+        processIsDeploying = true
         try {
             sharedPath = currentSharedDir
             val requested = pendingSchemaId?.takeIf { it.isNotBlank() } ?: activeSchemaId
@@ -139,6 +156,12 @@ class RimeBridge : RimeSessionClient {
             val deployedSchema = requested.ifBlank { activeSchemaId }
             if (deployedSchema.isNotBlank()) {
                 activeSchemaId = deployedSchema
+            }
+            if (beforeMaintenance != null) {
+                if (nativeLibraryLoaded && deployHookForTest == null) {
+                    runCatching { nativeDestroySessions() }
+                }
+                beforeMaintenance()
             }
             val testHook = deployHookForTest
             ok = when {
@@ -162,8 +185,8 @@ class RimeBridge : RimeSessionClient {
                 }
             }
         } finally {
-            isDeploying = false
-            nativeLock.unlock()
+            processIsDeploying = false
+            processNativeLock.unlock()
         }
         if (ok && sharedPath.isNotEmpty()) {
             wordCount = countDictionaryEntries(File(sharedPath))
@@ -196,7 +219,7 @@ class RimeBridge : RimeSessionClient {
         if (!nativeLibraryLoaded && selectSchemaHookForTest == null) {
             return false
         }
-        if (!nativeLock.tryLock()) {
+        if (!processNativeLock.tryLock()) {
             pendingSchemaId = schemaId
             return false
         }
@@ -208,38 +231,38 @@ class RimeBridge : RimeSessionClient {
             }
             return ok
         } finally {
-            nativeLock.unlock()
+            processNativeLock.unlock()
         }
     }
 
     override fun processKey(keyCode: Int, mask: Int): Boolean {
         if (!nativeLibraryLoaded) return false
-        if (!nativeLock.tryLock()) return false
+        if (!processNativeLock.tryLock()) return false
         try {
             return runCatching { nativeProcessKey(keyCode, mask) }.getOrDefault(false)
         } finally {
-            nativeLock.unlock()
+            processNativeLock.unlock()
         }
     }
 
     override fun processKeyText(keys: String): RimeContextSnapshot {
         if (!nativeLibraryLoaded) return RimeContextSnapshot()
-        if (!nativeLock.tryLock()) return RimeContextSnapshot()
+        if (!processNativeLock.tryLock()) return RimeContextSnapshot()
         try {
             runCatching { nativeProcessKeyText(keys) }
             return getContextLocked(pageSize)
         } finally {
-            nativeLock.unlock()
+            processNativeLock.unlock()
         }
     }
 
     override fun getContext(maxCandidates: Int): RimeContextSnapshot {
         if (!nativeLibraryLoaded) return RimeContextSnapshot()
-        if (!nativeLock.tryLock()) return RimeContextSnapshot()
+        if (!processNativeLock.tryLock()) return RimeContextSnapshot()
         try {
             return getContextLocked(maxCandidates)
         } finally {
-            nativeLock.unlock()
+            processNativeLock.unlock()
         }
     }
 
@@ -286,7 +309,7 @@ class RimeBridge : RimeSessionClient {
 
     override fun probeCandidatesForCode(code: String, maxCount: Int): List<String> {
         if (code.isEmpty() || !nativeLibraryLoaded) return emptyList()
-        if (!nativeLock.tryLock()) return emptyList()
+        if (!processNativeLock.tryLock()) return emptyList()
         try {
             val codeBytes = code.toByteArray(StandardCharsets.UTF_8)
             return runCatching {
@@ -295,7 +318,7 @@ class RimeBridge : RimeSessionClient {
                 }
             }.getOrDefault(emptyList())
         } finally {
-            nativeLock.unlock()
+            processNativeLock.unlock()
         }
     }
 
@@ -303,7 +326,7 @@ class RimeBridge : RimeSessionClient {
         if (codes.isEmpty() || maxCount <= 0 || !nativeLibraryLoaded) {
             return List(codes.size) { emptyList() }
         }
-        if (!nativeLock.tryLock()) return List(codes.size) { emptyList() }
+        if (!processNativeLock.tryLock()) return List(codes.size) { emptyList() }
         try {
             val codeByteArray = Array(codes.size) { i ->
                 codes[i].toByteArray(StandardCharsets.UTF_8)
@@ -324,13 +347,13 @@ class RimeBridge : RimeSessionClient {
                 codes.map { probeCandidatesForCode(it, maxCount) }
             }
         } finally {
-            nativeLock.unlock()
+            processNativeLock.unlock()
         }
     }
 
     override fun selectCandidate(index: Int): String? {
         if (!nativeLibraryLoaded) return null
-        if (!nativeLock.tryLock()) return null
+        if (!processNativeLock.tryLock()) return null
         try {
             return runCatching {
                 nativeSelectCandidateUtf8(index)?.let { String(it, StandardCharsets.UTF_8) }
@@ -338,13 +361,13 @@ class RimeBridge : RimeSessionClient {
                 runCatching { nativeSelectCandidate(index) }.getOrNull()
             }
         } finally {
-            nativeLock.unlock()
+            processNativeLock.unlock()
         }
     }
 
     override fun commitComposition(): String? {
         if (!nativeLibraryLoaded) return null
-        if (!nativeLock.tryLock()) return null
+        if (!processNativeLock.tryLock()) return null
         try {
             return runCatching {
                 nativeCommitCompositionUtf8()?.let { String(it, StandardCharsets.UTF_8) }
@@ -352,13 +375,13 @@ class RimeBridge : RimeSessionClient {
                 runCatching { nativeCommitComposition() }.getOrNull()
             }
         } finally {
-            nativeLock.unlock()
+            processNativeLock.unlock()
         }
     }
 
     override fun getCommit(): String? {
         if (!nativeLibraryLoaded) return null
-        if (!nativeLock.tryLock()) return null
+        if (!processNativeLock.tryLock()) return null
         try {
             return runCatching {
                 nativeGetCommitUtf8()?.let { String(it, StandardCharsets.UTF_8) }
@@ -366,24 +389,24 @@ class RimeBridge : RimeSessionClient {
                 runCatching { nativeGetCommit() }.getOrNull()
             }
         } finally {
-            nativeLock.unlock()
+            processNativeLock.unlock()
         }
     }
 
     override fun clearComposition() {
         if (!nativeLibraryLoaded) return
-        if (!nativeLock.tryLock()) return
+        if (!processNativeLock.tryLock()) return
         try {
             runCatching { nativeClearComposition() }
         } finally {
-            nativeLock.unlock()
+            processNativeLock.unlock()
         }
     }
 
     override fun setOption(option: String, value: Boolean) {
         optionCache[option] = value
         if (!nativeLibraryLoaded && setOptionHookForTest == null) return
-        if (!nativeLock.tryLock()) {
+        if (!processNativeLock.tryLock()) {
             pendingOptions[option] = value
             return
         }
@@ -391,29 +414,29 @@ class RimeBridge : RimeSessionClient {
             pendingOptions.remove(option)
             applySetOptionLocked(option, value)
         } finally {
-            nativeLock.unlock()
+            processNativeLock.unlock()
         }
     }
 
     override fun getOption(option: String): Boolean {
         if (!nativeLibraryLoaded) return optionCache[option] ?: false
-        if (!nativeLock.tryLock()) return optionCache[option] ?: false
+        if (!processNativeLock.tryLock()) return optionCache[option] ?: false
         try {
             val v = runCatching { nativeGetOption(option) }.getOrDefault(optionCache[option] ?: false)
             optionCache[option] = v
             return v
         } finally {
-            nativeLock.unlock()
+            processNativeLock.unlock()
         }
     }
 
     override fun syncUserData(): Boolean {
         if (!nativeLibraryLoaded) return false
-        if (!nativeLock.tryLock()) return false
+        if (!processNativeLock.tryLock()) return false
         try {
             return runCatching { nativeSyncUserData() }.getOrDefault(false)
         } finally {
-            nativeLock.unlock()
+            processNativeLock.unlock()
         }
     }
 
@@ -445,6 +468,7 @@ class RimeBridge : RimeSessionClient {
     }
 
     private external fun nativeInitialize(sharedDir: String, userDir: String): Boolean
+    private external fun nativeDestroySessions()
     private external fun nativeDeploy(schemaId: String): Boolean
     private external fun nativeSelectSchema(schemaId: String): Boolean
     private external fun nativeProcessKey(keyCode: Int, mask: Int): Boolean
@@ -475,6 +499,16 @@ class RimeBridge : RimeSessionClient {
         const val XK_Return = 0xff0d
         const val XK_Escape = 0xff1b
         const val XK_space = 0x0020
+
+        /**
+         * Process-wide lock matching the single global `g_mutex` / `librime` runtime in `rime_jni.cpp`,
+         * so even if multiple [RimeBridge] instances exist in the process, interactive calls never
+         * bypass `tryLock()` and block the Main Thread on C++ `g_mutex`.
+         */
+        private val processNativeLock = ReentrantLock()
+
+        @Volatile
+        private var processIsDeploying: Boolean = false
 
         @Volatile
         private var nativeLibraryLoaded: Boolean = false

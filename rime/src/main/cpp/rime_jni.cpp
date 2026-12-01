@@ -471,6 +471,21 @@ Java_com_typefree_rime_RimeBridge_nativeInitialize(
   return JNI_TRUE;
 }
 
+extern "C" JNIEXPORT void JNICALL
+Java_com_typefree_rime_RimeBridge_nativeDestroySessions(
+    JNIEnv* /* env */,
+    jobject /* thiz */) {
+  std::lock_guard<std::mutex> lock(g_mutex);
+  RimeApi* api = rime_get_api();
+  if (!api || !g_initialized) return;
+  destroyProbeSessionLocked(api);
+  if (g_session_id != 0) {
+    api->destroy_session(g_session_id);
+    g_session_id = 0;
+  }
+  g_pending_commit.clear();
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_typefree_rime_RimeBridge_nativeDeploy(
     JNIEnv* env,
@@ -538,7 +553,8 @@ Java_com_typefree_rime_RimeBridge_nativeSelectSchema(
     JNIEnv* env,
     jobject /* thiz */,
     jstring schemaId) {
-  std::lock_guard<std::mutex> lock(g_mutex);
+  std::unique_lock<std::mutex> lock(g_mutex, std::try_to_lock);
+  if (!lock.owns_lock()) return JNI_FALSE;
   RimeApi* api = rime_get_api();
   if (!api || !g_initialized) return JNI_FALSE;
 
@@ -578,7 +594,8 @@ Java_com_typefree_rime_RimeBridge_nativeProcessKey(
     jobject /* thiz */,
     jint keyCode,
     jint mask) {
-  std::lock_guard<std::mutex> lock(g_mutex);
+  std::unique_lock<std::mutex> lock(g_mutex, std::try_to_lock);
+  if (!lock.owns_lock()) return JNI_FALSE;
   RimeApi* api = rime_get_api();
   RimeSessionId sid = ensureSessionLocked(api);
   if (!sid) return JNI_FALSE;
@@ -594,7 +611,8 @@ Java_com_typefree_rime_RimeBridge_nativeProcessKeyText(
     JNIEnv* env,
     jobject /* thiz */,
     jstring keys) {
-  std::lock_guard<std::mutex> lock(g_mutex);
+  std::unique_lock<std::mutex> lock(g_mutex, std::try_to_lock);
+  if (!lock.owns_lock()) return JNI_FALSE;
   RimeApi* api = rime_get_api();
   RimeSessionId sid = ensureSessionLocked(api);
   if (!sid) return JNI_FALSE;
@@ -613,7 +631,8 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_com_typefree_rime_RimeBridge_nativeGetPreedit(
     JNIEnv* env,
     jobject /* thiz */) {
-  std::lock_guard<std::mutex> lock(g_mutex);
+  std::unique_lock<std::mutex> lock(g_mutex, std::try_to_lock);
+  if (!lock.owns_lock()) return stdStringToJstring(env, "");
   RimeApi* api = rime_get_api();
   RimeSessionId sid = ensureSessionLocked(api);
   if (!sid) return stdStringToJstring(env, "");
@@ -633,7 +652,8 @@ extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_typefree_rime_RimeBridge_nativeGetPreeditUtf8(
     JNIEnv* env,
     jobject /* thiz */) {
-  std::lock_guard<std::mutex> lock(g_mutex);
+  std::unique_lock<std::mutex> lock(g_mutex, std::try_to_lock);
+  if (!lock.owns_lock()) return stdStringToJByteArray(env, "");
   RimeApi* api = rime_get_api();
   RimeSessionId sid = ensureSessionLocked(api);
   if (!sid) return stdStringToJByteArray(env, "");
@@ -653,7 +673,8 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_com_typefree_rime_RimeBridge_nativeGetRawInput(
     JNIEnv* env,
     jobject /* thiz */) {
-  std::lock_guard<std::mutex> lock(g_mutex);
+  std::unique_lock<std::mutex> lock(g_mutex, std::try_to_lock);
+  if (!lock.owns_lock()) return stdStringToJstring(env, "");
   RimeApi* api = rime_get_api();
   RimeSessionId sid = ensureSessionLocked(api);
   if (!sid) return stdStringToJstring(env, "");
@@ -666,7 +687,8 @@ extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_typefree_rime_RimeBridge_nativeGetRawInputUtf8(
     JNIEnv* env,
     jobject /* thiz */) {
-  std::lock_guard<std::mutex> lock(g_mutex);
+  std::unique_lock<std::mutex> lock(g_mutex, std::try_to_lock);
+  if (!lock.owns_lock()) return stdStringToJByteArray(env, "");
   RimeApi* api = rime_get_api();
   RimeSessionId sid = ensureSessionLocked(api);
   if (!sid) return stdStringToJByteArray(env, "");
@@ -680,8 +702,11 @@ Java_com_typefree_rime_RimeBridge_nativeGetCandidates(
     JNIEnv* env,
     jobject /* thiz */,
     jint maxCount) {
-  std::lock_guard<std::mutex> lock(g_mutex);
+  std::unique_lock<std::mutex> lock(g_mutex, std::try_to_lock);
   jclass strCls = env->FindClass("java/lang/String");
+  if (!lock.owns_lock()) {
+    return env->NewObjectArray(0, strCls, nullptr);
+  }
   RimeApi* api = rime_get_api();
   RimeSessionId sid = ensureSessionLocked(api);
   if (!sid || maxCount <= 0) {
@@ -703,8 +728,11 @@ Java_com_typefree_rime_RimeBridge_nativeGetCandidatesUtf8(
     JNIEnv* env,
     jobject /* thiz */,
     jint maxCount) {
-  std::lock_guard<std::mutex> lock(g_mutex);
+  std::unique_lock<std::mutex> lock(g_mutex, std::try_to_lock);
   jclass byteArrCls = env->FindClass("[B");
+  if (!lock.owns_lock()) {
+    return env->NewObjectArray(0, byteArrCls, nullptr);
+  }
   RimeApi* api = rime_get_api();
   RimeSessionId sid = ensureSessionLocked(api);
   if (!sid || maxCount <= 0) {
@@ -732,8 +760,11 @@ Java_com_typefree_rime_RimeBridge_nativeProbeCandidatesForCodeUtf8(
     jobject /* thiz */,
     jbyteArray codeUtf8,
     jint maxCount) {
-  std::lock_guard<std::mutex> lock(g_mutex);
+  std::unique_lock<std::mutex> lock(g_mutex, std::try_to_lock);
   jclass byteArrCls = env->FindClass("[B");
+  if (!lock.owns_lock()) {
+    return env->NewObjectArray(0, byteArrCls, nullptr);
+  }
   RimeApi* api = rime_get_api();
   if (!api || !g_initialized || maxCount <= 0) {
     return env->NewObjectArray(0, byteArrCls, nullptr);
@@ -771,8 +802,11 @@ Java_com_typefree_rime_RimeBridge_nativeProbeBatchCodesUtf8(
     jobject /* thiz */,
     jobjectArray codesUtf8,
     jint maxCount) {
-  std::lock_guard<std::mutex> lock(g_mutex);
+  std::unique_lock<std::mutex> lock(g_mutex, std::try_to_lock);
   jclass byteArrCls = env->FindClass("[B");
+  if (!lock.owns_lock()) {
+    return env->NewObjectArray(0, byteArrCls, nullptr);
+  }
   RimeApi* api = rime_get_api();
   if (!api || !g_initialized || !codesUtf8 || maxCount <= 0) {
     return env->NewObjectArray(0, byteArrCls, nullptr);
@@ -825,7 +859,8 @@ Java_com_typefree_rime_RimeBridge_nativeSelectCandidate(
     JNIEnv* env,
     jobject /* thiz */,
     jint index) {
-  std::lock_guard<std::mutex> lock(g_mutex);
+  std::unique_lock<std::mutex> lock(g_mutex, std::try_to_lock);
+  if (!lock.owns_lock()) return nullptr;
   RimeApi* api = rime_get_api();
   RimeSessionId sid = ensureSessionLocked(api);
   if (!sid || index < 0) return nullptr;
@@ -848,7 +883,8 @@ Java_com_typefree_rime_RimeBridge_nativeSelectCandidateUtf8(
     JNIEnv* env,
     jobject /* thiz */,
     jint index) {
-  std::lock_guard<std::mutex> lock(g_mutex);
+  std::unique_lock<std::mutex> lock(g_mutex, std::try_to_lock);
+  if (!lock.owns_lock()) return nullptr;
   RimeApi* api = rime_get_api();
   RimeSessionId sid = ensureSessionLocked(api);
   if (!sid || index < 0) return nullptr;
@@ -870,7 +906,8 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_com_typefree_rime_RimeBridge_nativeCommitComposition(
     JNIEnv* env,
     jobject /* thiz */) {
-  std::lock_guard<std::mutex> lock(g_mutex);
+  std::unique_lock<std::mutex> lock(g_mutex, std::try_to_lock);
+  if (!lock.owns_lock()) return nullptr;
   RimeApi* api = rime_get_api();
   RimeSessionId sid = ensureSessionLocked(api);
   if (!sid) return nullptr;
@@ -890,7 +927,8 @@ extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_typefree_rime_RimeBridge_nativeCommitCompositionUtf8(
     JNIEnv* env,
     jobject /* thiz */) {
-  std::lock_guard<std::mutex> lock(g_mutex);
+  std::unique_lock<std::mutex> lock(g_mutex, std::try_to_lock);
+  if (!lock.owns_lock()) return nullptr;
   RimeApi* api = rime_get_api();
   RimeSessionId sid = ensureSessionLocked(api);
   if (!sid) return nullptr;
@@ -910,7 +948,8 @@ extern "C" JNIEXPORT jstring JNICALL
 Java_com_typefree_rime_RimeBridge_nativeGetCommit(
     JNIEnv* env,
     jobject /* thiz */) {
-  std::lock_guard<std::mutex> lock(g_mutex);
+  std::unique_lock<std::mutex> lock(g_mutex, std::try_to_lock);
+  if (!lock.owns_lock()) return nullptr;
   RimeApi* api = rime_get_api();
   RimeSessionId sid = ensureSessionLocked(api);
   if (sid) {
@@ -926,7 +965,8 @@ extern "C" JNIEXPORT jbyteArray JNICALL
 Java_com_typefree_rime_RimeBridge_nativeGetCommitUtf8(
     JNIEnv* env,
     jobject /* thiz */) {
-  std::lock_guard<std::mutex> lock(g_mutex);
+  std::unique_lock<std::mutex> lock(g_mutex, std::try_to_lock);
+  if (!lock.owns_lock()) return nullptr;
   RimeApi* api = rime_get_api();
   RimeSessionId sid = ensureSessionLocked(api);
   if (sid) {
@@ -942,7 +982,8 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_typefree_rime_RimeBridge_nativeClearComposition(
     JNIEnv* /* env */,
     jobject /* thiz */) {
-  std::lock_guard<std::mutex> lock(g_mutex);
+  std::unique_lock<std::mutex> lock(g_mutex, std::try_to_lock);
+  if (!lock.owns_lock()) return;
   RimeApi* api = rime_get_api();
   RimeSessionId sid = ensureSessionLocked(api);
   g_pending_commit.clear();
@@ -957,7 +998,8 @@ Java_com_typefree_rime_RimeBridge_nativeSetOption(
     jobject /* thiz */,
     jstring option,
     jboolean value) {
-  std::lock_guard<std::mutex> lock(g_mutex);
+  std::unique_lock<std::mutex> lock(g_mutex, std::try_to_lock);
+  if (!lock.owns_lock()) return;
   std::string opt = jstringToStdString(env, option);
   bool val = (value == JNI_TRUE);
   if (opt == "_incognito") {
@@ -983,7 +1025,8 @@ Java_com_typefree_rime_RimeBridge_nativeGetOption(
     JNIEnv* env,
     jobject /* thiz */,
     jstring option) {
-  std::lock_guard<std::mutex> lock(g_mutex);
+  std::unique_lock<std::mutex> lock(g_mutex, std::try_to_lock);
+  if (!lock.owns_lock()) return JNI_FALSE;
   std::string opt = jstringToStdString(env, option);
   if (opt == "_incognito") return g_incognito ? JNI_TRUE : JNI_FALSE;
   if (opt == "fixed_candidate_order") return g_fixed_candidate_order ? JNI_TRUE : JNI_FALSE;
@@ -1000,7 +1043,8 @@ extern "C" JNIEXPORT jboolean JNICALL
 Java_com_typefree_rime_RimeBridge_nativeSyncUserData(
     JNIEnv* /* env */,
     jobject /* thiz */) {
-  std::lock_guard<std::mutex> lock(g_mutex);
+  std::unique_lock<std::mutex> lock(g_mutex, std::try_to_lock);
+  if (!lock.owns_lock()) return JNI_FALSE;
   RimeApi* api = rime_get_api();
   if (!api || !g_initialized) return JNI_FALSE;
   return api->sync_user_data() ? JNI_TRUE : JNI_FALSE;

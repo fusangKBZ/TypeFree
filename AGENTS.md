@@ -10,6 +10,9 @@
 - **保持 `TopBarSlotPolicy` 旧签名与既有单测契约**
   - `TopBarSlotPolicy` 的既有方法签名（如 `resolveLeftSlots`、`shouldShowTopBarAskAiPill`、`shouldShowTopBarHelpWritePill`、`resolveQwertyBarLayout`、`resolveQwertyMiddleAiPills`）受 v310/v320/v340/v350 回归单测保护。
   - 扩展能力时优先使用默认值参数或新增重载/函数，禁止破坏既有签名与行为契约。
+- **`RimeBridge` 交互方法禁止阻塞主线程（进程级非阻塞锁 + C++ `try_to_lock` + 单例防绕过）**
+  - 证据：[`RimeBridge.kt`](rime/src/main/java/com/typefree/rime/RimeBridge.kt)、[`rime_jni.cpp`](rime/src/main/cpp/rime_jni.cpp)、[`TypingController.kt`](app/src/main/java/com/typefree/ime/ime/TypingController.kt)、[`RimeBridgeNonBlockingTest.kt`](app/src/test/java/com/typefree/ime/ime/RimeBridgeNonBlockingTest.kt)。
+  - `RimeBridge` 必须共用进程级 `processNativeLock` + `tryLock()`，且 `rime_jni.cpp` 所有交互型 JNI 入口须用 `std::unique_lock(..., std::try_to_lock)` 非阻塞返回；热重载须同目录复用免重 `finalize()`，并在锁内先 `nativeDestroySessions()` 再删编译产物；禁止 `TypingController` 等模块在生产路径私自实例化第二个 `RimeBridge`。
 
 ## 2. 产品边界与已否决做法（非目标）
 
