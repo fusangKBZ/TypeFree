@@ -1393,8 +1393,13 @@ class RimeDataManager(
             invalidateCompiledTableFiles()
             val targetSchemaId = rimeBridge.activeSchemaId.ifBlank { "rime_ice" }
             ensureDefaultCustomYaml(sharedDir, primarySchemaId = targetSchemaId)
-            rimeBridge.initialize(sharedDir.absolutePath, userDir.absolutePath)
-            rimeBridge.deploy(targetSchemaId)
+            if (!rimeBridge.isDeployed) {
+                rimeBridge.initialize(sharedDir.absolutePath, userDir.absolutePath)
+            }
+            val ok = rimeBridge.deploy(targetSchemaId)
+            if (!ok && rimeBridge.isNativeLoaded) {
+                throw IllegalStateException("Rime 词库重编译未完成 ($targetSchemaId)")
+            }
             val elapsed = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
             val ready = buildReadyState(
                 wordCount = rimeBridge.wordCount,

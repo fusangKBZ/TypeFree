@@ -424,8 +424,15 @@ Java_com_typefree_rime_RimeBridge_nativeInitialize(
     return JNI_FALSE;
   }
 
-  g_shared_dir = jstringToStdString(env, sharedDir);
-  g_user_dir = jstringToStdString(env, userDir);
+  std::string next_shared_dir = jstringToStdString(env, sharedDir);
+  std::string next_user_dir = jstringToStdString(env, userDir);
+  if (g_initialized && g_shared_dir == next_shared_dir && g_user_dir == next_user_dir) {
+    LOGI("librime already initialized for same dirs; reusing active instance");
+    return JNI_TRUE;
+  }
+
+  g_shared_dir = std::move(next_shared_dir);
+  g_user_dir = std::move(next_user_dir);
 
   RIME_STRUCT(RimeTraits, traits);
   traits.shared_data_dir = g_shared_dir.c_str();
@@ -436,12 +443,6 @@ Java_com_typefree_rime_RimeBridge_nativeInitialize(
   traits.distribution_version = "3.6.0";
   traits.app_name = "rime.typefree";
 
-  if (!g_setup_done) {
-    declare_librime_module_dependencies();
-    api->setup(&traits);
-    g_setup_done = true;
-  }
-
   if (g_initialized) {
     destroyProbeSessionLocked(api);
     if (g_session_id != 0) {
@@ -450,6 +451,13 @@ Java_com_typefree_rime_RimeBridge_nativeInitialize(
     }
     api->finalize();
     g_initialized = false;
+    g_setup_done = false;
+  }
+
+  if (!g_setup_done) {
+    declare_librime_module_dependencies();
+    api->setup(&traits);
+    g_setup_done = true;
   }
 
   g_simplification = false;

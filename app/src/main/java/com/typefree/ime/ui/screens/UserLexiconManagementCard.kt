@@ -31,6 +31,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -204,6 +205,20 @@ fun UserLexiconManagementCard(
                             .size(18.dp),
                         strokeWidth = 2.dp
                     )
+                }
+            }
+
+            if (isBusy || isDeploying) {
+                val busyLabel = (rimeDeployState as? RimeDeploymentState.Deploying)?.message
+                    ?: "正在后台解析并编译扩展词库，期间键盘保持响应…"
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = busyLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TypeFreeEmerald,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
             }
 
@@ -443,10 +458,12 @@ fun UserLexiconManagementCard(
 
                         var snippetAddedCount = 0
                         if (importShortcuts && preview.shortcutCandidates.isNotEmpty()) {
-                            snippetAddedCount = appendShortcutCandidatesToSnippets(
-                                repository = repository,
-                                candidates = preview.shortcutCandidates
-                            )
+                            snippetAddedCount = withContext(Dispatchers.IO) {
+                                appendShortcutCandidatesToSnippets(
+                                    repository = repository,
+                                    candidates = preview.shortcutCandidates
+                                )
+                            }
                         }
 
                         val summaryParts = buildList {
@@ -517,7 +534,9 @@ private fun ExternalLexiconPreviewDialog(
     onConfirm: (displayName: String, importShortcuts: Boolean) -> Unit
 ) {
     var displayName by remember(preview) { mutableStateOf(preview.suggestedName) }
-    var importShortcuts by remember(preview) { mutableStateOf(preview.shortcutCandidates.isNotEmpty()) }
+    var importShortcuts by remember(preview) {
+        mutableStateOf(preview.shortcutCandidates.size in 1..30)
+    }
     val canConfirm = preview.rimeEntries.isNotEmpty() || (importShortcuts && preview.shortcutCandidates.isNotEmpty())
 
     AlertDialog(

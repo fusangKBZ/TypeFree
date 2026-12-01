@@ -2,6 +2,8 @@ package com.typefree.rime
 
 import java.io.File
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.locks.ReentrantLock
 
 data class RimeCandidate(
     val text: String,
@@ -68,6 +70,7 @@ interface RimeSessionClient {
  */
 class RimeBridge : RimeSessionClient {
 
+    @Volatile
     override var activeSchemaId: String = "rime_ice"
         private set
 
@@ -81,66 +84,166 @@ class RimeBridge : RimeSessionClient {
         private set
 
     @Volatile
+    var isDeploying: Boolean = false
+        private set
+
+    @Volatile
     override var wordCount: Int = 0
         private set
+
+    private val nativeLock = ReentrantLock()
+    private val optionCache = ConcurrentHashMap<String, Boolean>()
+    private val pendingOptions = ConcurrentHashMap<String, Boolean>()
+
+    @Volatile
+    private var pendingSchemaId: String? = null
 
     private var currentSharedDir: String = ""
     private var currentUserDir: String = ""
 
-    @Synchronized
+    @Volatile
+    var deployHookForTest: ((String) -> Boolean)? = null
+
+    @Volatile
+    var selectSchemaHookForTest: ((String) -> Boolean)? = null
+
+    @Volatile
+    var setOptionHookForTest: ((String, Boolean) -> Unit)? = null
+
     override fun initialize(sharedDir: String, userDir: String): Boolean {
         File(sharedDir).mkdirs()
         File(userDir).mkdirs()
-        currentSharedDir = sharedDir
-        currentUserDir = userDir
-        if (!nativeLibraryLoaded) return false
-        return runCatching { nativeInitialize(sharedDir, userDir) }.getOrDefault(false)
+        nativeLock.lock()
+        try {
+            currentSharedDir = sharedDir
+            currentUserDir = userDir
+            if (!nativeLibraryLoaded) return false
+            return runCatching { nativeInitialize(sharedDir, userDir) }.getOrDefault(false)
+        } finally {
+            nativeLock.unlock()
+        }
     }
 
-    @Synchronized
     override fun deploy(schemaId: String): Boolean {
         if (schemaId.isNotBlank()) {
             activeSchemaId = schemaId
         }
-        if (!nativeLibraryLoaded) return false
-        val ok = runCatching { nativeDeploy(activeSchemaId) }.getOrDefault(false)
-        if (ok) {
-            isDeployed = true
-            wordCount = countDictionaryEntries(File(currentSharedDir))
+        var ok = false
+        val sharedPath: String
+        nativeLock.lock()
+        isDeploying = true
+        try {
+            sharedPath = currentSharedDir
+            val requested = pendingSchemaId?.takeIf { it.isNotBlank() } ?: activeSchemaId
+            pendingSchemaId = null
+            val deployedSchema = requested.ifBlank { activeSchemaId }
+            if (deployedSchema.isNotBlank()) {
+                activeSchemaId = deployedSchema
+            }
+            val testHook = deployHookForTest
+            ok = when {
+                testHook != null -> runCatching { testHook(deployedSchema) }.getOrDefault(false)
+                !nativeLibraryLoaded -> false
+                else -> runCatching { nativeDeploy(deployedSchema) }.getOrDefault(false)
+            }
+            if (ok) {
+                isDeployed = true
+                val queuedSchema = pendingSchemaId
+                if (!queuedSchema.isNullOrBlank() && queuedSchema != deployedSchema) {
+                    pendingSchemaId = null
+                    if (applySelectSchemaLocked(queuedSchema)) {
+                        activeSchemaId = queuedSchema
+                    }
+                }
+                val queuedOptions = ArrayList(pendingOptions.entries)
+                pendingOptions.clear()
+                for ((opt, value) in queuedOptions) {
+                    applySetOptionLocked(opt, value)
+                }
+            }
+        } finally {
+            isDeploying = false
+            nativeLock.unlock()
+        }
+        if (ok && sharedPath.isNotEmpty()) {
+            wordCount = countDictionaryEntries(File(sharedPath))
         }
         return ok
     }
 
-    @Synchronized
+    private fun applySelectSchemaLocked(schemaId: String): Boolean {
+        val testHook = selectSchemaHookForTest
+        if (testHook != null) {
+            return runCatching { testHook(schemaId) }.getOrDefault(false)
+        }
+        if (!nativeLibraryLoaded) return false
+        return runCatching { nativeSelectSchema(schemaId) }.getOrDefault(false)
+    }
+
+    private fun applySetOptionLocked(option: String, value: Boolean) {
+        val testHook = setOptionHookForTest
+        if (testHook != null) {
+            runCatching { testHook(option, value) }
+            return
+        }
+        if (!nativeLibraryLoaded) return
+        runCatching { nativeSetOption(option, value) }
+    }
+
     override fun selectSchema(schemaId: String): Boolean {
         if (schemaId.isBlank()) return false
-        if (!nativeLibraryLoaded) {
-            activeSchemaId = schemaId
+        activeSchemaId = schemaId
+        if (!nativeLibraryLoaded && selectSchemaHookForTest == null) {
             return false
         }
-        val ok = runCatching { nativeSelectSchema(schemaId) }.getOrDefault(false)
-        if (ok) {
-            activeSchemaId = schemaId
+        if (!nativeLock.tryLock()) {
+            pendingSchemaId = schemaId
+            return false
         }
-        return ok
+        try {
+            pendingSchemaId = null
+            val ok = applySelectSchemaLocked(schemaId)
+            if (ok) {
+                activeSchemaId = schemaId
+            }
+            return ok
+        } finally {
+            nativeLock.unlock()
+        }
     }
 
-    @Synchronized
     override fun processKey(keyCode: Int, mask: Int): Boolean {
         if (!nativeLibraryLoaded) return false
-        return runCatching { nativeProcessKey(keyCode, mask) }.getOrDefault(false)
+        if (!nativeLock.tryLock()) return false
+        try {
+            return runCatching { nativeProcessKey(keyCode, mask) }.getOrDefault(false)
+        } finally {
+            nativeLock.unlock()
+        }
     }
 
-    @Synchronized
     override fun processKeyText(keys: String): RimeContextSnapshot {
         if (!nativeLibraryLoaded) return RimeContextSnapshot()
-        runCatching { nativeProcessKeyText(keys) }
-        return getContext(pageSize)
+        if (!nativeLock.tryLock()) return RimeContextSnapshot()
+        try {
+            runCatching { nativeProcessKeyText(keys) }
+            return getContextLocked(pageSize)
+        } finally {
+            nativeLock.unlock()
+        }
     }
 
-    @Synchronized
     override fun getContext(maxCandidates: Int): RimeContextSnapshot {
         if (!nativeLibraryLoaded) return RimeContextSnapshot()
+        if (!nativeLock.tryLock()) return RimeContextSnapshot()
+        try {
+            return getContextLocked(maxCandidates)
+        } finally {
+            nativeLock.unlock()
+        }
+    }
+
+    private fun getContextLocked(maxCandidates: Int): RimeContextSnapshot {
         val limit = maxCandidates.coerceAtLeast(1)
         val preedit = runCatching {
             String(nativeGetPreeditUtf8(), StandardCharsets.UTF_8)
@@ -181,94 +284,137 @@ class RimeBridge : RimeSessionClient {
         )
     }
 
-    @Synchronized
     override fun probeCandidatesForCode(code: String, maxCount: Int): List<String> {
         if (code.isEmpty() || !nativeLibraryLoaded) return emptyList()
-        val codeBytes = code.toByteArray(StandardCharsets.UTF_8)
-        return runCatching {
-            nativeProbeCandidatesForCodeUtf8(codeBytes, maxCount).map { bytes ->
-                String(bytes, StandardCharsets.UTF_8)
-            }
-        }.getOrDefault(emptyList())
+        if (!nativeLock.tryLock()) return emptyList()
+        try {
+            val codeBytes = code.toByteArray(StandardCharsets.UTF_8)
+            return runCatching {
+                nativeProbeCandidatesForCodeUtf8(codeBytes, maxCount).map { bytes ->
+                    String(bytes, StandardCharsets.UTF_8)
+                }
+            }.getOrDefault(emptyList())
+        } finally {
+            nativeLock.unlock()
+        }
     }
 
-    @Synchronized
     override fun probeBatchCandidatesForCodes(codes: List<String>, maxCount: Int): List<List<String>> {
         if (codes.isEmpty() || maxCount <= 0 || !nativeLibraryLoaded) {
             return List(codes.size) { emptyList() }
         }
-        val codeByteArray = Array(codes.size) { i ->
-            codes[i].toByteArray(StandardCharsets.UTF_8)
-        }
-        return runCatching {
-            val rawSlots = nativeProbeBatchCodesUtf8(codeByteArray, maxCount)
-            List(codes.size) { idx ->
-                val rawBytes = rawSlots.getOrNull(idx) ?: return@List emptyList()
-                if (rawBytes.isEmpty()) {
-                    emptyList()
-                } else {
-                    String(rawBytes, StandardCharsets.UTF_8)
-                        .split('\u001F')
-                        .filter { it.isNotEmpty() }
-                }
+        if (!nativeLock.tryLock()) return List(codes.size) { emptyList() }
+        try {
+            val codeByteArray = Array(codes.size) { i ->
+                codes[i].toByteArray(StandardCharsets.UTF_8)
             }
-        }.getOrElse {
-            codes.map { probeCandidatesForCode(it, maxCount) }
+            return runCatching {
+                val rawSlots = nativeProbeBatchCodesUtf8(codeByteArray, maxCount)
+                List(codes.size) { idx ->
+                    val rawBytes = rawSlots.getOrNull(idx) ?: return@List emptyList()
+                    if (rawBytes.isEmpty()) {
+                        emptyList()
+                    } else {
+                        String(rawBytes, StandardCharsets.UTF_8)
+                            .split('\u001F')
+                            .filter { it.isNotEmpty() }
+                    }
+                }
+            }.getOrElse {
+                codes.map { probeCandidatesForCode(it, maxCount) }
+            }
+        } finally {
+            nativeLock.unlock()
         }
     }
 
-    @Synchronized
     override fun selectCandidate(index: Int): String? {
         if (!nativeLibraryLoaded) return null
-        return runCatching {
-            nativeSelectCandidateUtf8(index)?.let { String(it, StandardCharsets.UTF_8) }
-        }.getOrElse {
-            runCatching { nativeSelectCandidate(index) }.getOrNull()
+        if (!nativeLock.tryLock()) return null
+        try {
+            return runCatching {
+                nativeSelectCandidateUtf8(index)?.let { String(it, StandardCharsets.UTF_8) }
+            }.getOrElse {
+                runCatching { nativeSelectCandidate(index) }.getOrNull()
+            }
+        } finally {
+            nativeLock.unlock()
         }
     }
 
-    @Synchronized
     override fun commitComposition(): String? {
         if (!nativeLibraryLoaded) return null
-        return runCatching {
-            nativeCommitCompositionUtf8()?.let { String(it, StandardCharsets.UTF_8) }
-        }.getOrElse {
-            runCatching { nativeCommitComposition() }.getOrNull()
+        if (!nativeLock.tryLock()) return null
+        try {
+            return runCatching {
+                nativeCommitCompositionUtf8()?.let { String(it, StandardCharsets.UTF_8) }
+            }.getOrElse {
+                runCatching { nativeCommitComposition() }.getOrNull()
+            }
+        } finally {
+            nativeLock.unlock()
         }
     }
 
-    @Synchronized
     override fun getCommit(): String? {
         if (!nativeLibraryLoaded) return null
-        return runCatching {
-            nativeGetCommitUtf8()?.let { String(it, StandardCharsets.UTF_8) }
-        }.getOrElse {
-            runCatching { nativeGetCommit() }.getOrNull()
+        if (!nativeLock.tryLock()) return null
+        try {
+            return runCatching {
+                nativeGetCommitUtf8()?.let { String(it, StandardCharsets.UTF_8) }
+            }.getOrElse {
+                runCatching { nativeGetCommit() }.getOrNull()
+            }
+        } finally {
+            nativeLock.unlock()
         }
     }
 
-    @Synchronized
     override fun clearComposition() {
         if (!nativeLibraryLoaded) return
-        runCatching { nativeClearComposition() }
+        if (!nativeLock.tryLock()) return
+        try {
+            runCatching { nativeClearComposition() }
+        } finally {
+            nativeLock.unlock()
+        }
     }
 
-    @Synchronized
     override fun setOption(option: String, value: Boolean) {
-        if (!nativeLibraryLoaded) return
-        runCatching { nativeSetOption(option, value) }
+        optionCache[option] = value
+        if (!nativeLibraryLoaded && setOptionHookForTest == null) return
+        if (!nativeLock.tryLock()) {
+            pendingOptions[option] = value
+            return
+        }
+        try {
+            pendingOptions.remove(option)
+            applySetOptionLocked(option, value)
+        } finally {
+            nativeLock.unlock()
+        }
     }
 
-    @Synchronized
     override fun getOption(option: String): Boolean {
-        if (!nativeLibraryLoaded) return false
-        return runCatching { nativeGetOption(option) }.getOrDefault(false)
+        if (!nativeLibraryLoaded) return optionCache[option] ?: false
+        if (!nativeLock.tryLock()) return optionCache[option] ?: false
+        try {
+            val v = runCatching { nativeGetOption(option) }.getOrDefault(optionCache[option] ?: false)
+            optionCache[option] = v
+            return v
+        } finally {
+            nativeLock.unlock()
+        }
     }
 
-    @Synchronized
     override fun syncUserData(): Boolean {
         if (!nativeLibraryLoaded) return false
-        return runCatching { nativeSyncUserData() }.getOrDefault(false)
+        if (!nativeLock.tryLock()) return false
+        try {
+            return runCatching { nativeSyncUserData() }.getOrDefault(false)
+        } finally {
+            nativeLock.unlock()
+        }
     }
 
     override fun getVersion(): String {
