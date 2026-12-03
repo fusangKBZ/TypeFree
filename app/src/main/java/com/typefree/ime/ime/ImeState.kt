@@ -240,7 +240,10 @@ data class ImeUiState(
                         !activePhraseSuggestionLabel.isNullOrBlank()
                     )) ||
                     !passiveMathResult.isNullOrBlank() ||
-                    (!isFlypyChineseMode && englishSuggestions.isNotEmpty())
+                    (!isFlypyChineseMode && (
+                        englishSuggestions.isNotEmpty() ||
+                            predictionCandidates.isNotEmpty()
+                        ))
             )
     val effectiveSelectedText: String
         get() = if (ignoreSelectionForThisTurn) "" else rawSelectedText

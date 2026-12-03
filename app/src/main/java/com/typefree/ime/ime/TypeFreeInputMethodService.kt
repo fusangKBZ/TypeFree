@@ -789,7 +789,15 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
             ImeUiAction.DismissPhraseSuggestion -> typingController.dismissPhraseSuggestion()
             is ImeUiAction.SelectPassiveMath -> typingController.selectPassiveMath(action.result)
             is ImeUiAction.SelectEnglishSuggestion -> typingController.selectEnglishSuggestion(action.word)
-            is ImeUiAction.CommitText -> commitDirectText(action.text, recordUndo = true, markManualEdit = true)
+            is ImeUiAction.CommitText -> {
+                commitDirectText(action.text, recordUndo = true, markManualEdit = true)
+                if (action.text.trimEnd().endsWith("@")) {
+                    typingController.predictionCoordinator.onWordCommitted(
+                        committedText = action.text,
+                        isComposing = false
+                    )
+                }
+            }
             is ImeUiAction.CommitQwertyChar -> typingController.commitQwertyChar(action.char)
             is ImeUiAction.CommaOrPeriodKey -> typingController.handleCommaOrPeriodKey(action.isComma)
             ImeUiAction.ToggleFlypyLanguageMode -> typingController.toggleFlypyLanguageMode()

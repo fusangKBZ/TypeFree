@@ -3,6 +3,7 @@ package com.typefree.ime.ime.predict
 import com.typefree.ime.data.AppSettings
 import com.typefree.ime.data.DefaultPresets
 import com.typefree.ime.data.ToneStyle
+import com.typefree.ime.ime.ImeLogic
 import com.typefree.ime.ime.ImeUiState
 import com.typefree.ime.ime.KeyboardTabMode
 import com.typefree.ime.ime.flypy.FlypyCandidate
@@ -162,6 +163,29 @@ class PredictionCoordinator(
         val trimmed = committedText.trim()
         if (trimmed.isEmpty()) {
             dismissPredictions(resetChain = false)
+            return
+        }
+
+        // 0. Email `@` trigger -> suggest common email domain suffixes without polluting n-gram store or firing L3 AI
+        if (trimmed.endsWith("@")) {
+            secondLastCommittedWord = null
+            lastCommittedWord = null
+            val settings = settingsProvider()
+            val isPasswordField = ImeLogic.isPasswordEditorInputType(stateFlow.value.currentInputType)
+            val domainPredictions = if (!isComposing && settings.predictionEnabled && !isPasswordField) {
+                EMAIL_DOMAIN_SUGGESTIONS.take(maxCandidates).map { FlypyCandidate(text = it) }
+            } else {
+                emptyList()
+            }
+            stateFlow.update {
+                it.copy(
+                    predictionCandidates = domainPredictions,
+                    aiCompletionSuggestion = null
+                )
+            }
+            if (domainPredictions.isNotEmpty()) {
+                restartIdleTimer()
+            }
             return
         }
 
@@ -367,5 +391,22 @@ class PredictionCoordinator(
     companion object {
         const val IDLE_DISMISS_MS: Long = 4_000L
         const val DEFAULT_MAX_CANDIDATES: Int = 8
+
+        val EMAIL_DOMAIN_SUGGESTIONS: List<String> = listOf(
+            "qq.com",
+            "outlook.com",
+            "gmail.com",
+            "foxmail.com",
+            "163.com",
+            "126.com",
+            "icloud.com",
+            "sina.com"
+        )
+
+        private val EMAIL_DOMAIN_SUGGESTION_SET: Set<String> = EMAIL_DOMAIN_SUGGESTIONS.toSet()
+
+        fun isEmailDomainSuggestion(text: String): Boolean {
+            return text in EMAIL_DOMAIN_SUGGESTION_SET
+        }
     }
 }

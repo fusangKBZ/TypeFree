@@ -559,7 +559,6 @@ fun CandidateStrip(
             // 1. Primary 1st candidate riveted at X = 12.dp (0px horizontal shift regardless of pinyin length)
             val firstCand = candidates.first()
             CandidateChipItem(
-                index = 0,
                 cand = firstCand,
                 isFirst = true,
                 codetableEnhancerActive = codetableEnhancerActive,
@@ -582,7 +581,6 @@ fun CandidateStrip(
                 candidates.drop(1).take(39).forEachIndexed { offsetIdx, cand ->
                     val actualIdx = offsetIdx + 1
                     CandidateChipItem(
-                        index = actualIdx,
                         cand = cand,
                         isFirst = false,
                         codetableEnhancerActive = codetableEnhancerActive,
@@ -684,7 +682,6 @@ fun CandidateStrip(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun CandidateChipItem(
-    index: Int,
     cand: FlypyCandidate,
     isFirst: Boolean,
     codetableEnhancerActive: Boolean = false,
@@ -721,19 +718,6 @@ private fun CandidateChipItem(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            if (index < 3) {
-                Text(
-                    text = "${index + 1}",
-                    style = TextStyle(
-                        color = palette.keyTextMuted,
-                        fontSize = 11.sp,
-                        lineHeight = 13.sp,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.SemiBold,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                    )
-                )
-            }
             val rawDisplay = cand.displayText.ifEmpty { cand.text }
             val visualCandText = if (rawDisplay.length > 16 || rawDisplay.contains('\n')) {
                 rawDisplay.replace('\n', '↵').take(16) + "…"

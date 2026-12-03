@@ -811,13 +811,22 @@ class TypingController(
                 return
             }
         }
-        if (PredictionStore.isPunctuationOrSymbolOnly(ch)) {
-            predictionCoordinator.onPunctuationCommitted()
-        } else {
-            predictionCoordinator.dismissPredictions(resetChain = true)
+        val triggersEmailDomains = ch.trimEnd().endsWith("@")
+        if (!triggersEmailDomains) {
+            if (PredictionStore.isPunctuationOrSymbolOnly(ch)) {
+                predictionCoordinator.onPunctuationCommitted()
+            } else {
+                predictionCoordinator.dismissPredictions(resetChain = true)
+            }
         }
         englishSmartTyper.onRegularInputCommitted()
         host.commitDirectText(text = ch, recordUndo = true, markManualEdit = true)
+        if (triggersEmailDomains) {
+            predictionCoordinator.onWordCommitted(
+                committedText = ch,
+                isComposing = false
+            )
+        }
         refreshEnglishWordSuggestions()
         refreshPassiveMathSuggestion()
         refreshEnglishAutoCapState()
@@ -902,6 +911,12 @@ class TypingController(
             committedText = picked,
             isComposing = false
         )
+        if (!host.stateFlow.value.isFlypyChineseMode) {
+            host.stateFlow.update {
+                it.copy(englishSuggestions = emptyList(), englishSuggestionReplaceLength = 0)
+            }
+            refreshEnglishAutoCapState()
+        }
     }
 
     fun selectAiCompletion() {
@@ -1009,7 +1024,8 @@ class TypingController(
             !curr.isToolPanelOpen &&
             !curr.isClipboardOpen &&
             curr.isPredictionBarVisible &&
-            curr.predictionCandidates.isNotEmpty()
+            curr.predictionCandidates.isNotEmpty() &&
+            !PredictionCoordinator.isEmailDomainSuggestion(curr.predictionCandidates.first().text)
         ) {
             selectPredictionCandidate(0)
             return
@@ -1201,7 +1217,10 @@ class TypingController(
         if (isComposing) {
             flushFlypyComposing()
         }
-        predictionCoordinator.onPunctuationCommitted()
+        val triggersEmailDomains = symbol.trimEnd().endsWith("@")
+        if (!triggersEmailDomains) {
+            predictionCoordinator.onPunctuationCommitted()
+        }
         if (
             state.tabMode == KeyboardTabMode.QWERTY &&
             !state.isFlypyChineseMode &&
@@ -1219,6 +1238,12 @@ class TypingController(
             markManualEdit = true,
             playFeedback = true
         )
+        if (triggersEmailDomains) {
+            predictionCoordinator.onWordCommitted(
+                committedText = symbol,
+                isComposing = false
+            )
+        }
         refreshEnglishWordSuggestions()
         refreshPassiveMathSuggestion()
         refreshEnglishAutoCapState()
