@@ -9,6 +9,8 @@ import java.io.FileInputStream
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.nio.charset.StandardCharsets
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Lightweight 0ms English & CN-EN mixed-input matcher for 14-key Xiaohe Shuangpin
@@ -30,87 +32,146 @@ class Flypy14MixedInputMatcher {
         val isCnEnMixed: Boolean
     )
 
-    @Volatile
-    private var entriesBySignature: Map<String, List<MixedEntry>> = buildIndex(BUILTIN_ENTRIES)
+    private class SigTrieNode {
+        val children = arrayOfNulls<SigTrieNode>(14)
+        var topEntries: ArrayList<MixedEntry>? = null
+    }
+
+    private class IndexSnapshot(
+        val entriesBySignature: Map<String, List<MixedEntry>>,
+        val prefixTrieRoot: SigTrieNode,
+        val totalEntries: Int
+    )
 
     @Volatile
-    private var prefixEligibleEntries: List<MixedEntry> = BUILTIN_ENTRIES
-        .filter { it.lowerCode.length >= 5 }
-        .sortedByDescending { it.weight }
+    private var snapshot: IndexSnapshot = buildSnapshot(
+        BUILTIN_ENTRIES + CompactEnglishLexicon.builtInHighFreqEntries().map { it.toMixedEntry() }
+    )
+
+    private val learnedBoosts = ConcurrentHashMap<String, Int>()
 
     val entryCount: Int
-        get() = entriesBySignature.values.sumOf { it.size }
+        get() = snapshot.totalEntries
 
     /**
-     * Loads official `en_dicts/cn_en_flypy.txt` from APK assets into the matcher index.
+     * Loads official `en_dicts/cn_en_flypy.txt` + shared 25k English lexicon from APK assets
+     * into the matcher index.
      */
-    fun loadFromContextAssets(context: Context): Int {
-        return runCatching {
-            context.assets.open(CN_EN_FLYPY_ASSET_PATH).use { stream ->
-                loadCnEnFlypyStream(stream)
-            }
-        }.getOrDefault(0)
+    fun loadFromContextAssets(
+        context: Context,
+        preloadedEnglish: List<CompactEnglishLexicon.EnglishWordEntry>? = null
+    ): Int {
+        val english = preloadedEnglish ?: CompactEnglishLexicon.loadFromContextAssets(context)
+        val cnEnStream = runCatching { context.assets.open(CN_EN_FLYPY_ASSET_PATH) }.getOrNull()
+        return try {
+            loadFromStreams(cnEnStream = cnEnStream, englishEntries = english)
+        } finally {
+            runCatching { cnEnStream?.close() }
+        }
     }
 
     /**
-     * Loads `en_dicts/cn_en_flypy.txt` from a Rime shared directory if present.
+     * Loads `en_dicts/cn_en_flypy.txt` + shared English lexicon from a Rime shared directory if present.
      */
-    fun loadFromRimeSharedDir(sharedDir: File): Int {
-        val file = File(sharedDir, CN_EN_FLYPY_RELATIVE_PATH)
-        if (!file.isFile || file.length() == 0L) return 0
-        return runCatching {
-            FileInputStream(file).use { stream ->
-                loadCnEnFlypyStream(stream)
-            }
-        }.getOrDefault(0)
+    fun loadFromRimeSharedDir(
+        sharedDir: File,
+        preloadedEnglish: List<CompactEnglishLexicon.EnglishWordEntry>? = null
+    ): Int {
+        val english = preloadedEnglish ?: CompactEnglishLexicon.loadFromRimeSharedDir(sharedDir)
+        val file = File(sharedDir, CN_EN_FLYPY_RELATIVE_PATH).takeIf { it.isFile && it.length() > 0L }
+        val cnEnStream = file?.let { runCatching { FileInputStream(it) }.getOrNull() }
+        return try {
+            loadFromStreams(cnEnStream = cnEnStream, englishEntries = english)
+        } finally {
+            runCatching { cnEnStream?.close() }
+        }
     }
 
     /**
      * Parses a Rime `cn_en_flypy.txt` stream (`word\tflypyCode`) and atomically merges it with
-     * [BUILTIN_ENTRIES].
+     * [BUILTIN_ENTRIES] and built-in high-frequency English core words.
      */
-    fun loadCnEnFlypyStream(inputStream: InputStream): Int {
-        val parsed = ArrayList<MixedEntry>(1024)
-        val seen = HashSet<Pair<String, String>>(1024)
+    fun loadCnEnFlypyStream(
+        inputStream: InputStream,
+        englishEntries: List<CompactEnglishLexicon.EnglishWordEntry> = CompactEnglishLexicon.builtInHighFreqEntries()
+    ): Int {
+        return loadFromStreams(cnEnStream = inputStream, englishEntries = englishEntries)
+    }
+
+    /**
+     * Atomically rebuilds the 14-key index from built-in curated entries, optional `cn_en_flypy.txt`,
+     * and the shared English lexicon (`en.dict.yaml` + `en_ext.dict.yaml`).
+     */
+    fun loadFromStreams(
+        cnEnStream: InputStream? = null,
+        englishEntries: List<CompactEnglishLexicon.EnglishWordEntry> = CompactEnglishLexicon.builtInHighFreqEntries()
+    ): Int {
+        val parsed = ArrayList<MixedEntry>(englishEntries.size + 1024)
+        val seen = HashSet<Pair<String, String>>(englishEntries.size + 1024)
+        val curatedEnglishCodes = HashSet<String>(BUILTIN_ENTRIES.size * 2)
+
         for (b in BUILTIN_ENTRIES) {
-            seen.add(b.text to b.lowerCode)
-            parsed.add(b)
+            if (seen.add(b.text to b.lowerCode)) {
+                parsed.add(b)
+                if (!b.isCnEnMixed) {
+                    curatedEnglishCodes.add(b.lowerCode)
+                }
+            }
         }
         var addedFromStream = 0
-        BufferedReader(InputStreamReader(inputStream, StandardCharsets.UTF_8)).use { reader ->
-            var line = reader.readLine()
-            while (line != null) {
-                val trimmed = line.trim()
-                if (trimmed.isNotEmpty() && !trimmed.startsWith("#")) {
-                    val tabIdx = trimmed.indexOf('\t')
-                    if (tabIdx > 0 && tabIdx < trimmed.lastIndex) {
-                        val word = trimmed.substring(0, tabIdx).trim()
-                        val rawCode = trimmed.substring(tabIdx + 1).substringBefore('\t').trim().lowercase()
-                        if (word.isNotEmpty() && rawCode.length in 2..18 && rawCode.all { it in 'a'..'z' }) {
-                            val key = word to rawCode
-                            if (seen.add(key)) {
-                                parsed.add(
-                                    MixedEntry(
-                                        text = word,
-                                        lowerCode = rawCode,
-                                        signature = toFlypy14Signature(rawCode),
-                                        weight = if (containsCjk(word)) 820 else 650,
-                                        isCnEnMixed = containsCjk(word)
+        if (cnEnStream != null) {
+            BufferedReader(InputStreamReader(cnEnStream, StandardCharsets.UTF_8)).use { reader ->
+                var line = reader.readLine()
+                while (line != null) {
+                    val trimmed = line.trim()
+                    if (trimmed.isNotEmpty() && !trimmed.startsWith("#")) {
+                        val tabIdx = trimmed.indexOf('\t')
+                        if (tabIdx > 0 && tabIdx < trimmed.lastIndex) {
+                            val word = trimmed.substring(0, tabIdx).trim()
+                            val rawCode = trimmed.substring(tabIdx + 1).substringBefore('\t').trim().lowercase(Locale.ROOT)
+                            if (word.isNotEmpty() && rawCode.length in 2..20 && rawCode.all { it in 'a'..'z' }) {
+                                val key = word to rawCode
+                                if (seen.add(key)) {
+                                    parsed.add(
+                                        MixedEntry(
+                                            text = word,
+                                            lowerCode = rawCode,
+                                            signature = toFlypy14Signature(rawCode),
+                                            weight = if (containsCjk(word)) 835 else 660,
+                                            isCnEnMixed = containsCjk(word)
+                                        )
                                     )
-                                )
-                                addedFromStream++
+                                    addedFromStream++
+                                }
                             }
                         }
                     }
+                    line = reader.readLine()
                 }
-                line = reader.readLine()
             }
         }
-        entriesBySignature = buildIndex(parsed)
-        prefixEligibleEntries = parsed
-            .filter { it.lowerCode.length >= 5 }
-            .sortedByDescending { it.weight }
+        for (en in englishEntries) {
+            if (en.lowerCode in curatedEnglishCodes) continue
+            if (seen.add(en.text to en.lowerCode)) {
+                parsed.add(en.toMixedEntry())
+                addedFromStream++
+            }
+        }
+        snapshot = buildSnapshot(parsed)
         return addedFromStream
+    }
+
+    /**
+     * Records a user-selected English/mixed candidate for lightweight in-session boost (disabled in incognito).
+     */
+    fun recordWordSelected(text: String, isIncognito: Boolean = false) {
+        if (isIncognito) return
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        if (learnedBoosts.size >= MAX_LEARNED_BOOSTS && !learnedBoosts.containsKey(clean)) {
+            return
+        }
+        learnedBoosts.compute(clean) { _, prev -> ((prev ?: 0) + 1).coerceAtMost(4) }
     }
 
     /**
@@ -129,14 +190,27 @@ class Flypy14MixedInputMatcher {
             return emptyList()
         }
 
+        val snap = snapshot
         val isAllExactLower = clean.all { it in 'a'..'z' }
+        val minWeightWhenChinesePresent = when {
+            !hasRimeChineseCandidates || isAllExactLower -> 0
+            clean.length == 2 -> 920
+            clean.length == 3 -> 740
+            else -> 0
+        }
+
         val sig = toFlypy14Signature(clean)
-        val exactHits = entriesBySignature[sig].orEmpty()
+        val exactHits = snap.entriesBySignature[sig].orEmpty()
             .filter { entry ->
                 entry.text !in existingTexts &&
                     matchesFlypy14Code(clean, entry.lowerCode) &&
-                    (!hasRimeChineseCandidates || clean.length >= 3 || isAllExactLower || entry.weight >= 920)
+                    effectiveWeight(entry) >= minWeightWhenChinesePresent
             }
+            .sortedWith(
+                compareByDescending<MixedEntry> { effectiveWeight(it) }
+                    .thenByDescending { it.isCnEnMixed }
+                    .thenBy { it.text.length }
+            )
 
         val results = ArrayList<FlypyCandidate>(maxResults)
         val seenText = HashSet<String>(existingTexts)
@@ -148,15 +222,26 @@ class Flypy14MixedInputMatcher {
             }
         }
 
-        // Prefix completion for 4+ char inputs (e.g. `CGAT` -> `ChatGPT`, `DEEP` -> `DeepSeek`, `UOGO` -> `iPhone`)
+        // Prefix completion for 4+ char inputs via compact 14-way signature Trie
         if (clean.length >= 4 && results.size < maxResults) {
-            for (entry in prefixEligibleEntries) {
-                if (entry.lowerCode.length <= clean.length) continue
-                if (!entry.signature.startsWith(sig)) continue
-                if (!matchesFlypy14Prefix(clean, entry.lowerCode)) continue
-                if (seenText.add(entry.text)) {
-                    results.add(FlypyCandidate(text = entry.text, codeHint = ""))
-                    if (results.size >= maxResults) return results
+            val prefixNode = findTrieNode(snap.prefixTrieRoot, sig)
+            if (prefixNode != null) {
+                val prefixHits = prefixNode.topEntries.orEmpty()
+                    .asSequence()
+                    .filter { entry ->
+                        entry.lowerCode.length > clean.length &&
+                            entry.text !in seenText &&
+                            matchesFlypy14Prefix(clean, entry.lowerCode)
+                    }
+                    .sortedWith(
+                        compareByDescending<MixedEntry> { effectiveWeight(it) }
+                            .thenBy { it.lowerCode.length }
+                    )
+                for (entry in prefixHits) {
+                    if (seenText.add(entry.text)) {
+                        results.add(FlypyCandidate(text = entry.text, codeHint = ""))
+                        if (results.size >= maxResults) return results
+                    }
                 }
             }
         }
@@ -167,6 +252,21 @@ class Flypy14MixedInputMatcher {
         }
 
         return results
+    }
+
+    private fun effectiveWeight(entry: MixedEntry): Int {
+        val hits = learnedBoosts[entry.text] ?: 0
+        return entry.weight + hits * 45
+    }
+
+    private fun CompactEnglishLexicon.EnglishWordEntry.toMixedEntry(): MixedEntry {
+        return MixedEntry(
+            text = text,
+            lowerCode = lowerCode,
+            signature = toFlypy14Signature(lowerCode),
+            weight = weight,
+            isCnEnMixed = false
+        )
     }
 
     /**
@@ -245,6 +345,40 @@ class Flypy14MixedInputMatcher {
         const val CN_EN_FLYPY_ASSET_PATH = "rime/$CN_EN_FLYPY_RELATIVE_PATH"
 
         private val DYNAMIC_COMMAND_CODES = listOf("orq", "ouj", "oxq")
+        private const val MAX_TRIE_PREFIX_DEPTH = 10
+        private const val MAX_TOP_PER_PREFIX_NODE = 16
+        private const val MAX_LEARNED_BOOSTS = 256
+
+        private fun sigCharToIndex(ch: Char): Int {
+            return when (ch) {
+                'Q' -> 0
+                'E' -> 1
+                'T' -> 2
+                'U' -> 3
+                'O' -> 4
+                'A' -> 5
+                'D' -> 6
+                'G' -> 7
+                'J' -> 8
+                'l' -> 9
+                'Z' -> 10
+                'C' -> 11
+                'B' -> 12
+                'm' -> 13
+                else -> -1
+            }
+        }
+
+        private fun findTrieNode(root: SigTrieNode, sig: String): SigTrieNode? {
+            var cur = root
+            val maxDepth = minOf(sig.length, MAX_TRIE_PREFIX_DEPTH)
+            for (i in 0 until maxDepth) {
+                val idx = sigCharToIndex(sig[i])
+                if (idx !in 0..13) return null
+                cur = cur.children[idx] ?: return null
+            }
+            return cur
+        }
 
         fun letterToTapToken(ch: Char): Char {
             return when (ch.lowercaseChar()) {
@@ -302,19 +436,55 @@ class Flypy14MixedInputMatcher {
             return text.any { ch -> ch.code in 0x4E00..0x9FFF }
         }
 
-        private fun buildIndex(entries: List<MixedEntry>): Map<String, List<MixedEntry>> {
+        private fun buildSnapshot(entries: List<MixedEntry>): IndexSnapshot {
             val grouped = HashMap<String, MutableList<MixedEntry>>(entries.size)
+            val sortedForTrie = ArrayList<MixedEntry>(entries.size)
             for (e in entries) {
+                if (e.signature.length < 2) continue
                 grouped.getOrPut(e.signature) { ArrayList(2) }.add(e)
+                if (e.signature.length >= 5) {
+                    sortedForTrie.add(e)
+                }
             }
+            val bucketComparator = compareByDescending<MixedEntry> { it.weight }
+                .thenByDescending { it.isCnEnMixed }
+                .thenBy { it.text.length }
             for ((_, list) in grouped) {
-                list.sortWith(
-                    compareByDescending<MixedEntry> { it.weight }
-                        .thenByDescending { it.isCnEnMixed }
-                        .thenBy { it.text.length }
-                )
+                list.sortWith(bucketComparator)
             }
-            return grouped
+
+            sortedForTrie.sortWith(
+                compareByDescending<MixedEntry> { it.weight }
+                    .thenBy { it.lowerCode.length }
+            )
+            val trieRoot = SigTrieNode()
+            for (entry in sortedForTrie) {
+                val sig = entry.signature
+                var cur = trieRoot
+                val maxInsertDepth = minOf(sig.length - 1, MAX_TRIE_PREFIX_DEPTH)
+                for (i in 0 until maxInsertDepth) {
+                    val idx = sigCharToIndex(sig[i])
+                    if (idx !in 0..13) break
+                    var next = cur.children[idx]
+                    if (next == null) {
+                        next = SigTrieNode()
+                        cur.children[idx] = next
+                    }
+                    cur = next
+                    if (i >= 3) {
+                        val bucket = cur.topEntries ?: ArrayList<MixedEntry>(4).also { cur.topEntries = it }
+                        if (bucket.size < MAX_TOP_PER_PREFIX_NODE) {
+                            bucket.add(entry)
+                        }
+                    }
+                }
+            }
+
+            return IndexSnapshot(
+                entriesBySignature = grouped,
+                prefixTrieRoot = trieRoot,
+                totalEntries = entries.size
+            )
         }
 
         private fun entry(text: String, code: String, weight: Int = 800): MixedEntry {
