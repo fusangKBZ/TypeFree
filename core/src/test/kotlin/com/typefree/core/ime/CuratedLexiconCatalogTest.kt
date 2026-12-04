@@ -28,12 +28,13 @@ class CuratedLexiconCatalogTest {
     @Test
     fun allCuratedPacks_arePureHanziUniqueAndPrivacyFree() {
         val packs = CuratedLexiconCatalog.allPacks()
-        assertEquals(7, packs.size)
+        assertEquals(8, packs.size)
         assertEquals(
             setOf(
                 CuratedLexiconCatalog.PACK_ID_IDIOMS,
                 CuratedLexiconCatalog.PACK_ID_DAILY_LIFE,
                 CuratedLexiconCatalog.PACK_ID_SLANG_TRENDS,
+                CuratedLexiconCatalog.PACK_ID_INTERNET_MEMES,
                 CuratedLexiconCatalog.PACK_ID_SPORTS,
                 CuratedLexiconCatalog.PACK_ID_TECH_INTERNET,
                 CuratedLexiconCatalog.PACK_ID_ENTERTAINMENT,
@@ -94,6 +95,15 @@ class CuratedLexiconCatalogTest {
         assertEquals("qing xu jia zhi", slangByWord["情绪价值"]?.pinyin)
         assertEquals("te zhong bing lv you", slangByWord["特种兵旅游"]?.pinyin)
 
+        val memesByWord = CuratedLexiconCatalog.buildEntries(CuratedLexiconCatalog.PACK_ID_INTERNET_MEMES, converter)
+            .associateBy { it.word }
+        assertEquals("shui ling ling de", memesByWord["水灵灵地"]?.pinyin)
+        assertEquals("tou gan hen zhong", memesByWord["偷感很重"]?.pinyin)
+        assertEquals("dan mu hu ti", memesByWord["弹幕护体"]?.pinyin)
+        assertEquals("han liu jia bei", memesByWord["汗流浃背"]?.pinyin)
+        assertEquals("ka pi ba la", memesByWord["卡皮巴拉"]?.pinyin)
+        assertEquals("hang bao le", memesByWord["夯爆了"]?.pinyin)
+
         val sportsByWord = CuratedLexiconCatalog.buildEntries(CuratedLexiconCatalog.PACK_ID_SPORTS, converter)
             .associateBy { it.word }
         assertEquals("chang chuan chong diao", sportsByWord["长传冲吊"]?.pinyin)
@@ -121,8 +131,14 @@ class CuratedLexiconCatalogTest {
     @Test
     fun remoteLexiconCatalog_hasValidVerifiedPresetsAndSmoothThuoclWeightScaling() {
         val presets = RemoteLexiconCatalog.allPresets()
-        assertEquals(8, presets.size)
+        assertEquals(14, presets.size)
         assertEquals(presets.size, presets.map { it.id }.distinct().size)
+        assertEquals(RemoteLexiconCatalog.ID_MOEGIRL, presets.first().id)
+        assertNotNull(RemoteLexiconCatalog.findPreset(RemoteLexiconCatalog.ID_FROST_EXTHOT))
+        assertNotNull(RemoteLexiconCatalog.findPreset(RemoteLexiconCatalog.ID_ZHWIKI_WEB_SLANG))
+        assertNotNull(RemoteLexiconCatalog.findPreset(RemoteLexiconCatalog.ID_FROST_GAME))
+        assertNotNull(RemoteLexiconCatalog.findPreset(RemoteLexiconCatalog.ID_FROST_SPORT))
+        assertNotNull(RemoteLexiconCatalog.findPreset(RemoteLexiconCatalog.ID_THUOCL_CHENGYU))
 
         val shaRegex = Regex("^[0-9a-f]{64}$")
         for (preset in presets) {

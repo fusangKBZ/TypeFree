@@ -110,6 +110,23 @@ class CandidateStripAndEmailPredictionTest {
     }
 
     @Test
+    fun predictionBar_hidesHelpWritePillToPreserveCandidateWidth() {
+        val screenFile = listOf(
+            File("app/src/main/java/com/typefree/ime/ime/KeyboardScreen.kt"),
+            File("src/main/java/com/typefree/ime/ime/KeyboardScreen.kt")
+        ).first { it.exists() }
+        val source = screenFile.readText()
+        val predBlockStart = source.indexOf("PredictionCandidateBar(")
+        assertTrue("KeyboardScreen.kt must call PredictionCandidateBar", predBlockStart >= 0)
+        val predBlockEnd = source.indexOf(")", startIndex = source.indexOf("onOpenHelpMeWrite", startIndex = predBlockStart))
+        val predBlock = source.substring(predBlockStart, predBlockEnd)
+        assertTrue(
+            "PredictionCandidateBar must pass showHelpWritePill = false to preserve prediction space",
+            predBlock.contains("showHelpWritePill = false")
+        )
+    }
+
+    @Test
     fun typingAtSymbol_inChineseAndEnglishModes_suggestsEmailDomainsAndCommitsCleanly() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         try {

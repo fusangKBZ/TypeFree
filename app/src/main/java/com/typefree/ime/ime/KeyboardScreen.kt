@@ -383,7 +383,7 @@ fun KeyboardScreen(
                                         showAskAiPill = TopBarSlotPolicy.shouldShowTopBarAskAiPill(settings, uiState.tabMode, uiState.isFlypyComposing, uiState.isToolPanelOpen, uiState.isClipboardOpen, uiState.currentInputType, uiState.currentEditorText, uiState.currentImeOptions),
                                         isAskAiFollowUp = uiState.askAiFollowUpArmed && uiState.askAiHistory.isNotEmpty(),
                                         onOpenAskAiCard = { onAction(ImeUiAction.OpenAskAiCard) },
-                                        showHelpWritePill = TopBarSlotPolicy.shouldShowTopBarHelpWritePill(uiState.tabMode, uiState.isFlypyComposing, uiState.isToolPanelOpen, uiState.isClipboardOpen, uiState.currentInputType, uiState.currentEditorText, uiState.currentImeOptions),
+                                        showHelpWritePill = false,
                                         onOpenHelpMeWrite = onOpenHelpMeWrite
                                     )
                                 }

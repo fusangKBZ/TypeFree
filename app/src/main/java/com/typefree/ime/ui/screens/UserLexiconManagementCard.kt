@@ -372,7 +372,7 @@ fun UserLexiconManagementCard(
                 }
             }
 
-            // Built-in Curated Open-Domain Packs (7 packs, one-tap toggle, shared across all 4 schemes)
+            // Built-in Curated Open-Domain Packs (8 packs, one-tap toggle, shared across all 4 schemes)
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -400,13 +400,13 @@ fun UserLexiconManagementCard(
                 }
             }
             Text(
-                text = "纯本地零隐私词包，覆盖俗语、生活、热词、体育、科技、娱乐与游戏；开启后 4 方案与 L1 联想同步生效。",
+                text = "纯本地零隐私词包，覆盖俗语、生活、流行热词、社区热梗、体育、科技、娱乐与游戏；开启后 4 方案与 L1 联想同步生效。",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 lineHeight = 16.sp
             )
             val displayedCuratedPacks = remember(curatedPacks, showAllCuratedPacks) {
-                if (showAllCuratedPacks) curatedPacks else curatedPacks.take(3)
+                if (showAllCuratedPacks) curatedPacks else curatedPacks.take(4)
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (pack in displayedCuratedPacks) {
@@ -494,7 +494,7 @@ fun UserLexiconManagementCard(
                     }
                 }
             }
-            if (curatedPacks.size > 3) {
+            if (curatedPacks.size > 4) {
                 OutlinedButton(
                     onClick = { showAllCuratedPacks = !showAllCuratedPacks },
                     modifier = Modifier.fillMaxWidth(),
@@ -513,7 +513,7 @@ fun UserLexiconManagementCard(
                 }
             }
 
-            // Online Open-Source Domain Lexicons (Tsinghua THUOCL + ZhWiktionary / ZhWikipedia)
+            // Online Open-Source Community & Domain Lexicons (Moegirl / Rime Frost / THUOCL / ZhWiki)
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -525,12 +525,12 @@ fun UserLexiconManagementCard(
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = "开源垂直词库在线下载（清华 THUOCL / 维基）",
+                        text = "开源社区与垂直词库在线下载（萌娘 / 白霜 / THUOCL / 维基）",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "按需下载万级～数十万级开源专业词库（IT/美食/汽车/财经/医疗/法律/维基百科），不占安装包体积。",
+                        text = "按需下载万级～数十万级开源词库（萌娘百科热梗、白霜热词/游戏/体育、THUOCL 各领域、维基网络用语与百科），不占安装包体积。",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         lineHeight = 15.sp
