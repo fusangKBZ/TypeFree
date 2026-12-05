@@ -1168,7 +1168,8 @@ Java_com_typefree_rime_NeuralRerankerBridge_nativeScoreCandidatesUtf8(
     JNIEnv* env,
     jobject /* thiz */,
     jbyteArray contextUtf8,
-    jobjectArray candidatesUtf8) {
+    jobjectArray candidatesUtf8,
+    jboolean exactLogZ) {
   if (!candidatesUtf8) {
     return env->NewFloatArray(0);
   }
@@ -1185,7 +1186,8 @@ Java_com_typefree_rime_NeuralRerankerBridge_nativeScoreCandidatesUtf8(
     if (arr) env->DeleteLocalRef(arr);
   }
 
-  std::vector<float> scores = globalNeuralReranker().ScoreCandidatesTryLock(ctx, cands);
+  std::vector<float> scores =
+      globalNeuralReranker().ScoreCandidatesTryLock(ctx, cands, exactLogZ == JNI_TRUE);
   if (scores.size() != static_cast<size_t>(count)) {
     return env->NewFloatArray(0);
   }
@@ -1202,6 +1204,7 @@ Java_com_typefree_rime_NeuralRerankerBridge_nativeBeamDecodeSlotsUtf8(
     jobject /* thiz */,
     jbyteArray contextUtf8,
     jobjectArray slotCharsUtf8,
+    jobjectArray slotPriorsArr,
     jint earlyBeam,
     jint lateBeam,
     jint earlySteps,
@@ -1223,13 +1226,33 @@ Java_com_typefree_rime_NeuralRerankerBridge_nativeBeamDecodeSlotsUtf8(
     if (arr) env->DeleteLocalRef(arr);
   }
 
+  std::vector<std::vector<float>> priors;
+  const std::vector<std::vector<float>>* priors_ptr = nullptr;
+  if (slotPriorsArr && env->GetArrayLength(slotPriorsArr) == count) {
+    priors.resize(static_cast<size_t>(count));
+    for (jsize i = 0; i < count; ++i) {
+      auto fa = static_cast<jfloatArray>(env->GetObjectArrayElement(slotPriorsArr, i));
+      if (fa) {
+        jsize flen = env->GetArrayLength(fa);
+        if (flen > 0) {
+          priors[static_cast<size_t>(i)].resize(static_cast<size_t>(flen));
+          env->GetFloatArrayRegion(fa, 0, flen, priors[static_cast<size_t>(i)].data());
+        }
+        env->DeleteLocalRef(fa);
+      }
+    }
+    priors_ptr = &priors;
+  }
+
   auto decoded = globalNeuralReranker().BeamDecodeSlotsTryLock(
       ctx,
       slots,
       static_cast<int>(earlyBeam),
       static_cast<int>(lateBeam),
       static_cast<int>(earlySteps),
-      static_cast<int>(topK));
+      static_cast<int>(topK),
+      priors_ptr,
+      true);
 
   jobjectArray out = env->NewObjectArray(static_cast<jsize>(decoded.size()), byteArrCls, nullptr);
   if (!out) return nullptr;

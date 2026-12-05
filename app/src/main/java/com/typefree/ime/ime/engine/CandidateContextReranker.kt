@@ -31,6 +31,16 @@ fun interface NeuralSentenceScorer {
         precedingContext: String,
         sentences: List<String>
     ): FloatArray
+
+    /**
+     * Optional exact `logZ`-normalized scorer used solely when fusing `<= 2` missing Rime
+     * sentences with exact-`logZ` neural beam outputs on the same probability scale.
+     * Defaults to [scoreSentences] for test lambdas and lightweight implementations.
+     */
+    fun scoreSentencesExact(
+        precedingContext: String,
+        sentences: List<String>
+    ): FloatArray = scoreSentences(precedingContext, sentences)
 }
 
 /**
@@ -43,6 +53,16 @@ fun interface NeuralBeamDecoder {
         precedingContext: String,
         slotCharLists: List<String>
     ): List<NeuralBeamCandidate>
+
+    /**
+     * Prior-aware overload carrying per-slot character emission log-priors.
+     * Defaults to [decodeSlots] for existing test lambdas.
+     */
+    fun decodeSlotsWithPriors(
+        precedingContext: String,
+        slotCharLists: List<String>,
+        slotPriors: List<FloatArray>?
+    ): List<NeuralBeamCandidate> = decodeSlots(precedingContext, slotCharLists)
 }
 
 /**
@@ -76,7 +96,8 @@ class CandidateContextReranker(
         rimeCandidateMeta: List<RimeCandidate>? = null,
         neuralScorer: NeuralSentenceScorer? = null,
         beamSlotCharLists: List<String>? = null,
-        neuralBeamDecoder: NeuralBeamDecoder? = null
+        neuralBeamDecoder: NeuralBeamDecoder? = null,
+        beamSlotPriors: List<FloatArray>? = null
     ): List<IndexedCandidate> {
         if (rimeCandidates.isEmpty()) return emptyList()
         val hasBeamSlots = !beamSlotCharLists.isNullOrEmpty() && neuralBeamDecoder != null
@@ -95,6 +116,7 @@ class CandidateContextReranker(
             prevWord = prevWord,
             neuralScorer = neuralScorer,
             beamSlotCharLists = beamSlotCharLists,
+            beamSlotPriors = beamSlotPriors,
             neuralBeamDecoder = neuralBeamDecoder
         )
         if (neuralReranked != null) {
@@ -190,6 +212,7 @@ class CandidateContextReranker(
         prevWord: String?,
         neuralScorer: NeuralSentenceScorer?,
         beamSlotCharLists: List<String>?,
+        beamSlotPriors: List<FloatArray>?,
         neuralBeamDecoder: NeuralBeamDecoder?
     ): List<IndexedCandidate>? {
         if (rimeCandidateMeta == null || rimeCandidateMeta.size != rimeCandidates.size) {
@@ -235,7 +258,7 @@ class CandidateContextReranker(
             beamSlotCharLists.size >= Flypy14SlotCharIndex.MIN_BEAM_SYLLABLES &&
             neuralBeamDecoder != null
         ) {
-            neuralBeamDecoder.decodeSlots(precedingContext, beamSlotCharLists)
+            neuralBeamDecoder.decodeSlotsWithPriors(precedingContext, beamSlotCharLists, beamSlotPriors)
                 .filter { it.text.length >= 2 && it.meanScore.isFinite() }
         } else {
             emptyList()
@@ -248,7 +271,9 @@ class CandidateContextReranker(
                 sentenceTexts = sentenceTexts,
                 beamCandidates = beamCandidates,
                 precedingContext = precedingContext,
-                neuralScorer = neuralScorer
+                neuralScorer = neuralScorer,
+                beamSlotCharLists = beamSlotCharLists,
+                beamSlotPriors = beamSlotPriors
             )
         }
 
@@ -279,7 +304,9 @@ class CandidateContextReranker(
         sentenceTexts: List<String>,
         beamCandidates: List<NeuralBeamCandidate>,
         precedingContext: String,
-        neuralScorer: NeuralSentenceScorer?
+        neuralScorer: NeuralSentenceScorer?,
+        beamSlotCharLists: List<String>?,
+        beamSlotPriors: List<FloatArray>?
     ): List<IndexedCandidate> {
         val rimeIndexByText = HashMap<String, Int>(rimeCandidates.size * 2)
         for (i in rimeCandidates.indices) {
@@ -302,12 +329,14 @@ class CandidateContextReranker(
             }
         }
         if (missingRimeTexts.isNotEmpty() && neuralScorer != null) {
-            val rimeScores = neuralScorer.scoreSentences(precedingContext, missingRimeTexts)
+            val rimeScores = neuralScorer.scoreSentencesExact(precedingContext, missingRimeTexts)
             if (rimeScores.size == missingRimeTexts.size) {
                 for (i in missingRimeTexts.indices) {
                     val s = rimeScores[i]
                     if (s.isFinite()) {
-                        scoreByText[missingRimeTexts[i]] = s
+                        val rt = missingRimeTexts[i]
+                        val meanPrior = computeMeanSlotPrior(rt, beamSlotCharLists, beamSlotPriors)
+                        scoreByText[rt] = s + meanPrior
                     }
                 }
             }
@@ -409,6 +438,27 @@ class CandidateContextReranker(
         return false
     }
 
+    internal fun computeMeanSlotPrior(
+        text: String,
+        beamSlotCharLists: List<String>?,
+        beamSlotPriors: List<FloatArray>?
+    ): Float {
+        if (beamSlotCharLists == null || beamSlotPriors == null) return 0f
+        if (beamSlotCharLists.size != beamSlotPriors.size || text.length != beamSlotCharLists.size) {
+            return 0f
+        }
+        var sum = 0f
+        for (i in text.indices) {
+            val slotChars = beamSlotCharLists[i]
+            val slotPriors = beamSlotPriors[i]
+            val charIdx = slotChars.indexOf(text[i])
+            if (charIdx in slotPriors.indices) {
+                sum += slotPriors[charIdx]
+            }
+        }
+        return sum / text.length.toFloat()
+    }
+
     companion object {
         const val WINDOW_SIZE: Int = 12
         const val LONG_SENTENCE_BEAM_MIN_SLOTS: Int = 5
@@ -422,14 +472,36 @@ class CandidateContextReranker(
 
         fun baseScore(rank: Int): Int = BASE_RANK_SCORE - rank * RANK_STEP_PENALTY
 
-        fun defaultNeuralScorer(): NeuralSentenceScorer = NeuralSentenceScorer { ctx, sentences ->
-            if (!NeuralRerankerBridge.isLoaded()) FloatArray(0)
-            else NeuralRerankerBridge.scoreCandidates(ctx, sentences)
+        fun defaultNeuralScorer(): NeuralSentenceScorer = object : NeuralSentenceScorer {
+            override fun scoreSentences(precedingContext: String, sentences: List<String>): FloatArray {
+                return if (!NeuralRerankerBridge.isLoaded()) FloatArray(0)
+                else NeuralRerankerBridge.scoreCandidates(precedingContext, sentences, exactLogZ = false)
+            }
+
+            override fun scoreSentencesExact(precedingContext: String, sentences: List<String>): FloatArray {
+                return if (!NeuralRerankerBridge.isLoaded()) FloatArray(0)
+                else NeuralRerankerBridge.scoreCandidates(precedingContext, sentences, exactLogZ = true)
+            }
         }
 
-        fun defaultNeuralBeamDecoder(): NeuralBeamDecoder = NeuralBeamDecoder { ctx, slots ->
-            if (!NeuralRerankerBridge.isLoaded()) emptyList()
-            else NeuralRerankerBridge.beamDecodeSlots(ctx, slots)
+        fun defaultNeuralBeamDecoder(): NeuralBeamDecoder = object : NeuralBeamDecoder {
+            override fun decodeSlots(precedingContext: String, slotCharLists: List<String>): List<NeuralBeamCandidate> {
+                return if (!NeuralRerankerBridge.isLoaded()) emptyList()
+                else NeuralRerankerBridge.beamDecodeSlots(precedingContext, slotCharLists)
+            }
+
+            override fun decodeSlotsWithPriors(
+                precedingContext: String,
+                slotCharLists: List<String>,
+                slotPriors: List<FloatArray>?
+            ): List<NeuralBeamCandidate> {
+                return if (!NeuralRerankerBridge.isLoaded()) emptyList()
+                else NeuralRerankerBridge.beamDecodeSlots(
+                    precedingContext = precedingContext,
+                    slotCharLists = slotCharLists,
+                    slotPriors = slotPriors
+                )
+            }
         }
 
         /**

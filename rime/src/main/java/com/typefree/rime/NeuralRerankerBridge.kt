@@ -56,14 +56,18 @@ object NeuralRerankerBridge {
      * Returns an empty [FloatArray] when no model is loaded, native libs are absent (JVM tests),
      * or the native model lock is busy.
      */
-    fun scoreCandidates(precedingContext: String, candidates: List<String>): FloatArray {
+    fun scoreCandidates(
+        precedingContext: String,
+        candidates: List<String>,
+        exactLogZ: Boolean = false
+    ): FloatArray {
         if (candidates.isEmpty() || !isNativeAvailable) return FloatArray(0)
         val ctxBytes = precedingContext.toByteArray(StandardCharsets.UTF_8)
         val candBytes = Array(candidates.size) { i ->
             candidates[i].toByteArray(StandardCharsets.UTF_8)
         }
         return runCatching {
-            nativeScoreCandidatesUtf8(ctxBytes, candBytes)
+            nativeScoreCandidatesUtf8(ctxBytes, candBytes, exactLogZ)
         }.getOrDefault(FloatArray(0))
     }
 
@@ -77,15 +81,29 @@ object NeuralRerankerBridge {
         earlyBeam: Int = DEFAULT_EARLY_BEAM,
         lateBeam: Int = DEFAULT_LATE_BEAM,
         earlySteps: Int = DEFAULT_EARLY_STEPS,
-        topK: Int = DEFAULT_TOP_K
+        topK: Int = DEFAULT_TOP_K,
+        slotPriors: List<FloatArray>? = null
     ): List<NeuralBeamCandidate> {
         if (slotCharLists.isEmpty() || !isNativeAvailable) return emptyList()
         val ctxBytes = precedingContext.toByteArray(StandardCharsets.UTF_8)
         val slotBytes = Array(slotCharLists.size) { i ->
             slotCharLists[i].toByteArray(StandardCharsets.UTF_8)
         }
+        val priorsArr = if (slotPriors != null && slotPriors.size == slotCharLists.size) {
+            Array(slotPriors.size) { i -> slotPriors[i] }
+        } else {
+            null
+        }
         val rawRows = runCatching {
-            nativeBeamDecodeSlotsUtf8(ctxBytes, slotBytes, earlyBeam, lateBeam, earlySteps, topK)
+            nativeBeamDecodeSlotsUtf8(
+                ctxBytes,
+                slotBytes,
+                priorsArr,
+                earlyBeam,
+                lateBeam,
+                earlySteps,
+                topK
+            )
         }.getOrNull() ?: return emptyList()
 
         val out = ArrayList<NeuralBeamCandidate>(rawRows.size)
@@ -108,7 +126,7 @@ object NeuralRerankerBridge {
     }
 
     const val DEFAULT_EARLY_BEAM: Int = 16
-    const val DEFAULT_LATE_BEAM: Int = 10
+    const val DEFAULT_LATE_BEAM: Int = 16
     const val DEFAULT_EARLY_STEPS: Int = 3
     const val DEFAULT_TOP_K: Int = 6
 
@@ -118,11 +136,13 @@ object NeuralRerankerBridge {
     private external fun nativeGetLastLoadErrorUtf8(): ByteArray
     private external fun nativeScoreCandidatesUtf8(
         contextUtf8: ByteArray,
-        candidatesUtf8: Array<ByteArray>
+        candidatesUtf8: Array<ByteArray>,
+        exactLogZ: Boolean
     ): FloatArray
     private external fun nativeBeamDecodeSlotsUtf8(
         contextUtf8: ByteArray,
         slotCharsUtf8: Array<ByteArray>,
+        slotPriors: Array<FloatArray>?,
         earlyBeam: Int,
         lateBeam: Int,
         earlySteps: Int,

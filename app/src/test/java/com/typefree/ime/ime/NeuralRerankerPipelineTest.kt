@@ -774,4 +774,121 @@ class NeuralRerankerPipelineTest {
         }
         assertTrue(recoveryInvocations.get() >= 2)
     }
+
+    @Test
+    fun flypy14SlotCharIndex_attestedPolyphonePriorsDropZeroWeightAndPreserveProductiveReadings() {
+        val dict8105 = File("src/main/assets/rime/cn_dicts/8105.dict.yaml")
+        val dictBase = File("src/main/assets/rime/cn_dicts/base.dict.yaml")
+        val resolved8105 = if (dict8105.isFile) dict8105 else File("app/src/main/assets/rime/cn_dicts/8105.dict.yaml")
+        val resolvedBase = if (dictBase.isFile) dictBase else File("app/src/main/assets/rime/cn_dicts/base.dict.yaml")
+        assertTrue("Bundled 8105.dict.yaml must exist", resolved8105.isFile)
+        assertTrue("Bundled base.dict.yaml must exist", resolvedBase.isFile)
+
+        val index = Flypy14SlotCharIndex()
+        resolved8105.bufferedReader(Charsets.UTF_8).use { r -> index.loadFromLines(r.lineSequence()) }
+        resolvedBase.bufferedReader(Charsets.UTF_8).use { r -> index.loadBaseAttestationFromLines(r.lineSequence()) }
+
+        // 1. Unattested wt == 0 placeholder `家:jie:0` must be dropped from `JO` (jie/kuo)
+        val (joChars, _) = index.charsAndPriorsForSlot('J', 'O')
+        assertFalse("Unattested zero-weight 家(jie:0) must be dropped from JO", joChars.contains('家'))
+        assertTrue("Valid 接(jie) must remain in JO", joChars.contains('接'))
+
+        // 2. Unattested rare readings `折:she` (UE) and `车:ju` (JU) must receive soft penalty in [-2.5, -1.0]
+        val (ueChars, uePriors) = index.charsAndPriorsForSlot('U', 'E')
+        val zheIdx = ueChars.indexOf('折')
+        val chuanIdx = ueChars.indexOf('串')
+        assertTrue("串 must be present in UE", chuanIdx >= 0)
+        assertEquals("Primary reading 串(chuan) must have 0 prior", 0f, uePriors[chuanIdx], 1e-6f)
+        assertTrue("折(she) must remain decodable in UE with soft prior", zheIdx >= 0)
+        assertTrue(
+            "Unattested archaic 折(she) must be softly penalized, got ${uePriors[zheIdx]}",
+            uePriors[zheIdx] <= -2.0f && uePriors[zheIdx] >= Flypy14SlotCharIndex.SOFT_PRIOR_FLOOR - 1e-5f
+        )
+
+        val (juChars, juPriors) = index.charsAndPriorsForSlot('J', 'U')
+        val cheIdx = juChars.indexOf('车')
+        val juIdx = juChars.indexOf('句')
+        val geiIdx = juChars.indexOf('给')
+        assertTrue("句 must be present in JU", juIdx >= 0)
+        assertEquals("Primary reading 句(ju) must have 0 prior", 0f, juPriors[juIdx], 1e-6f)
+        assertTrue("车(ju) must be softly penalized", cheIdx >= 0 && juPriors[cheIdx] <= -2.0f)
+        // `给:ji` IS attested in base.dict.yaml (`自给自足`, `供给`), so it must NOT be penalized!
+        assertTrue("Attested 给(ji) must remain in JU with 0 prior", geiIdx >= 0 && juPriors[geiIdx] == 0f)
+
+        // 3. Attested wt == 1 reading `埋:man` (`埋怨` in base.dict.yaml) must NOT be dropped or penalized!
+        val (mjChars, mjPriors) = index.charsAndPriorsForSlot('m', 'j')
+        val maiIdx = mjChars.indexOf('埋')
+        assertTrue("Attested 埋(man) must NOT be dropped", maiIdx >= 0)
+        assertEquals("Attested 埋(man) must have 0 prior", 0f, mjPriors[maiIdx], 1e-6f)
+
+        // 4. Productive polyphones `觉:jiao` (`睡觉`) and `乐:yue` (`音乐`) stay at 0 prior
+        val (jnChars, jnPriors) = index.charsAndPriorsForSlot('J', 'B')
+        val jueIdx = jnChars.indexOf('觉')
+        assertTrue("Attested 觉(jiao) must stay unpenalized", jueIdx >= 0 && jnPriors[jueIdx] == 0f)
+    }
+
+    @Test
+    fun fuseBeamAndRimeSentences_appliesExactLogZAndSlotPriorToBlockArchaicPolyphoneResurrection() {
+        val reranker = CandidateContextReranker()
+        // 12-syllable sentence: `可以直接打一串很长的句子` vs Rime archaic polyphone `可以直接打一折很长的句子`
+        val target = "可以直接打一串很长的句子"
+        val archaicRime = "可以直接打一折很长的句子"
+        val slots = target.indices.map { i ->
+            if (i == 6) "车串折" else target[i].toString()
+        }
+        val priors = target.indices.map { i ->
+            if (i == 6) floatArrayOf(0f, 0f, -2.5f) else floatArrayOf(0f)
+        }
+
+        val rimeCands = listOf(
+            FlypyCandidate(archaicRime, ""),
+            FlypyCandidate("可以直接", "")
+        )
+        val rimeMeta = listOf(
+            RimeCandidate(archaicRime, isSentence = true, isFullCoverage = true),
+            RimeCandidate("可以直接", isSentence = false, isFullCoverage = false)
+        )
+
+        var exactCalled = false
+        val scorer = object : NeuralSentenceScorer {
+            override fun scoreSentences(precedingContext: String, sentences: List<String>): FloatArray {
+                return FloatArray(sentences.size) { -3.50f } // raw unnormalized scale
+            }
+
+            override fun scoreSentencesExact(precedingContext: String, sentences: List<String>): FloatArray {
+                exactCalled = true
+                // Matches real rerank-6x256 exact logZ where archaic 折(-3.9133) beats 串(-3.9562) without prior!
+                return FloatArray(sentences.size) { idx ->
+                    if (sentences[idx] == archaicRime) -3.9133f else -4.10f
+                }
+            }
+        }
+        val decoder = object : NeuralBeamDecoder {
+            override fun decodeSlots(precedingContext: String, slotCharLists: List<String>): List<NeuralBeamCandidate> =
+                emptyList()
+
+            override fun decodeSlotsWithPriors(
+                precedingContext: String,
+                slotCharLists: List<String>,
+                slotPriors: List<FloatArray>?
+            ): List<NeuralBeamCandidate> {
+                assertTrue("Beam decoder must receive slotPriors", slotPriors != null && slotPriors.size == 12)
+                return listOf(NeuralBeamCandidate(target, -3.9562f))
+            }
+        }
+
+        val result = reranker.rerank(
+            rimeCandidates = rimeCands,
+            rimeCandidateMeta = rimeMeta,
+            neuralScorer = scorer,
+            beamSlotCharLists = slots,
+            neuralBeamDecoder = decoder,
+            beamSlotPriors = priors
+        )
+
+        assertTrue("Fusion must call scoreSentencesExact for missing Rime sentences", exactCalled)
+        // archaicRime penalized by -2.5/12 = -0.2083 -> -4.1216 < target (-3.9562)
+        assertEquals(target, result[0].candidate.text)
+        assertEquals(archaicRime, result[1].candidate.text)
+    }
 }

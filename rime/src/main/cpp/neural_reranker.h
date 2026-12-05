@@ -89,14 +89,16 @@ class NeuralReranker {
    */
   std::vector<float> ScoreCandidatesTryLock(
       const std::string& preceding_context,
-      const std::vector<std::string>& candidates);
+      const std::vector<std::string>& candidates,
+      bool exact_logz = false);
 
   /**
    * Blocking variant used in unit tests / offline benchmarks.
    */
   std::vector<float> ScoreCandidates(
       const std::string& preceding_context,
-      const std::vector<std::string>& candidates);
+      const std::vector<std::string>& candidates,
+      bool exact_logz = false);
 
   /**
    * Non-blocking incremental character-level beam search over per-syllable candidate
@@ -108,9 +110,11 @@ class NeuralReranker {
       const std::string& preceding_context,
       const std::vector<std::string>& slot_char_lists,
       int early_beam = 16,
-      int late_beam = 10,
+      int late_beam = 16,
       int early_steps = 3,
-      int top_k = 6);
+      int top_k = 6,
+      const std::vector<std::vector<float>>* slot_priors = nullptr,
+      bool exact_logz = true);
 
   /**
    * Blocking variant of [BeamDecodeSlotsTryLock] for offline parity checks and tests.
@@ -119,9 +123,11 @@ class NeuralReranker {
       const std::string& preceding_context,
       const std::vector<std::string>& slot_char_lists,
       int early_beam = 16,
-      int late_beam = 10,
+      int late_beam = 16,
       int early_steps = 3,
-      int top_k = 6);
+      int top_k = 6,
+      const std::vector<std::vector<float>>* slot_priors = nullptr,
+      bool exact_logz = true);
 
   void ClearBeamCache();
 
@@ -132,6 +138,8 @@ class NeuralReranker {
     double cum_score = 0.0;
     std::string text;
     bool kv_computed = false;
+    bool log_z_computed = false;
+    float cached_log_z = 0.0f;
     std::vector<float> hidden;  // len = n_embd (ln_f output after feeding token_id)
     std::vector<float> k_step;  // len = n_layer * n_embd
     std::vector<float> v_step;  // len = n_layer * n_embd
@@ -139,6 +147,7 @@ class NeuralReranker {
 
   struct BeamLevel {
     std::string slot_chars;
+    std::vector<float> slot_priors;
     int beam_width = 0;
     std::vector<BeamNode> nodes;
   };
@@ -147,14 +156,17 @@ class NeuralReranker {
   std::vector<int32_t> BuildPrefixIdsLocked(const std::string& preceding_context) const;
   std::vector<float> ScoreCandidatesLocked(
       const std::string& preceding_context,
-      const std::vector<std::string>& candidates);
+      const std::vector<std::string>& candidates,
+      bool exact_logz);
   std::vector<BeamCandidateResult> BeamDecodeSlotsLocked(
       const std::string& preceding_context,
       const std::vector<std::string>& slot_char_lists,
       int early_beam,
       int late_beam,
       int early_steps,
-      int top_k);
+      int top_k,
+      const std::vector<std::vector<float>>* slot_priors,
+      bool exact_logz);
 
   void EncodeUtf8ToIds(const std::string& text, std::vector<int32_t>& out_ids) const;
   void EnsurePrefixCachedLocked(const std::vector<int32_t>& prefix_ids);
@@ -164,6 +176,10 @@ class NeuralReranker {
   void StepBeamBatchLocked(int level_idx, const int* node_indices, int count, int prefix_len);
   float ScoreTargetTokenLocked(const float* ln_f_hidden, int32_t target_id);
   float ComputeVocabLogZLocked(const float* ln_f_hidden) const;
+  void ComputeVocabLogZBatchPaddedLocked(
+      const float* const* hiddens,
+      int count,
+      float* out_log_z) const;
   float RawTokenLogitLocked(const float* ln_f_hidden, int32_t safe_id) const;
   void DequantTokenRow(int32_t token_id, float* out_vec) const;
   void ApplyLinear(const LinearLayer& layer, const float* input, float* output) const;
@@ -206,9 +222,13 @@ class NeuralReranker {
 
   std::vector<int32_t> cached_prefix_ids_;
   std::vector<float> cached_prefix_hidden_;
+  bool cached_prefix_log_z_valid_ = false;
+  float cached_prefix_log_z_ = 0.0f;
 
   std::vector<int32_t> active_cand_ids_;
   std::vector<std::vector<float>> cand_step_hidden_;
+  std::vector<float> cand_step_log_z_;
+  std::vector<uint8_t> cand_step_log_z_valid_;
 
   // Incremental per-syllable beam decoder cache (isolated from candidate rerank suffix cache)
   std::vector<int32_t> beam_cache_prefix_ids_;

@@ -4,31 +4,54 @@ import android.content.Context
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.ln
 
 /**
  * Compact in-memory lookup table mapping any 2-key 14-key Xiaohe Shuangpin token pair
  * (ambiguous dual-key like `BU`, `CU`, mixed swipe+tap like `nU`, or exact lowercase like `ni`)
- * to its top frequency-ranked single Hanzi characters from bundled `cn_dicts/8105.dict.yaml`.
+ * to its top frequency-ranked single Hanzi characters from bundled `cn_dicts/8105.dict.yaml`,
+ * along with base-dictionary-attested polyphone emission priors from `cn_dicts/base.dict.yaml`.
  *
  * Used by the C++17 NEON incremental neural beam decoder (`NeuralRerankerBridge.beamDecodeSlots`)
- * to decode 14-key long sentences without Rime `Poet`'s `-12` per-edge segmentation bias.
+ * to decode 14-key long sentences without Rime `Poet`'s `-12` per-edge segmentation bias or
+ * unattested archaic polyphone leaks (e.g. `车(ju)`, `折(she)`, `家(jie:0)`).
  */
 class Flypy14SlotCharIndex {
 
     @Volatile
     private var pinyinToChars: Map<String, List<Pair<Char, Int>>> = emptyMap()
 
-    private val slotCache = ConcurrentHashMap<String, String>()
+    @Volatile
+    private var charMaxWeight: Map<Char, Int> = emptyMap()
+
+    @Volatile
+    private var baseAttestedCharPinyins: Map<Char, Map<String, Int>> = emptyMap()
+
+    @Volatile
+    private var baseMaxCountByChar: Map<Char, Int> = emptyMap()
+
+    private val slotPriorCache = ConcurrentHashMap<String, Pair<String, FloatArray>>()
 
     val isLoaded: Boolean
         get() = pinyinToChars.isNotEmpty()
 
     fun loadFromContextAssets(context: Context): Boolean {
-        if (isLoaded) return true
+        if (isLoaded && baseAttestedCharPinyins.isNotEmpty()) return true
         return runCatching {
-            context.assets.open(ASSET_8105_PATH).use { stream ->
-                BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { reader ->
-                    loadFromLines(reader.lineSequence())
+            if (!isLoaded) {
+                context.assets.open(ASSET_8105_PATH).use { stream ->
+                    BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { reader ->
+                        loadFromLines(reader.lineSequence())
+                    }
+                }
+            }
+            if (baseAttestedCharPinyins.isEmpty()) {
+                runCatching {
+                    context.assets.open(ASSET_BASE_PATH).use { stream ->
+                        BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { reader ->
+                            loadBaseAttestationFromLines(reader.lineSequence())
+                        }
+                    }
                 }
             }
             isLoaded
@@ -37,6 +60,7 @@ class Flypy14SlotCharIndex {
 
     fun loadFromLines(lines: Sequence<String>) {
         val grouped = HashMap<String, ArrayList<Pair<Char, Int>>>(512)
+        val maxWeights = HashMap<Char, Int>(8192)
         var inBody = false
         for (rawLine in lines) {
             val line = rawLine.trim()
@@ -62,13 +86,69 @@ class Flypy14SlotCharIndex {
                 1
             }
             grouped.getOrPut(py) { ArrayList(16) }.add(ch to weight)
+            val prevMax = maxWeights[ch]
+            if (prevMax == null || weight > prevMax) {
+                maxWeights[ch] = weight
+            }
         }
         if (grouped.isNotEmpty()) {
             for ((_, list) in grouped) {
                 list.sortByDescending { it.second }
             }
-            slotCache.clear()
+            slotPriorCache.clear()
+            charMaxWeight = maxWeights
             pinyinToChars = grouped
+        }
+    }
+
+    /**
+     * Loads multi-character word attestations from `cn_dicts/base.dict.yaml` so modern productive
+     * polyphones (`埋:man`, `给:ji`, `觉:jiao`, `没:mo`, `乐:yue`, `重:chong`, `还:huan`) receive
+     * `0.0f` prior while unattested archaic readings (`车:ju`, `折:she`, `家:jie:0`) are filtered
+     * or softly penalized.
+     */
+    fun loadBaseAttestationFromLines(lines: Sequence<String>) {
+        val attested = HashMap<Char, HashMap<String, Int>>(4096)
+        var inBody = false
+        for (rawLine in lines) {
+            val line = rawLine.trim()
+            if (!inBody) {
+                if (line == "...") {
+                    inBody = true
+                }
+                continue
+            }
+            if (line.isEmpty() || line.startsWith("#")) continue
+            val tab1 = line.indexOf('\t')
+            if (tab1 < 2) continue // multi-character phrases only
+            val word = line.substring(0, tab1).trim()
+            if (word.length < 2) continue
+            val tab2 = line.indexOf('\t', tab1 + 1)
+            val pyStr = if (tab2 > tab1) line.substring(tab1 + 1, tab2).trim() else line.substring(tab1 + 1).trim()
+            if (pyStr.isEmpty()) continue
+            val syllables = pyStr.split(' ')
+            if (syllables.size != word.length) continue
+            for (i in word.indices) {
+                val ch = word[i]
+                if (ch.code < 0x3400) continue
+                val syl = syllables[i].trim()
+                if (syl.isEmpty()) continue
+                val map = attested.getOrPut(ch) { HashMap(4) }
+                map[syl] = (map[syl] ?: 0) + 1
+            }
+        }
+        if (attested.isNotEmpty()) {
+            val maxByChar = HashMap<Char, Int>(attested.size)
+            for ((ch, pyCounts) in attested) {
+                var best = 0
+                for (c in pyCounts.values) {
+                    if (c > best) best = c
+                }
+                maxByChar[ch] = best
+            }
+            slotPriorCache.clear()
+            baseAttestedCharPinyins = attested
+            baseMaxCountByChar = maxByChar
         }
     }
 
@@ -76,48 +156,94 @@ class Flypy14SlotCharIndex {
      * Returns up to [maxChars] frequency-ranked candidate characters for a 2-key 14-key slot `(t1, t2)`.
      */
     fun charsForSlot(t1: Char, t2: Char, maxChars: Int = MAX_CHARS_PER_SLOT): String {
+        return charsAndPriorsForSlot(t1, t2, maxChars).first
+    }
+
+    /**
+     * Returns `(chars, priors)` for a 2-key 14-key slot `(t1, t2)`.
+     * - Hard-drops only unattested `wt == 0 && charMaxWt >= 10_000` placeholder readings.
+     * - Applies a soft Bayesian log-prior (floored at `-2.5f`) only to unattested rare/archaic
+     *   readings (`wt <= 1 && charMaxWt >= 10_000`, or `baseMaxCount >= 3 && wt < charMaxWt * 0.10`).
+     * - Keeps all monophones and all `base.dict.yaml`-attested polyphones at `0.0f`.
+     */
+    fun charsAndPriorsForSlot(
+        t1: Char,
+        t2: Char,
+        maxChars: Int = MAX_CHARS_PER_SLOT
+    ): Pair<String, FloatArray> {
         val table = pinyinToChars
-        if (table.isEmpty()) return ""
+        if (table.isEmpty()) return "" to EMPTY_PRIORS
         val key = "$t1$t2"
         if (maxChars == MAX_CHARS_PER_SLOT) {
-            slotCache[key]?.let { return it }
+            slotPriorCache[key]?.let { return it }
         }
 
         val l1 = Flypy14KeyHelper.tokenToLetters(t1)
         val l2 = Flypy14KeyHelper.tokenToLetters(t2)
-        if (l1.isEmpty() || l2.isEmpty()) return ""
+        if (l1.isEmpty() || l2.isEmpty()) return "" to EMPTY_PRIORS
 
-        val bestWeight = HashMap<Char, Int>(128)
+        val maxWeights = charMaxWeight
+        val attestedMap = baseAttestedCharPinyins
+        val maxBaseMap = baseMaxCountByChar
+
+        val bestEntry = HashMap<Char, Pair<Int, Float>>(128)
         for (a in l1) {
             for (b in l2) {
                 val py = Flypy14KeyHelper.XIAOHE_CODE_TO_PINYIN["$a$b"] ?: continue
                 val entries = table[py] ?: continue
                 for ((ch, wt) in entries) {
-                    val prev = bestWeight[ch]
-                    if (prev == null || wt > prev) {
-                        bestWeight[ch] = wt
+                    val maxWt = maxWeights[ch] ?: wt
+                    val attested = (attestedMap[ch]?.get(py) ?: 0) > 0
+                    if (wt == 0 && maxWt >= RARE_MAX_WEIGHT_THRESHOLD && !attested) {
+                        continue
+                    }
+                    val maxBaseCount = maxBaseMap[ch] ?: 0
+                    val prior = if (!attested && (
+                            (wt <= 1 && maxWt >= RARE_MAX_WEIGHT_THRESHOLD) ||
+                            (maxBaseCount >= UNATTESTED_BASE_MAX_THRESHOLD &&
+                                wt.toDouble() < maxWt.toDouble() * UNATTESTED_WEIGHT_RATIO_THRESHOLD)
+                        )
+                    ) {
+                        ln(wt.coerceAtLeast(1).toDouble() / maxWt.coerceAtLeast(1).toDouble())
+                            .toFloat()
+                            .coerceIn(SOFT_PRIOR_FLOOR, 0f)
+                    } else {
+                        0f
+                    }
+                    val prev = bestEntry[ch]
+                    if (prev == null || prior > prev.second || (prior == prev.second && wt > prev.first)) {
+                        bestEntry[ch] = wt to prior
                     }
                 }
             }
         }
-        if (bestWeight.isEmpty()) return ""
+        if (bestEntry.isEmpty()) return "" to EMPTY_PRIORS
 
-        val sorted = bestWeight.entries
-            .sortedByDescending { it.value }
+        val sorted = bestEntry.entries
+            .sortedByDescending { it.value.first }
             .take(maxChars)
         val sb = StringBuilder(sorted.size)
-        for (e in sorted) {
-            sb.append(e.key)
+        val priors = FloatArray(sorted.size)
+        for (i in sorted.indices) {
+            sb.append(sorted[i].key)
+            priors[i] = sorted[i].value.second
         }
-        val result = sb.toString()
+        val result = sb.toString() to priors
         if (maxChars == MAX_CHARS_PER_SLOT) {
-            slotCache[key] = result
+            slotPriorCache[key] = result
         }
         return result
     }
 
     /**
      * Parses a 14-key [rawCode] into per-syllable candidate char lists for neural beam decoding.
+     */
+    fun resolveSlotsForRawCode(rawCode: String): List<String>? {
+        return resolveSlotsWithPriorsForRawCode(rawCode)?.first
+    }
+
+    /**
+     * Parses a 14-key [rawCode] into `(slotCharLists, slotPriors)` for neural beam decoding.
      *
      * Returns `null` when:
      * - The char index is not yet loaded.
@@ -125,13 +251,14 @@ class Flypy14SlotCharIndex {
      * - Any 2-key slot maps to zero valid Xiaohe Mandarin syllables (e.g. English typing).
      * - Total syllable count is outside `[MIN_BEAM_SYLLABLES, MAX_BEAM_SYLLABLES]` (`3..20`).
      */
-    fun resolveSlotsForRawCode(rawCode: String): List<String>? {
+    fun resolveSlotsWithPriorsForRawCode(rawCode: String): Pair<List<String>, List<FloatArray>>? {
         if (!isLoaded || rawCode.isEmpty()) return null
         if (rawCode.startsWith(";") || rawCode.startsWith("/")) return null
         if (rawCode.endsWith("'")) return null
 
         val segments = rawCode.split('\'')
         val slots = ArrayList<String>(rawCode.length / 2)
+        val priors = ArrayList<FloatArray>(rawCode.length / 2)
         for (seg in segments) {
             if (seg.isEmpty()) return null
             if ((seg.length and 1) != 0) return null
@@ -142,22 +269,30 @@ class Flypy14SlotCharIndex {
                 if (!Flypy14KeyHelper.isFlypy14InputChar(c1) || !Flypy14KeyHelper.isFlypy14InputChar(c2)) {
                     return null
                 }
-                val chars = charsForSlot(c1, c2)
+                val (chars, slotPrior) = charsAndPriorsForSlot(c1, c2)
                 if (chars.isEmpty()) return null
                 slots.add(chars)
+                priors.add(slotPrior)
                 if (slots.size > MAX_BEAM_SYLLABLES) return null
                 i += 2
             }
         }
         if (slots.size < MIN_BEAM_SYLLABLES) return null
-        return slots
+        return slots to priors
     }
 
     companion object {
         const val ASSET_8105_PATH: String = "rime/cn_dicts/8105.dict.yaml"
+        const val ASSET_BASE_PATH: String = "rime/cn_dicts/base.dict.yaml"
         const val MAX_CHARS_PER_SLOT: Int = 80
         const val MIN_BEAM_SYLLABLES: Int = 3
         const val MAX_BEAM_SYLLABLES: Int = 20
+        const val RARE_MAX_WEIGHT_THRESHOLD: Int = 10_000
+        const val UNATTESTED_BASE_MAX_THRESHOLD: Int = 3
+        const val UNATTESTED_WEIGHT_RATIO_THRESHOLD: Double = 0.10
+        const val SOFT_PRIOR_FLOOR: Float = -2.5f
+
+        private val EMPTY_PRIORS: FloatArray = FloatArray(0)
 
         val shared: Flypy14SlotCharIndex = Flypy14SlotCharIndex()
     }

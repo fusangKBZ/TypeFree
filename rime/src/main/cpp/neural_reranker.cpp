@@ -747,8 +747,12 @@ void NeuralReranker::UnloadLocked() {
   v_cache_.clear();
   cached_prefix_ids_.clear();
   cached_prefix_hidden_.clear();
+  cached_prefix_log_z_valid_ = false;
+  cached_prefix_log_z_ = 0.0f;
   active_cand_ids_.clear();
   cand_step_hidden_.clear();
+  cand_step_log_z_.clear();
+  cand_step_log_z_valid_.clear();
   beam_cache_prefix_ids_.clear();
   beam_levels_.clear();
   tok_w_ = TensorView{};
@@ -1221,18 +1225,83 @@ float NeuralReranker::RawTokenLogitLocked(const float* ln_f_hidden, int32_t safe
 }
 
 float NeuralReranker::ComputeVocabLogZLocked(const float* ln_f_hidden) const {
-  float max_logit = -std::numeric_limits<float>::infinity();
-  std::vector<float> logits(static_cast<size_t>(cfg_.vocab));
+  double max_l = -std::numeric_limits<double>::infinity();
+  double sum_e = 0.0;
   for (int v = 0; v < cfg_.vocab; ++v) {
-    float l = RawTokenLogitLocked(ln_f_hidden, v);
-    logits[static_cast<size_t>(v)] = l;
-    if (l > max_logit) max_logit = l;
+    const double l = static_cast<double>(RawTokenLogitLocked(ln_f_hidden, v));
+    if (l > max_l) {
+      if (sum_e > 0.0) {
+        sum_e *= std::exp(max_l - l);
+      }
+      max_l = l;
+      sum_e += 1.0;
+    } else {
+      sum_e += std::exp(l - max_l);
+    }
   }
-  double sum_exp = 0.0;
-  for (int v = 0; v < cfg_.vocab; ++v) {
-    sum_exp += std::exp(static_cast<double>(logits[static_cast<size_t>(v)] - max_logit));
+  return static_cast<float>(max_l + std::log(sum_e));
+}
+
+void NeuralReranker::ComputeVocabLogZBatchPaddedLocked(
+    const float* const* hiddens,
+    int count,
+    float* out_log_z) const {
+  if (count <= 0) return;
+  if (count == 1 || tok_w_.dtype != TensorDType::kI8) {
+    for (int i = 0; i < count; ++i) {
+      out_log_z[i] = ComputeVocabLogZLocked(hiddens[i]);
+    }
+    return;
   }
-  return max_logit + static_cast<float>(std::log(sum_exp));
+
+  const int8_t* w_base = reinterpret_cast<const int8_t*>(tok_w_.data);
+  const size_t embd = static_cast<size_t>(cfg_.n_embd);
+  for (int offset = 0; offset < count; offset += 4) {
+    const int chunk = std::min(4, count - offset);
+    if (chunk == 1) {
+      out_log_z[offset] = ComputeVocabLogZLocked(hiddens[offset]);
+      continue;
+    }
+    const float* x0 = hiddens[offset + 0];
+    const float* x1 = hiddens[offset + 1];
+    const float* x2 = (chunk >= 3) ? hiddens[offset + 2] : hiddens[offset + chunk - 1];
+    const float* x3 = (chunk >= 4) ? hiddens[offset + 3] : hiddens[offset + chunk - 1];
+
+    double max_l[4] = {
+        -std::numeric_limits<double>::infinity(),
+        -std::numeric_limits<double>::infinity(),
+        -std::numeric_limits<double>::infinity(),
+        -std::numeric_limits<double>::infinity()};
+    double sum_e[4] = {0.0, 0.0, 0.0, 0.0};
+
+    for (int v = 0; v < cfg_.vocab; ++v) {
+      float d0 = 0.0f, d1 = 0.0f, d2 = 0.0f, d3 = 0.0f;
+      dotI8F32x4(
+          w_base + static_cast<size_t>(v) * embd, x0, x1, x2, x3, embd, d0, d1, d2, d3);
+      const float sc = tok_scale_[v];
+      const double ls[4] = {
+          static_cast<double>(d0 * sc),
+          static_cast<double>(d1 * sc),
+          static_cast<double>(d2 * sc),
+          static_cast<double>(d3 * sc)};
+      for (int k = 0; k < chunk; ++k) {
+        const double l = ls[k];
+        if (l > max_l[k]) {
+          if (sum_e[k] > 0.0) {
+            sum_e[k] *= std::exp(max_l[k] - l);
+          }
+          max_l[k] = l;
+          sum_e[k] += 1.0;
+        } else {
+          sum_e[k] += std::exp(l - max_l[k]);
+        }
+      }
+    }
+
+    for (int k = 0; k < chunk; ++k) {
+      out_log_z[offset + k] = static_cast<float>(max_l[k] + std::log(sum_e[k]));
+    }
+  }
 }
 
 float NeuralReranker::ScoreTargetTokenLocked(const float* ln_f_hidden, int32_t target_id) {
@@ -1270,6 +1339,9 @@ void NeuralReranker::EnsurePrefixCachedLocked(const std::vector<int32_t>& prefix
   }
   // Prefix changed -> invalidate candidate suffix cache and recompute prefix KV-cache
   active_cand_ids_.clear();
+  cand_step_log_z_valid_.clear();
+  cached_prefix_log_z_valid_ = false;
+  cached_prefix_log_z_ = 0.0f;
   beam_cache_prefix_ids_.clear();
   beam_levels_.clear();
   cached_prefix_ids_ = prefix_ids;
@@ -1576,22 +1648,24 @@ void NeuralReranker::MaterializeBeamLevelLocked(int level_idx, int prefix_len) {
 
 std::vector<float> NeuralReranker::ScoreCandidatesTryLock(
     const std::string& preceding_context,
-    const std::vector<std::string>& candidates) {
+    const std::vector<std::string>& candidates,
+    bool exact_logz) {
   std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
   if (!lock.owns_lock() || !loaded_ || candidates.empty()) {
     return {};
   }
-  return ScoreCandidatesLocked(preceding_context, candidates);
+  return ScoreCandidatesLocked(preceding_context, candidates, exact_logz);
 }
 
 std::vector<float> NeuralReranker::ScoreCandidates(
     const std::string& preceding_context,
-    const std::vector<std::string>& candidates) {
+    const std::vector<std::string>& candidates,
+    bool exact_logz) {
   std::lock_guard<std::mutex> lock(mutex_);
   if (!loaded_ || candidates.empty()) {
     return {};
   }
-  return ScoreCandidatesLocked(preceding_context, candidates);
+  return ScoreCandidatesLocked(preceding_context, candidates, exact_logz);
 }
 
 std::vector<BeamCandidateResult> NeuralReranker::BeamDecodeSlotsTryLock(
@@ -1600,13 +1674,22 @@ std::vector<BeamCandidateResult> NeuralReranker::BeamDecodeSlotsTryLock(
     int early_beam,
     int late_beam,
     int early_steps,
-    int top_k) {
+    int top_k,
+    const std::vector<std::vector<float>>* slot_priors,
+    bool exact_logz) {
   std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
   if (!lock.owns_lock() || !loaded_ || slot_char_lists.empty()) {
     return {};
   }
   return BeamDecodeSlotsLocked(
-      preceding_context, slot_char_lists, early_beam, late_beam, early_steps, top_k);
+      preceding_context,
+      slot_char_lists,
+      early_beam,
+      late_beam,
+      early_steps,
+      top_k,
+      slot_priors,
+      exact_logz);
 }
 
 std::vector<BeamCandidateResult> NeuralReranker::BeamDecodeSlots(
@@ -1615,13 +1698,22 @@ std::vector<BeamCandidateResult> NeuralReranker::BeamDecodeSlots(
     int early_beam,
     int late_beam,
     int early_steps,
-    int top_k) {
+    int top_k,
+    const std::vector<std::vector<float>>* slot_priors,
+    bool exact_logz) {
   std::lock_guard<std::mutex> lock(mutex_);
   if (!loaded_ || slot_char_lists.empty()) {
     return {};
   }
   return BeamDecodeSlotsLocked(
-      preceding_context, slot_char_lists, early_beam, late_beam, early_steps, top_k);
+      preceding_context,
+      slot_char_lists,
+      early_beam,
+      late_beam,
+      early_steps,
+      top_k,
+      slot_priors,
+      exact_logz);
 }
 
 std::vector<BeamCandidateResult> NeuralReranker::BeamDecodeSlotsLocked(
@@ -1630,7 +1722,9 @@ std::vector<BeamCandidateResult> NeuralReranker::BeamDecodeSlotsLocked(
     int early_beam,
     int late_beam,
     int early_steps,
-    int top_k) {
+    int top_k,
+    const std::vector<std::vector<float>>* slot_priors,
+    bool exact_logz) {
   const int safe_early = std::max(1, std::min(32, early_beam));
   const int safe_late = std::max(1, std::min(32, late_beam));
   const int safe_early_steps = std::max(0, std::min(32, early_steps));
@@ -1653,11 +1747,20 @@ std::vector<BeamCandidateResult> NeuralReranker::BeamDecodeSlotsLocked(
     return step < safe_early_steps ? safe_early : safe_late;
   };
 
+  auto priorsMatch = [&](int step) -> bool {
+    const auto& cached = beam_levels_[static_cast<size_t>(step)].slot_priors;
+    if (slot_priors != nullptr && static_cast<size_t>(step) < slot_priors->size()) {
+      return cached == (*slot_priors)[static_cast<size_t>(step)];
+    }
+    return cached.empty();
+  };
+
   int cached_match = 0;
   const int max_check = std::min(num_slots, static_cast<int>(beam_levels_.size()));
   while (cached_match < max_check &&
          beam_levels_[static_cast<size_t>(cached_match)].slot_chars ==
              slot_char_lists[static_cast<size_t>(cached_match)] &&
+         priorsMatch(cached_match) &&
          beam_levels_[static_cast<size_t>(cached_match)].beam_width == widthForStep(cached_match) &&
          !beam_levels_[static_cast<size_t>(cached_match)].nodes.empty()) {
     ++cached_match;
@@ -1675,17 +1778,27 @@ std::vector<BeamCandidateResult> NeuralReranker::BeamDecodeSlotsLocked(
 
   std::vector<int32_t> raw_ids;
   std::vector<int32_t> cand_ids;
+  std::vector<float> cand_priors;
   std::vector<std::pair<float, int32_t>> scored_chars;
   std::vector<Transition> transitions;
 
   for (int s = cached_match; s < num_slots; ++s) {
     EncodeUtf8ToIds(slot_char_lists[static_cast<size_t>(s)], raw_ids);
+    const std::vector<float>* sp =
+        (slot_priors != nullptr && static_cast<size_t>(s) < slot_priors->size())
+            ? &(*slot_priors)[static_cast<size_t>(s)]
+            : nullptr;
     cand_ids.clear();
+    cand_priors.clear();
     cand_ids.reserve(raw_ids.size());
-    for (int32_t tid : raw_ids) {
+    cand_priors.reserve(raw_ids.size());
+    for (size_t ri = 0; ri < raw_ids.size(); ++ri) {
+      const int32_t tid = raw_ids[ri];
       if (tid == unk_id_ || tid < 0 || tid >= cfg_.vocab) continue;
       if (std::find(cand_ids.begin(), cand_ids.end(), tid) == cand_ids.end()) {
         cand_ids.push_back(tid);
+        const float pr = (sp != nullptr && ri < sp->size()) ? (*sp)[ri] : 0.0f;
+        cand_priors.push_back(pr);
       }
     }
     if (cand_ids.empty()) {
@@ -1698,12 +1811,19 @@ std::vector<BeamCandidateResult> NeuralReranker::BeamDecodeSlotsLocked(
 
     if (s == 0) {
       const float* h0 = cached_prefix_hidden_.data();
-      const float log_z = cfg_.self_normalized ? 0.0f : ComputeVocabLogZLocked(h0);
+      float log_z = 0.0f;
+      if (!cfg_.self_normalized) {
+        if (!cached_prefix_log_z_valid_) {
+          cached_prefix_log_z_ = ComputeVocabLogZLocked(h0);
+          cached_prefix_log_z_valid_ = true;
+        }
+        log_z = cached_prefix_log_z_;
+      }
       scored_chars.clear();
       scored_chars.reserve(cand_ids.size());
-      for (int32_t tid : cand_ids) {
-        float lp = RawTokenLogitLocked(h0, tid) - log_z;
-        scored_chars.emplace_back(lp, tid);
+      for (size_t ci = 0; ci < cand_ids.size(); ++ci) {
+        const float lp = RawTokenLogitLocked(h0, cand_ids[ci]) - log_z + cand_priors[ci];
+        scored_chars.emplace_back(lp, cand_ids[ci]);
       }
       const size_t keep = std::min(static_cast<size_t>(b_width), scored_chars.size());
       std::partial_sort(
@@ -1717,16 +1837,23 @@ std::vector<BeamCandidateResult> NeuralReranker::BeamDecodeSlotsLocked(
       }
     } else {
       MaterializeBeamLevelLocked(s - 1, prefix_len);
-      const auto& parents = beam_levels_[static_cast<size_t>(s - 1)].nodes;
+      auto& parents = beam_levels_[static_cast<size_t>(s - 1)].nodes;
       transitions.reserve(parents.size() * static_cast<size_t>(b_width));
       for (size_t p = 0; p < parents.size(); ++p) {
         const float* ph = parents[p].hidden.data();
-        const float log_z = cfg_.self_normalized ? 0.0f : ComputeVocabLogZLocked(ph);
+        float log_z = 0.0f;
+        if (!cfg_.self_normalized) {
+          if (!parents[p].log_z_computed) {
+            parents[p].cached_log_z = ComputeVocabLogZLocked(ph);
+            parents[p].log_z_computed = true;
+          }
+          log_z = parents[p].cached_log_z;
+        }
         scored_chars.clear();
         scored_chars.reserve(cand_ids.size());
-        for (int32_t tid : cand_ids) {
-          float lp = RawTokenLogitLocked(ph, tid) - log_z;
-          scored_chars.emplace_back(lp, tid);
+        for (size_t ci = 0; ci < cand_ids.size(); ++ci) {
+          const float lp = RawTokenLogitLocked(ph, cand_ids[ci]) - log_z + cand_priors[ci];
+          scored_chars.emplace_back(lp, cand_ids[ci]);
         }
         const size_t keep = std::min(static_cast<size_t>(b_width), scored_chars.size());
         std::partial_sort(
@@ -1751,6 +1878,9 @@ std::vector<BeamCandidateResult> NeuralReranker::BeamDecodeSlotsLocked(
 
     BeamLevel next_level;
     next_level.slot_chars = slot_char_lists[static_cast<size_t>(s)];
+    if (sp != nullptr) {
+      next_level.slot_priors = *sp;
+    }
     next_level.beam_width = b_width;
     next_level.nodes.reserve(static_cast<size_t>(b_width));
 
@@ -1780,6 +1910,8 @@ std::vector<BeamCandidateResult> NeuralReranker::BeamDecodeSlotsLocked(
       node.cum_score = tr.score;
       node.text = std::move(text);
       node.kv_computed = false;
+      node.log_z_computed = false;
+      node.cached_log_z = 0.0f;
       next_level.nodes.push_back(std::move(node));
       if (static_cast<int>(next_level.nodes.size()) >= b_width) {
         break;
@@ -1794,9 +1926,106 @@ std::vector<BeamCandidateResult> NeuralReranker::BeamDecodeSlotsLocked(
 
   const auto& final_nodes = beam_levels_[static_cast<size_t>(num_slots - 1)].nodes;
   const size_t out_count = std::min(static_cast<size_t>(safe_top_k), final_nodes.size());
+  const double inv_len = 1.0 / static_cast<double>(num_slots);
+
+  if (exact_logz && cfg_.self_normalized) {
+    const size_t rescore_count =
+        std::min(final_nodes.size(), static_cast<size_t>(std::max(safe_top_k, 8)));
+
+    // Collect unique uncached ancestor hidden states across the top-rescore_count final beams.
+    // Level 0..(num_slots-2) ancestors are already materialized during beam expansion.
+    struct PendingNode {
+      int level;   // -1 for prefix hidden
+      int idx;
+    };
+    std::vector<PendingNode> pending;
+    std::vector<const float*> pending_hiddens;
+    pending.reserve(rescore_count * static_cast<size_t>(num_slots));
+    pending_hiddens.reserve(rescore_count * static_cast<size_t>(num_slots));
+
+    if (!cached_prefix_log_z_valid_) {
+      pending.push_back(PendingNode{-1, 0});
+      pending_hiddens.push_back(cached_prefix_hidden_.data());
+    }
+
+    for (size_t b = 0; b < rescore_count; ++b) {
+      int cur_parent = final_nodes[b].parent_idx;
+      for (int lvl = num_slots - 2; lvl >= 0; --lvl) {
+        const BeamNode& anc =
+            beam_levels_[static_cast<size_t>(lvl)].nodes[static_cast<size_t>(cur_parent)];
+        if (!anc.log_z_computed) {
+          bool already_queued = false;
+          for (const auto& pn : pending) {
+            if (pn.level == lvl && pn.idx == cur_parent) {
+              already_queued = true;
+              break;
+            }
+          }
+          if (!already_queued) {
+            pending.push_back(PendingNode{lvl, cur_parent});
+            pending_hiddens.push_back(anc.hidden.data());
+          }
+        }
+        cur_parent = anc.parent_idx;
+      }
+    }
+
+    if (!pending.empty()) {
+      std::vector<float> computed_log_z(pending.size(), 0.0f);
+      ComputeVocabLogZBatchPaddedLocked(
+          pending_hiddens.data(),
+          static_cast<int>(pending.size()),
+          computed_log_z.data());
+      for (size_t i = 0; i < pending.size(); ++i) {
+        if (pending[i].level == -1) {
+          cached_prefix_log_z_ = computed_log_z[i];
+          cached_prefix_log_z_valid_ = true;
+        } else {
+          BeamNode& anc = beam_levels_[static_cast<size_t>(pending[i].level)]
+                              .nodes[static_cast<size_t>(pending[i].idx)];
+          anc.cached_log_z = computed_log_z[i];
+          anc.log_z_computed = true;
+        }
+      }
+    }
+
+    struct RescoredBeam {
+      size_t orig_idx;
+      double exact_mean;
+    };
+    std::vector<RescoredBeam> rescored;
+    rescored.reserve(rescore_count);
+    for (size_t b = 0; b < rescore_count; ++b) {
+      double total_log_z = static_cast<double>(cached_prefix_log_z_);
+      int cur_parent = final_nodes[b].parent_idx;
+      for (int lvl = num_slots - 2; lvl >= 0; --lvl) {
+        const BeamNode& anc =
+            beam_levels_[static_cast<size_t>(lvl)].nodes[static_cast<size_t>(cur_parent)];
+        total_log_z += static_cast<double>(anc.cached_log_z);
+        cur_parent = anc.parent_idx;
+      }
+      rescored.push_back(RescoredBeam{
+          b, (final_nodes[b].cum_score - total_log_z) * inv_len});
+    }
+    std::stable_sort(
+        rescored.begin(),
+        rescored.end(),
+        [](const RescoredBeam& a, const RescoredBeam& b) {
+          return a.exact_mean > b.exact_mean;
+        });
+
+    std::vector<BeamCandidateResult> results;
+    results.reserve(out_count);
+    for (size_t i = 0; i < out_count; ++i) {
+      results.push_back(BeamCandidateResult{
+          final_nodes[rescored[i].orig_idx].text,
+          static_cast<float>(rescored[i].exact_mean)});
+    }
+    return results;
+  }
+
   std::vector<BeamCandidateResult> results;
   results.reserve(out_count);
-  const double inv_len = 1.0 / static_cast<double>(num_slots);
   for (size_t i = 0; i < out_count; ++i) {
     results.push_back(BeamCandidateResult{
         final_nodes[i].text,
@@ -1807,13 +2036,19 @@ std::vector<BeamCandidateResult> NeuralReranker::BeamDecodeSlotsLocked(
 
 std::vector<float> NeuralReranker::ScoreCandidatesLocked(
     const std::string& preceding_context,
-    const std::vector<std::string>& candidates) {
+    const std::vector<std::string>& candidates,
+    bool exact_logz) {
   std::vector<int32_t> prefix_ids = BuildPrefixIdsLocked(preceding_context);
   EnsurePrefixCachedLocked(prefix_ids);
   const int prefix_len = static_cast<int>(prefix_ids.size());
+  const bool use_exact_logz = exact_logz || !cfg_.self_normalized;
 
   std::vector<float> scores(candidates.size(), -1e6f);
   std::vector<int32_t> cand_ids;
+  std::vector<int> pending_steps;
+  std::vector<const float*> pending_hiddens;
+  std::vector<float> computed_log_z;
+
   for (size_t c_idx = 0; c_idx < candidates.size(); ++c_idx) {
     EncodeUtf8ToIds(candidates[c_idx], cand_ids);
     if (cand_ids.empty()) {
@@ -1827,11 +2062,6 @@ std::vector<float> NeuralReranker::ScoreCandidatesLocked(
       cand_ids.resize(static_cast<size_t>(max_cand_len));
     }
 
-    // 1. Score cand_ids[0] from cached prefix's last hidden state
-    double total_lp = static_cast<double>(
-        ScoreTargetTokenLocked(cached_prefix_hidden_.data(), cand_ids[0]));
-
-    // 2. Reuse common prefix KV-cache with previously scored candidate
     const size_t feed_len = cand_ids.size() - 1;  // tokens fed into transformer: cand_ids[0..n-2]
     size_t lcp = 0;
     const size_t max_lcp = std::min(feed_len, active_cand_ids_.size());
@@ -1841,19 +2071,71 @@ std::vector<float> NeuralReranker::ScoreCandidatesLocked(
     if (cand_step_hidden_.size() < feed_len) {
       cand_step_hidden_.resize(feed_len, std::vector<float>(static_cast<size_t>(cfg_.n_embd), 0.0f));
     }
-
-    for (size_t step = 0; step < feed_len; ++step) {
-      if (step >= lcp) {
-        StepTokenLocked(cand_ids[step], prefix_len + static_cast<int>(step),
-                        cand_step_hidden_[step].data());
-      }
-      total_lp += static_cast<double>(
-          ScoreTargetTokenLocked(cand_step_hidden_[step].data(), cand_ids[step + 1]));
+    if (cand_step_log_z_.size() < feed_len) {
+      cand_step_log_z_.resize(feed_len, 0.0f);
+    }
+    if (cand_step_log_z_valid_.size() < feed_len) {
+      cand_step_log_z_valid_.resize(feed_len, 0);
     }
 
-    // Update active candidate prefix cache
-    active_cand_ids_.assign(cand_ids.begin(), cand_ids.begin() + static_cast<ptrdiff_t>(feed_len));
-    scores[c_idx] = static_cast<float>(total_lp / static_cast<double>(cand_ids.size()));
+    for (size_t step = lcp; step < feed_len; ++step) {
+      StepTokenLocked(cand_ids[step], prefix_len + static_cast<int>(step),
+                      cand_step_hidden_[step].data());
+      cand_step_log_z_valid_[step] = 0;
+    }
+
+    if (use_exact_logz) {
+      pending_steps.clear();
+      pending_hiddens.clear();
+      if (!cached_prefix_log_z_valid_) {
+        pending_steps.push_back(-1);
+        pending_hiddens.push_back(cached_prefix_hidden_.data());
+      }
+      for (size_t step = 0; step < feed_len; ++step) {
+        if (!cand_step_log_z_valid_[step]) {
+          pending_steps.push_back(static_cast<int>(step));
+          pending_hiddens.push_back(cand_step_hidden_[step].data());
+        }
+      }
+      if (!pending_steps.empty()) {
+        computed_log_z.resize(pending_steps.size());
+        ComputeVocabLogZBatchPaddedLocked(
+            pending_hiddens.data(),
+            static_cast<int>(pending_steps.size()),
+            computed_log_z.data());
+        for (size_t i = 0; i < pending_steps.size(); ++i) {
+          if (pending_steps[i] == -1) {
+            cached_prefix_log_z_ = computed_log_z[i];
+            cached_prefix_log_z_valid_ = true;
+          } else {
+            const size_t st = static_cast<size_t>(pending_steps[i]);
+            cand_step_log_z_[st] = computed_log_z[i];
+            cand_step_log_z_valid_[st] = 1;
+          }
+        }
+      }
+
+      const int32_t id0 = (cand_ids[0] >= 0 && cand_ids[0] < cfg_.vocab) ? cand_ids[0] : unk_id_;
+      double total_lp = static_cast<double>(
+          RawTokenLogitLocked(cached_prefix_hidden_.data(), id0) - cached_prefix_log_z_);
+      for (size_t step = 0; step < feed_len; ++step) {
+        const int32_t next_id =
+            (cand_ids[step + 1] >= 0 && cand_ids[step + 1] < cfg_.vocab) ? cand_ids[step + 1] : unk_id_;
+        total_lp += static_cast<double>(
+            RawTokenLogitLocked(cand_step_hidden_[step].data(), next_id) - cand_step_log_z_[step]);
+      }
+      active_cand_ids_.assign(cand_ids.begin(), cand_ids.begin() + static_cast<ptrdiff_t>(feed_len));
+      scores[c_idx] = static_cast<float>(total_lp / static_cast<double>(cand_ids.size()));
+    } else {
+      double total_lp = static_cast<double>(
+          ScoreTargetTokenLocked(cached_prefix_hidden_.data(), cand_ids[0]));
+      for (size_t step = 0; step < feed_len; ++step) {
+        total_lp += static_cast<double>(
+            ScoreTargetTokenLocked(cand_step_hidden_[step].data(), cand_ids[step + 1]));
+      }
+      active_cand_ids_.assign(cand_ids.begin(), cand_ids.begin() + static_cast<ptrdiff_t>(feed_len));
+      scores[c_idx] = static_cast<float>(total_lp / static_cast<double>(cand_ids.size()));
+    }
   }
 
   return scores;
