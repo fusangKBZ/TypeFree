@@ -132,21 +132,33 @@ class CuratedLexiconCatalogTest {
     @Test
     fun remoteLexiconCatalog_hasValidVerifiedPresetsAndSmoothThuoclWeightScaling() {
         val presets = RemoteLexiconCatalog.allPresets()
-        assertEquals(14, presets.size)
+        assertEquals(22, presets.size)
         assertEquals(presets.size, presets.map { it.id }.distinct().size)
-        assertEquals(RemoteLexiconCatalog.ID_MOEGIRL, presets.first().id)
+        assertEquals(RemoteLexiconCatalog.ID_LIVE_DAILY_HOTWORDS, presets.first().id)
+        assertTrue(RemoteLexiconCatalog.liveDailyHotwordsPreset().isLiveRolling)
+        assertEquals(2, RemoteLexiconCatalog.liveDailyHotwordsPreset().allSourceParts().size)
+        assertNotNull(RemoteLexiconCatalog.findPreset(RemoteLexiconCatalog.ID_FROST_CORRECTIONS))
+        assertNotNull(RemoteLexiconCatalog.findPreset(RemoteLexiconCatalog.ID_MOEGIRL))
         assertNotNull(RemoteLexiconCatalog.findPreset(RemoteLexiconCatalog.ID_FROST_EXTHOT))
         assertNotNull(RemoteLexiconCatalog.findPreset(RemoteLexiconCatalog.ID_ZHWIKI_WEB_SLANG))
+        assertNotNull(RemoteLexiconCatalog.findPreset(RemoteLexiconCatalog.ID_FROST_INDUSTRY_PRODUCT))
+        assertNotNull(RemoteLexiconCatalog.findPreset(RemoteLexiconCatalog.ID_FROST_PLACES_GEO))
+        assertNotNull(RemoteLexiconCatalog.findPreset(RemoteLexiconCatalog.ID_FROST_NAMES))
+        assertNotNull(RemoteLexiconCatalog.findPreset(RemoteLexiconCatalog.ID_FROST_SHULIHUA))
+        assertNotNull(RemoteLexiconCatalog.findPreset(RemoteLexiconCatalog.ID_FROST_LITERATURE_HISTORY))
+        assertNotNull(RemoteLexiconCatalog.findPreset(RemoteLexiconCatalog.ID_FROST_FOOD))
         assertNotNull(RemoteLexiconCatalog.findPreset(RemoteLexiconCatalog.ID_FROST_GAME))
         assertNotNull(RemoteLexiconCatalog.findPreset(RemoteLexiconCatalog.ID_FROST_SPORT))
         assertNotNull(RemoteLexiconCatalog.findPreset(RemoteLexiconCatalog.ID_THUOCL_CHENGYU))
 
         val shaRegex = Regex("^[0-9a-f]{64}$")
         for (preset in presets) {
-            assertTrue("Preset URL must be HTTPS: ${preset.url}", preset.url.startsWith("https://"))
             assertTrue("Preset ID must be recognized", RemoteLexiconCatalog.isRemotePresetId(preset.id))
-            preset.expectedSha256?.let { sha ->
-                assertTrue("Invalid SHA-256 format for ${preset.id}: $sha", shaRegex.matches(sha))
+            for ((partUrl, partSha) in preset.allSourceParts()) {
+                assertTrue("Preset URL must be HTTPS: $partUrl", partUrl.startsWith("https://"))
+                partSha?.let { sha ->
+                    assertTrue("Invalid SHA-256 format for ${preset.id}: $sha", shaRegex.matches(sha))
+                }
             }
         }
 

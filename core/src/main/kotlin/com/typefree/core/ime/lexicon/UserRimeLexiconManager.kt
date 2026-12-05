@@ -240,7 +240,6 @@ class UserRimeLexiconManager(
                     writer.write("...\n")
 
                     var inHeader = false
-                    var sawHeaderEnd = false
                     var line = reader.readLine()
                     while (line != null) {
                         val trimmed = line.trim()
@@ -248,7 +247,7 @@ class UserRimeLexiconManager(
                             line = reader.readLine()
                             continue
                         }
-                        if (!sawHeaderEnd && trimmed == "---") {
+                        if (!inHeader && trimmed == "---") {
                             inHeader = true
                             line = reader.readLine()
                             continue
@@ -256,7 +255,6 @@ class UserRimeLexiconManager(
                         if (inHeader) {
                             if (trimmed == "...") {
                                 inHeader = false
-                                sawHeaderEnd = true
                             }
                             line = reader.readLine()
                             continue

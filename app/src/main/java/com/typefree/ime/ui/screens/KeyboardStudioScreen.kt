@@ -1167,9 +1167,9 @@ private fun KeyboardDictionaryPane(
                     ) {
                         Text(
                             text = if (hasFullIce && hasExtIce) {
-                                "更新完整雾凇扩展词库 (base + ext + others · ~16 MB)"
+                                "更新完整雾凇扩展词库 (${RimeDataManager.RIME_ICE_RELEASE_TAG} · base + ext + others)"
                             } else {
-                                "下载完整雾凇扩展词库 (base + ext + others · ~16 MB)"
+                                "下载完整雾凇扩展词库 (${RimeDataManager.RIME_ICE_RELEASE_TAG} · base + ext + others)"
                             },
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.sp

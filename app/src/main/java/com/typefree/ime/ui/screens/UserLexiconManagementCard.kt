@@ -62,11 +62,15 @@ import com.typefree.ime.TypeFreeApp
 import com.typefree.ime.data.AppRepository
 import com.typefree.ime.data.LocalContactsReader
 import com.typefree.ime.data.SnippetEntry
+import com.typefree.ime.ime.engine.LiveLexiconSyncResult
 import com.typefree.ime.ime.engine.RimeDeploymentState
 import com.typefree.ime.ui.theme.TypeFreeEmerald
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Unified user extension lexicon & local-only contacts name import card.
@@ -105,9 +109,6 @@ fun UserLexiconManagementCard(
     }
     val enabledCuratedCount = remember(curatedPacks, lexiconById) {
         curatedPacks.count { lexiconById[it.id]?.enabled == true }
-    }
-    val installedRemoteCount = remember(remotePresets, lexiconById) {
-        remotePresets.count { lexiconById.containsKey(it.id) }
     }
     val customImportedLexicons = remember(lexicons) {
         lexicons.filterNot {
@@ -513,7 +514,209 @@ fun UserLexiconManagementCard(
                 }
             }
 
-            // Online Open-Source Community & Domain Lexicons (Moegirl / Rime Frost / THUOCL / ZhWiki)
+            // Daily Live Hotwords Subscription (Rolling master: Zhihu Hot + Internet Slang, ~170 KB)
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+            val liveHotwordsPreset = remember { RemoteLexiconCatalog.liveDailyHotwordsPreset() }
+            val liveHotwordsMounted = lexiconById[liveHotwordsPreset.id]
+            val isLiveHotwordsEnabled = liveHotwordsMounted?.enabled == true
+            val liveSyncTimeLabel = remember(liveHotwordsMounted?.updatedAtMs) {
+                liveHotwordsMounted?.updatedAtMs?.takeIf { it > 0L }?.let { ts ->
+                    SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(ts))
+                }
+            }
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                color = if (isLiveHotwordsEnabled) {
+                    TypeFreeEmerald.copy(alpha = 0.08f)
+                } else {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.24f)
+                },
+                border = BorderStroke(
+                    0.9.dp,
+                    if (isLiveHotwordsEnabled) TypeFreeEmerald.copy(alpha = 0.42f)
+                    else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                )
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = "每日热词实时订阅",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                            ) {
+                                Text(
+                                    text = "日更 · ~170 KB",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        if (liveHotwordsMounted != null) {
+                            Switch(
+                                checked = isLiveHotwordsEnabled,
+                                enabled = !isDeploying && !isBusy,
+                                onCheckedChange = { nextEnabled ->
+                                    scope.launch {
+                                        isBusy = true
+                                        try {
+                                            rimeDataManager.setUserLexiconEnabled(liveHotwordsPreset.id, nextEnabled)
+                                            Toast.makeText(
+                                                context,
+                                                if (nextEnabled) "已启用每日热词实时订阅" else "已暂停每日热词实时订阅",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        } catch (e: Exception) {
+                                            Toast.makeText(context, "切换失败: ${e.message}", Toast.LENGTH_SHORT).show()
+                                        } finally {
+                                            isBusy = false
+                                        }
+                                    }
+                                }
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = if (liveHotwordsMounted != null) {
+                            val tsText = liveSyncTimeLabel?.let { " · 上次同步 $it" }.orEmpty()
+                            "已挂载 ${liveHotwordsMounted.wordCount} 条知乎热榜与网络新梗$tsText（ETag 增量检测，自动防污染清洗）"
+                        } else {
+                            "直连开源白霜每日知乎热榜新词 + 互联网新梗，仅 ~170 KB 秒级同步，并自动限权防污染。"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        lineHeight = 15.sp
+                    )
+
+                    if (liveHotwordsMounted == null) {
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    isBusy = true
+                                    try {
+                                        val res = rimeDataManager.refreshLiveHotwordsLexicon(force = true)
+                                        val desc = when (res) {
+                                            is LiveLexiconSyncResult.Updated -> res.descriptor
+                                            is LiveLexiconSyncResult.AlreadyUpToDate -> res.descriptor
+                                        }
+                                        Toast.makeText(
+                                            context,
+                                            "✓ 已开启每日热词订阅 (${desc.wordCount} 词)",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    } catch (e: Exception) {
+                                        Toast.makeText(
+                                            context,
+                                            "每日热词开启失败: ${e.message ?: "请检查网络"}",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    } finally {
+                                        isBusy = false
+                                    }
+                                }
+                            },
+                            enabled = !isDeploying && !isBusy,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = "一键开启每日热词实时订阅 (~170 KB)",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FilledTonalButton(
+                                onClick = {
+                                    scope.launch {
+                                        isBusy = true
+                                        try {
+                                            when (val res = rimeDataManager.refreshLiveHotwordsLexicon(force = false)) {
+                                                is LiveLexiconSyncResult.AlreadyUpToDate -> {
+                                                    Toast.makeText(
+                                                        context,
+                                                        "✓ 每日热词已是最新 (${res.descriptor.wordCount} 词，无需重编译)",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
+                                                is LiveLexiconSyncResult.Updated -> {
+                                                    Toast.makeText(
+                                                        context,
+                                                        "✓ 已同步最新每日热词 (${res.descriptor.wordCount} 词)",
+                                                        Toast.LENGTH_LONG
+                                                    ).show()
+                                                }
+                                            }
+                                        } catch (e: Exception) {
+                                            Toast.makeText(
+                                                context,
+                                                "检查更新失败: ${e.message ?: "请检查网络"}",
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        } finally {
+                                            isBusy = false
+                                        }
+                                    }
+                                },
+                                enabled = !isDeploying && !isBusy,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = "检查并同步最新热词",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            IconButton(
+                                onClick = { pendingDeleteTarget = liveHotwordsMounted },
+                                enabled = !isDeploying && !isBusy
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Delete,
+                                    contentDescription = "卸载每日热词",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Online Open-Source Community & Domain Lexicons (Corrections / Moegirl / Rime Frost / THUOCL / ZhWiki)
+            val catalogRemotePresets = remember(remotePresets) {
+                remotePresets.filterNot { it.id == RemoteLexiconCatalog.ID_LIVE_DAILY_HOTWORDS }
+            }
+            val installedCatalogRemoteCount = catalogRemotePresets.count { lexiconById.containsKey(it.id) }
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -525,12 +728,12 @@ fun UserLexiconManagementCard(
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = "开源社区与垂直词库在线下载（萌娘 / 白霜 / THUOCL / 维基）",
+                        text = "开源社区与垂直词库在线下载（错音纠错 / 白霜 / 萌娘 / THUOCL / 维基）",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "按需下载万级～数十万级开源词库（萌娘百科热梗、白霜热词/游戏/体育、THUOCL 各领域、维基网络用语与百科），不占安装包体积。",
+                        text = "按需下载错音纠错表、数码品牌、地名/人名、数理化、文史诗词、美食外卖、萌娘百科与维基词库，不占安装包体积。",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         lineHeight = 15.sp
@@ -543,10 +746,10 @@ fun UserLexiconManagementCard(
                     Text(
                         text = if (showRemoteOpenCatalog) {
                             "收起"
-                        } else if (installedRemoteCount > 0) {
-                            "管理 ($installedRemoteCount)"
+                        } else if (installedCatalogRemoteCount > 0) {
+                            "管理 ($installedCatalogRemoteCount)"
                         } else {
-                            "展开 (${remotePresets.size})"
+                            "展开 (${catalogRemotePresets.size})"
                         },
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold
@@ -556,7 +759,7 @@ fun UserLexiconManagementCard(
 
             if (showRemoteOpenCatalog) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (preset in remotePresets) {
+                    for (preset in catalogRemotePresets) {
                         val mounted = lexiconById[preset.id]
                         val isInstalled = mounted != null
                         val isPresetEnabled = mounted?.enabled == true

@@ -46,10 +46,17 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
+import java.io.SequenceInputStream
 import java.lang.ref.SoftReference
 import java.security.MessageDigest
+import java.util.Collections
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipInputStream
+
+sealed interface LiveLexiconSyncResult {
+    data class Updated(val descriptor: UserLexiconDescriptor) : LiveLexiconSyncResult
+    data class AlreadyUpToDate(val descriptor: UserLexiconDescriptor) : LiveLexiconSyncResult
+}
 
 sealed interface RimeDeploymentState {
     data object Idle : RimeDeploymentState
@@ -1778,88 +1785,285 @@ class RimeDataManager(
     }
 
     /**
-     * Downloads a verified open-source lexicon preset (Tsinghua THUOCL / Chinese Wiktionary /
-     * Chinese Wikipedia) via streaming HTTPS, checks optional SHA-256 digest, converts/mounts
-     * it into `rime_ice.dict.yaml`, and triggers a non-blocking hot redeploy.
+     * Downloads a verified open-source lexicon preset (Daily Live Hotwords / Moegirl / Rime Frost /
+     * Tsinghua THUOCL / Chinese Wiktionary / Chinese Wikipedia) via streaming HTTPS.
+     * Supports multi-file presets ([RemoteLexiconPreset.allSourceParts]) with per-part SHA-256
+     * verification and records response ETags for rolling live presets.
      */
-    suspend fun downloadRemoteOpenLexicon(presetId: String): UserLexiconDescriptor = withContext(Dispatchers.IO + NonCancellable) {
+    suspend fun downloadRemoteOpenLexicon(
+        presetId: String,
+        httpClient: OkHttpClient? = null
+    ): UserLexiconDescriptor = withContext(Dispatchers.IO + NonCancellable) {
         val preset = RemoteLexiconCatalog.findPreset(presetId)
             ?: throw IllegalArgumentException("未知开源词库: $presetId")
         val cnDictsDir = File(sharedDir, "cn_dicts").apply { mkdirs() }
-        val tmpFile = File(cnDictsDir, ".${preset.id}.download.tmp")
+        val parts = preset.allSourceParts()
+        val partFiles = ArrayList<File>(parts.size)
+        val newEtags = ArrayList<String>(parts.size)
         try {
             _deploymentState.value = RimeDeploymentState.Deploying(
                 progress = 0.04f,
                 message = "正在连接 GitHub 下载「${preset.displayName}」(${preset.sizeLabel})…"
             )
-            val client = OkHttpClient.Builder()
+            val client = httpClient ?: OkHttpClient.Builder()
                 .connectTimeout(25, TimeUnit.SECONDS)
                 .readTimeout(180, TimeUnit.SECONDS)
                 .followRedirects(true)
                 .build()
-            val req = Request.Builder().url(preset.url).get().build()
-            val digest = MessageDigest.getInstance("SHA-256")
-            var totalBytes = 0L
-            var lastReportMs = 0L
 
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    throw IllegalStateException("HTTP ${resp.code}")
-                }
-                val body = resp.body ?: throw IllegalStateException("空响应体")
-                val expectedLen = preset.expectedBytes.takeIf { it > 0L } ?: body.contentLength()
-                body.byteStream().use { input ->
-                    FileOutputStream(tmpFile).use { output ->
-                        val buf = ByteArray(32 * 1024)
-                        var n = input.read(buf)
-                        while (n > 0) {
-                            output.write(buf, 0, n)
-                            digest.update(buf, 0, n)
-                            totalBytes += n
-                            val now = System.currentTimeMillis()
-                            if (now - lastReportMs >= 200L) {
-                                lastReportMs = now
-                                val frac = if (expectedLen > 0L) {
-                                    (totalBytes.toFloat() / expectedLen.toFloat()).coerceIn(0f, 1f)
-                                } else {
-                                    0.5f
+            var cumulativeBytes = 0L
+            var lastReportMs = 0L
+            parts.forEachIndexed { idx, (partUrl, partExpectedSha) ->
+                val partFile = File(cnDictsDir, ".${preset.id}.part$idx.download.tmp")
+                partFiles.add(partFile)
+                val req = Request.Builder().url(partUrl).get().build()
+                val digest = MessageDigest.getInstance("SHA-256")
+                var partBytes = 0L
+
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        throw IllegalStateException("HTTP ${resp.code}")
+                    }
+                    newEtags.add(resp.header("ETag").orEmpty().trim())
+                    val body = resp.body ?: throw IllegalStateException("空响应体")
+                    val expectedLen = preset.expectedBytes.takeIf { it > 0L } ?: body.contentLength()
+                    body.byteStream().use { input ->
+                        FileOutputStream(partFile).use { output ->
+                            val buf = ByteArray(32 * 1024)
+                            var n = input.read(buf)
+                            while (n > 0) {
+                                output.write(buf, 0, n)
+                                digest.update(buf, 0, n)
+                                partBytes += n
+                                cumulativeBytes += n
+                                val now = System.currentTimeMillis()
+                                if (now - lastReportMs >= 200L) {
+                                    lastReportMs = now
+                                    val frac = if (expectedLen > 0L) {
+                                        (cumulativeBytes.toFloat() / expectedLen.toFloat()).coerceIn(0f, 1f)
+                                    } else {
+                                        ((idx + 0.5f) / parts.size.toFloat()).coerceIn(0.1f, 0.9f)
+                                    }
+                                    val pct = (frac * 100).toInt()
+                                    _deploymentState.value = RimeDeploymentState.Deploying(
+                                        progress = 0.05f + 0.62f * frac,
+                                        message = "正在下载「${preset.displayName}」($pct%)…"
+                                    )
                                 }
-                                val pct = (frac * 100).toInt()
-                                _deploymentState.value = RimeDeploymentState.Deploying(
-                                    progress = 0.05f + 0.62f * frac,
-                                    message = "正在下载「${preset.displayName}」($pct%)…"
-                                )
+                                n = input.read(buf)
                             }
-                            n = input.read(buf)
                         }
                     }
                 }
-            }
-            if (totalBytes <= 0L) {
-                throw IllegalStateException("下载内容为空")
-            }
-            val expectedSha = preset.expectedSha256?.trim()?.lowercase()
-            if (!expectedSha.isNullOrEmpty()) {
-                val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
-                if (actualSha != expectedSha) {
-                    throw SecurityException("SHA-256 校验未通过，已中止挂载")
+                if (partBytes <= 0L) {
+                    throw IllegalStateException("下载内容为空")
+                }
+                val expectedSha = partExpectedSha?.trim()?.lowercase()
+                if (!expectedSha.isNullOrEmpty()) {
+                    val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+                    if (actualSha != expectedSha) {
+                        throw SecurityException("SHA-256 校验未通过，已中止挂载")
+                    }
                 }
             }
 
-            FileInputStream(tmpFile).use { fileStream ->
-                installRemoteOpenLexiconFromStreamSync(preset, fileStream)
+            val descriptor = openSequentialFiles(partFiles).use { mergedStream ->
+                installRemoteOpenLexiconFromStreamSync(preset, mergedStream)
             }
+            if (preset.isLiveRolling) {
+                writeRemoteLexiconEtags(preset.id, newEtags)
+            }
+            descriptor
         } catch (e: Exception) {
             _deploymentState.value = RimeDeploymentState.Error(
                 "开源词库下载失败: ${e.message ?: "请检查网络"}"
             )
             throw e
         } finally {
-            runCatching { tmpFile.delete() }
+            partFiles.forEach { f -> runCatching { f.delete() } }
         }
     }
 
-    suspend fun removeRemoteOpenLexicon(presetId: String): Boolean = deleteUserLexicon(presetId)
+    /**
+     * Checks and incrementally updates a rolling live lexicon preset (defaulting to daily hotwords)
+     * using HTTP `ETag` / `If-None-Match` conditional requests. When upstream has no new commits
+     * (all parts return `304 Not Modified`), returns [LiveLexiconSyncResult.AlreadyUpToDate]
+     * immediately without recompiling Rime dictionaries.
+     */
+    suspend fun refreshLiveHotwordsLexicon(
+        force: Boolean = false,
+        httpClient: OkHttpClient? = null
+    ): LiveLexiconSyncResult = refreshLiveRemoteLexicon(
+        presetId = RemoteLexiconCatalog.ID_LIVE_DAILY_HOTWORDS,
+        force = force,
+        httpClient = httpClient
+    )
+
+    suspend fun refreshLiveRemoteLexicon(
+        presetId: String,
+        force: Boolean = false,
+        httpClient: OkHttpClient? = null
+    ): LiveLexiconSyncResult = withContext(Dispatchers.IO + NonCancellable) {
+        val preset = RemoteLexiconCatalog.findPreset(presetId)
+            ?: throw IllegalArgumentException("未知开源词库: $presetId")
+        val existing = getUserLexiconManager().findLexicon(preset.id)
+        val savedEtags = readRemoteLexiconEtags(preset.id)
+        val parts = preset.allSourceParts()
+
+        if (force || existing == null || savedEtags.size != parts.size || savedEtags.any { it.isBlank() }) {
+            val desc = downloadRemoteOpenLexicon(preset.id, httpClient = httpClient)
+            return@withContext LiveLexiconSyncResult.Updated(desc)
+        }
+
+        val cnDictsDir = File(sharedDir, "cn_dicts").apply { mkdirs() }
+        val client = httpClient ?: OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .build()
+
+        val downloadedPartFiles = arrayOfNulls<File>(parts.size)
+        val latestEtags = savedEtags.toMutableList()
+        var anyModified = false
+
+        try {
+            _deploymentState.value = RimeDeploymentState.Deploying(
+                progress = 0.12f,
+                message = "正在检查「${preset.displayName}」上游更新…"
+            )
+            parts.forEachIndexed { idx, (partUrl, partExpectedSha) ->
+                val req = Request.Builder()
+                    .url(partUrl)
+                    .header("If-None-Match", savedEtags[idx])
+                    .get()
+                    .build()
+                client.newCall(req).execute().use { resp ->
+                    when {
+                        resp.code == 304 -> Unit
+                        resp.isSuccessful -> {
+                            anyModified = true
+                            latestEtags[idx] = resp.header("ETag").orEmpty().trim()
+                            val partFile = File(cnDictsDir, ".${preset.id}.live$idx.tmp")
+                            downloadedPartFiles[idx] = partFile
+                            val body = resp.body ?: throw IllegalStateException("空响应体")
+                            val digest = MessageDigest.getInstance("SHA-256")
+                            var bytes = 0L
+                            body.byteStream().use { input ->
+                                FileOutputStream(partFile).use { output ->
+                                    val buf = ByteArray(32 * 1024)
+                                    var n = input.read(buf)
+                                    while (n > 0) {
+                                        output.write(buf, 0, n)
+                                        digest.update(buf, 0, n)
+                                        bytes += n
+                                        n = input.read(buf)
+                                    }
+                                }
+                            }
+                            if (bytes <= 0L) throw IllegalStateException("下载内容为空")
+                            val expectedSha = partExpectedSha?.trim()?.lowercase()
+                            if (!expectedSha.isNullOrEmpty()) {
+                                val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+                                if (actualSha != expectedSha) {
+                                    throw SecurityException("SHA-256 校验未通过，已中止挂载")
+                                }
+                            }
+                        }
+                        else -> throw IllegalStateException("HTTP ${resp.code}")
+                    }
+                }
+            }
+
+            if (!anyModified) {
+                val ready = buildReadyState(wordCount = rimeBridge.wordCount, deployDurationMs = 1L)
+                _deploymentState.value = ready
+                return@withContext LiveLexiconSyncResult.AlreadyUpToDate(existing)
+            }
+
+            // At least one part changed: fetch any remaining 304-skipped parts so we compile a complete table
+            parts.forEachIndexed { idx, (partUrl, partExpectedSha) ->
+                if (downloadedPartFiles[idx] != null) return@forEachIndexed
+                val partFile = File(cnDictsDir, ".${preset.id}.live$idx.tmp")
+                downloadedPartFiles[idx] = partFile
+                val req = Request.Builder().url(partUrl).get().build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
+                    latestEtags[idx] = resp.header("ETag").orEmpty().trim()
+                    val body = resp.body ?: throw IllegalStateException("空响应体")
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    var bytes = 0L
+                    body.byteStream().use { input ->
+                        FileOutputStream(partFile).use { output ->
+                            val buf = ByteArray(32 * 1024)
+                            var n = input.read(buf)
+                            while (n > 0) {
+                                output.write(buf, 0, n)
+                                digest.update(buf, 0, n)
+                                bytes += n
+                                n = input.read(buf)
+                            }
+                        }
+                    }
+                    if (bytes <= 0L) throw IllegalStateException("下载内容为空")
+                    val expectedSha = partExpectedSha?.trim()?.lowercase()
+                    if (!expectedSha.isNullOrEmpty()) {
+                        val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+                        if (actualSha != expectedSha) {
+                            throw SecurityException("SHA-256 校验未通过，已中止挂载")
+                        }
+                    }
+                }
+            }
+
+            val orderedFiles = downloadedPartFiles.filterNotNull()
+            val descriptor = openSequentialFiles(orderedFiles).use { mergedStream ->
+                installRemoteOpenLexiconFromStreamSync(preset, mergedStream)
+            }
+            writeRemoteLexiconEtags(preset.id, latestEtags)
+            LiveLexiconSyncResult.Updated(descriptor)
+        } catch (e: Exception) {
+            _deploymentState.value = RimeDeploymentState.Error(
+                "热词更新失败: ${e.message ?: "请检查网络"}"
+            )
+            throw e
+        } finally {
+            downloadedPartFiles.forEach { f -> if (f != null) runCatching { f.delete() } }
+        }
+    }
+
+    private fun openSequentialFiles(files: List<File>): InputStream {
+        require(files.isNotEmpty()) { "词库源列表为空" }
+        if (files.size == 1) return FileInputStream(files.first())
+        val streams = ArrayList<InputStream>(files.size * 2)
+        files.forEachIndexed { idx, f ->
+            if (idx > 0) streams.add(java.io.ByteArrayInputStream(byteArrayOf('\n'.code.toByte())))
+            streams.add(FileInputStream(f))
+        }
+        return SequenceInputStream(Collections.enumeration(streams))
+    }
+
+    private fun remoteLexiconEtagFile(presetId: String): File =
+        File(File(sharedDir, "cn_dicts"), ".etag_$presetId.txt")
+
+    private fun readRemoteLexiconEtags(presetId: String): List<String> {
+        val file = remoteLexiconEtagFile(presetId)
+        if (!file.isFile) return emptyList()
+        return runCatching { file.readLines(Charsets.UTF_8).map { it.trim() } }.getOrDefault(emptyList())
+    }
+
+    private fun writeRemoteLexiconEtags(presetId: String, etags: List<String>) {
+        if (etags.isEmpty() || etags.all { it.isBlank() }) return
+        runCatching {
+            val file = remoteLexiconEtagFile(presetId)
+            file.parentFile?.mkdirs()
+            file.writeText(etags.joinToString("\n"), Charsets.UTF_8)
+        }
+    }
+
+    suspend fun removeRemoteOpenLexicon(presetId: String): Boolean {
+        runCatching { remoteLexiconEtagFile(presetId).delete() }
+        return deleteUserLexicon(presetId)
+    }
 
     private fun redeployRimeIceAfterUserLexiconChangeSync(statusLabel: String): RimeDeploymentState = synchronized(deployLock) {
         val t0 = System.currentTimeMillis()
@@ -2290,7 +2494,7 @@ class RimeDataManager(
         const val CUSTOM_SCHEMA_META_FILENAME = ".custom_schema_name"
         const val CUSTOM_SCHEMA_ID_FILENAME = ".custom_schema_id"
         const val BUILTIN_ASSETS_VERSION_FILENAME = ".builtin_assets_version"
-        const val BUILTIN_ASSETS_VERSION = "3.9.1-flypy14-mixed-packs"
+        const val BUILTIN_ASSETS_VERSION = "3.9.2-rime-ice-20261204"
 
         val OPENCC_ASSET_FILES = listOf(
             "opencc/s2tw.json",
@@ -2353,27 +2557,27 @@ class RimeDataManager(
         )
 
         /**
-         * Pinned upstream `iDvel/rime-ice` release (`2026.06.30`, commit `6810e8916d160498620a16fef2135956fecbd485`)
+         * Pinned upstream `iDvel/rime-ice` baseline (`2026.12.04`, commit `88bf44d41b4f33ed2578b896e9d9606b572f7592`)
          * and exact SHA-256 digests for `cn_dicts/{base,ext,others,tencent}.dict.yaml`.
          */
-        const val RIME_ICE_RELEASE_TAG = "2026.06.30"
-        const val RIME_ICE_RELEASE_COMMIT = "6810e8916d160498620a16fef2135956fecbd485"
+        const val RIME_ICE_RELEASE_TAG = "2026.12.04"
+        const val RIME_ICE_RELEASE_COMMIT = "88bf44d41b4f33ed2578b896e9d9606b572f7592"
         const val RIME_ICE_BASE_DICT_URL =
             "https://raw.githubusercontent.com/iDvel/rime-ice/$RIME_ICE_RELEASE_COMMIT/cn_dicts/base.dict.yaml"
         const val RIME_ICE_BASE_DICT_SHA256 =
-            "5a10ef44d5939071c026d954e181c5ebea2b96468da84da391966866d12cbe9f"
+            "c1f07daa4680a437a04169211e4a80b19923fd61cff322753d3ee98a7e1bffc8"
         const val RIME_ICE_EXT_DICT_URL =
             "https://raw.githubusercontent.com/iDvel/rime-ice/$RIME_ICE_RELEASE_COMMIT/cn_dicts/ext.dict.yaml"
         const val RIME_ICE_EXT_DICT_SHA256 =
-            "436a551937c496c5d6a46e95f8858d239d226a2204c2d64c8beefbff744f6bdd"
+            "f713d82f5a3c38bf955fef631353c6bd08c3e1ae6674d7db0c4f286480d760a1"
         const val RIME_ICE_OTHERS_DICT_URL =
             "https://raw.githubusercontent.com/iDvel/rime-ice/$RIME_ICE_RELEASE_COMMIT/cn_dicts/others.dict.yaml"
         const val RIME_ICE_OTHERS_DICT_SHA256 =
-            "6a6b1a77d94c7cdf9203cf426e67f350215d2d73259fe3769c97d2a18f521c28"
+            "c7475d773e619f61b88d47fa8ec789aba02aa0d1c98edaed309e53487b048b32"
         const val RIME_ICE_TENCENT_DICT_URL =
             "https://raw.githubusercontent.com/iDvel/rime-ice/$RIME_ICE_RELEASE_COMMIT/cn_dicts/tencent.dict.yaml"
         const val RIME_ICE_TENCENT_DICT_SHA256 =
-            "a57c5d1bdd0f4803cc2747b06447992eb8aa0f7f868404b78a0953f08cc0a7c2"
+            "af31db5df83239e50ee6da015ab5801953be544117fcf7419988ca315f55102b"
 
         /**
          * Open-source `librime-octagram` language models for Chinese sentence prediction & disambiguation.
