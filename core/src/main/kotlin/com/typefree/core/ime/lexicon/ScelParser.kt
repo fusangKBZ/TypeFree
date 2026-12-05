@@ -19,11 +19,12 @@ data class ScelParseResult(
  */
 object ScelParser {
     private const val PY_TABLE_OFFSET = 0x1540
-    private const val WORD_TABLE_OFFSET = 0x2628
+    private const val LEGACY_WORD_TABLE_OFFSET = 0x2628
+    private const val MAX_PY_TABLE_ENTRIES = 2048
     private const val MAX_SCEL_BYTES = 32 * 1024 * 1024
 
     fun isScelHeader(bytes: ByteArray): Boolean {
-        if (bytes.size < WORD_TABLE_OFFSET) return false
+        if (bytes.size < LEGACY_WORD_TABLE_OFFSET) return false
         return bytes[0] == 0x40.toByte() &&
             bytes[1] == 0x15.toByte() &&
             bytes[2] == 0x00.toByte() &&
@@ -48,33 +49,43 @@ object ScelParser {
 
         val pyTable = HashMap<Int, String>(512)
         var pos = PY_TABLE_OFFSET
-        if (pos + 4 <= bytes.size &&
-            bytes[pos] == 0x9D.toByte() &&
-            bytes[pos + 1] == 0x01.toByte() &&
-            bytes[pos + 2] == 0x00.toByte() &&
-            bytes[pos + 3] == 0x00.toByte()
-        ) {
+        val declaredPyCount = if (pos + 4 <= bytes.size) readU32Le(bytes, pos) else 0
+        if (declaredPyCount in 1..MAX_PY_TABLE_ENTRIES) {
             pos += 4
         }
 
-        while (pos + 4 <= WORD_TABLE_OFFSET && pos + 4 <= bytes.size) {
+        val pyLimit = if (declaredPyCount in 1..MAX_PY_TABLE_ENTRIES) {
+            declaredPyCount
+        } else {
+            MAX_PY_TABLE_ENTRIES
+        }
+        var pyEntriesRead = 0
+        while (pyEntriesRead < pyLimit && pos + 4 <= bytes.size) {
             val pyIdx = readU16Le(bytes, pos)
             val pyLen = readU16Le(bytes, pos + 2)
-            pos += 4
-            if (pyLen <= 0 || pos + pyLen > WORD_TABLE_OFFSET || pos + pyLen > bytes.size) {
+            if (pyLen <= 0 || pyLen > 64 || pos + 4 + pyLen > bytes.size) {
                 break
             }
+            pos += 4
             val rawPy = readUtf16LeString(bytes, pos, pyLen)
             pos += pyLen
             val normalized = LocalHanziPinyinConverter.normalizeSyllable(rawPy)
             if (normalized != null) {
                 pyTable[pyIdx] = normalized
             }
+            pyEntriesRead++
         }
 
         val dedup = LinkedHashMap<Pair<String, String>, Int>()
         var skipped = 0
-        pos = WORD_TABLE_OFFSET
+        // Real Sogou vD (413 entries -> 0x2628) and vE (439 entries -> 0x26C4) place the word
+        // table immediately after the declared pinyin entries; keep LEGACY_WORD_TABLE_OFFSET as
+        // a floor for zero-padded legacy/synthetic fixtures.
+        pos = if (declaredPyCount in 1..MAX_PY_TABLE_ENTRIES && pyEntriesRead == declaredPyCount) {
+            pos
+        } else {
+            maxOf(pos, LEGACY_WORD_TABLE_OFFSET)
+        }
 
         while (pos + 4 <= bytes.size) {
             val sameCount = readU16Le(bytes, pos)
@@ -163,6 +174,14 @@ object ScelParser {
         val lo = bytes[offset].toInt() and 0xFF
         val hi = bytes[offset + 1].toInt() and 0xFF
         return lo or (hi shl 8)
+    }
+
+    private fun readU32Le(bytes: ByteArray, offset: Int): Int {
+        val b0 = bytes[offset].toInt() and 0xFF
+        val b1 = bytes[offset + 1].toInt() and 0xFF
+        val b2 = bytes[offset + 2].toInt() and 0xFF
+        val b3 = bytes[offset + 3].toInt() and 0xFF
+        return b0 or (b1 shl 8) or (b2 shl 16) or (b3 shl 24)
     }
 
     private fun readUtf16LeString(bytes: ByteArray, offset: Int, maxByteLen: Int): String {

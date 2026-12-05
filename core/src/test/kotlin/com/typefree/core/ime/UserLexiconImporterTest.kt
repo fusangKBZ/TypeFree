@@ -191,6 +191,39 @@ class UserLexiconImporterTest {
     }
 
     @Test
+    fun parseModernV5Scel_with439PinyinEntriesAnd0x26C4WordOffset_extractsHotwords() {
+        val pyEntries = ArrayList<Pair<Int, String>>(439)
+        val seed = listOf("wen", "ji", "er", "li", "na", "hou", "hui", "you", "qi")
+        for (i in 0 until 413) {
+            pyEntries.add(i to (seed.getOrNull(i) ?: "bang"))
+        }
+        for (i in 0 until 26) {
+            pyEntries.add((413 + i) to ('A' + i).toString())
+        }
+        val bytes = buildModernV5Scel(
+            title = "网络流行新词【官方推荐】",
+            pinyinTable = pyEntries,
+            groups = listOf(
+                Triple(listOf(0, 1, 2), "文吉儿", 5703),
+                Triple(listOf(3, 4), "厉娜", 2775),
+                Triple(listOf(5, 6, 7, 8), "后会友期", 4129)
+            )
+        )
+        assertTrue(ScelParser.isScelHeader(bytes))
+
+        val parsed = ScelParser.parse(bytes)
+        assertEquals("网络流行新词【官方推荐】", parsed.title)
+        assertEquals(3, parsed.entries.size)
+        val byWord = parsed.entries.associateBy { it.word }
+        assertEquals("wen ji er", byWord["文吉儿"]?.pinyin)
+        assertEquals(5703, byWord["文吉儿"]?.weight)
+        assertEquals("li na", byWord["厉娜"]?.pinyin)
+        assertEquals(2775, byWord["厉娜"]?.weight)
+        assertEquals("hou hui you qi", byWord["后会友期"]?.pinyin)
+        assertEquals(4129, byWord["后会友期"]?.weight)
+    }
+
+    @Test
     fun parsePlainTextAndRimeDictYaml_handlesAutoAnnotationAndExplicitPinyin() {
         val converter = buildSampleConverter()
 
@@ -319,6 +352,45 @@ class UserLexiconImporterTest {
             writeU16LeToStream(out, 12) // extLen
             writeU16LeToStream(out, weight)
             out.write(ByteArray(10))
+        }
+        return out.toByteArray()
+    }
+
+    private fun buildModernV5Scel(
+        title: String,
+        pinyinTable: List<Pair<Int, String>>,
+        groups: List<Triple<List<Int>, String, Int>>
+    ): ByteArray {
+        val out = ByteArrayOutputStream()
+        val header = ByteArray(0x1540)
+        byteArrayOf(0x40, 0x15, 0x00, 0x00, 0x45, 0x43, 0x53, 0x01, 0x01, 0x00, 0x00, 0x00).copyInto(header, 0)
+        title.toByteArray(StandardCharsets.UTF_16LE).copyInto(header, 0x130)
+        out.write(header)
+
+        // Dynamic uint32_le pinyin count at 0x1540 (e.g. 439 = 0x01B7 for modern Sogou vE)
+        val count = pinyinTable.size
+        out.write(count and 0xFF)
+        out.write((count ushr 8) and 0xFF)
+        out.write((count ushr 16) and 0xFF)
+        out.write((count ushr 24) and 0xFF)
+        for ((idx, py) in pinyinTable) {
+            val pyBytes = py.toByteArray(StandardCharsets.UTF_16LE)
+            writeU16LeToStream(out, idx)
+            writeU16LeToStream(out, pyBytes.size)
+            out.write(pyBytes)
+        }
+        assertTrue("Modern 439-entry table must extend past legacy 0x2628", out.size() > 0x2628)
+
+        for ((pyIndices, word, weight) in groups) {
+            writeU16LeToStream(out, 1)
+            writeU16LeToStream(out, pyIndices.size * 2)
+            for (i in pyIndices) writeU16LeToStream(out, i)
+            val wordBytes = word.toByteArray(StandardCharsets.UTF_16LE)
+            writeU16LeToStream(out, wordBytes.size)
+            out.write(wordBytes)
+            writeU16LeToStream(out, 10)
+            writeU16LeToStream(out, weight)
+            out.write(ByteArray(8))
         }
         return out.toByteArray()
     }

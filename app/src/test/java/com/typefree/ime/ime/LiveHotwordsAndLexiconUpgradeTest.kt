@@ -72,18 +72,26 @@ class LiveHotwordsAndLexiconUpgradeTest {
         System.arraycopy(titleBytes, 0, header, 0x130, minOf(titleBytes.size, 0x200))
         out.write(header)
 
-        // Pinyin table at 0x1540
-        out.write(byteArrayOf(0x9D.toByte(), 0x01, 0x00, 0x00))
-        for ((idx, py) in pinyinTable) {
+        // Emit a realistic modern Sogou vE 439-entry pinyin table (413 syllables + 26 A..Z)
+        // whose word table begins after legacy 0x2628 (matching live Sogou #4 .scel layout).
+        val fullPinyin = ArrayList<Pair<Int, String>>(439)
+        val byIdx = pinyinTable.toMap()
+        for (i in 0 until 413) {
+            fullPinyin.add(i to (byIdx[i] ?: "bang"))
+        }
+        for (i in 0 until 26) {
+            fullPinyin.add((413 + i) to ('A' + i).toString())
+        }
+        out.write(byteArrayOf(0xB7.toByte(), 0x01, 0x00, 0x00))
+        for ((idx, py) in fullPinyin) {
             val pyBytes = py.toByteArray(Charsets.UTF_16LE)
             writeLe16(idx)
             writeLe16(pyBytes.size)
             out.write(pyBytes)
         }
-        val padLen = 0x2628 - out.size()
-        if (padLen > 0) out.write(ByteArray(padLen))
+        assertTrue("Modern Sogou vE pinyin table must extend past 0x2628", out.size() > 0x2628)
 
-        // Word groups at 0x2628
+        // Word groups immediately following the 439-entry pinyin table
         for ((pyIndices, word, freq) in groups) {
             writeLe16(1) // sameCount
             writeLe16(pyIndices.size * 2)
@@ -297,6 +305,102 @@ class LiveHotwordsAndLexiconUpgradeTest {
             val content = File(sharedDir, desc.relativeFilePath).readText(Charsets.UTF_8)
             assertTrue(content.contains("文吉儿\twen ji er\t"))
             assertTrue(content.contains("后会友期\thou hui you qi\t"))
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun liveDailyHotwords_legacySha256FingerprintTriggersAutoMigrationToScelV2() {
+        val octetStream = "application/octet-stream".toMediaType()
+        val textPlain = "text/plain; charset=utf-8".toMediaType()
+        val sogouScel = buildSyntheticScel(
+            title = "网络流行新词",
+            pinyinTable = listOf(0 to "wen", 1 to "ji", 2 to "er", 3 to "li", 4 to "na"),
+            groups = listOf(
+                Triple(listOf(0, 1, 2), "文吉儿", 5703),
+                Triple(listOf(3, 4), "厉娜", 2775)
+            )
+        )
+        val othersBody = "---\nname: others\n...\n电子榨菜\tdian zi zha cai\t200\n"
+        val exthotBody = "---\nname: exthot\n...\n霸王茶姬\tba wang cha ji\t300\n"
+
+        val mockClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val path = req.url.encodedPath
+                when {
+                    path.contains("download_cell.php") -> Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body(sogouScel.toResponseBody(octetStream))
+                        .build()
+                    path.endsWith("/others.dict.yaml") -> {
+                        if (req.header("If-None-Match") == "\"others-v1\"") {
+                            Response.Builder().request(req).protocol(Protocol.HTTP_1_1)
+                                .code(304).message("Not Modified").body(ByteArray(0).toResponseBody(textPlain)).build()
+                        } else {
+                            Response.Builder().request(req).protocol(Protocol.HTTP_1_1)
+                                .code(200).message("OK").header("ETag", "\"others-v1\"")
+                                .body(othersBody.toByteArray(Charsets.UTF_8).toResponseBody(textPlain)).build()
+                        }
+                    }
+                    else -> {
+                        if (req.header("If-None-Match") == "\"exthot-v1\"") {
+                            Response.Builder().request(req).protocol(Protocol.HTTP_1_1)
+                                .code(304).message("Not Modified").body(ByteArray(0).toResponseBody(textPlain)).build()
+                        } else {
+                            Response.Builder().request(req).protocol(Protocol.HTTP_1_1)
+                                .code(200).message("OK").header("ETag", "\"exthot-v1\"")
+                                .body(exthotBody.toByteArray(Charsets.UTF_8).toResponseBody(textPlain)).build()
+                        }
+                    }
+                }
+            }
+            .build()
+
+        val tempRoot = Files.createTempDirectory("typefree_scel_v2_migrate_").toFile()
+        try {
+            val sharedDir = File(tempRoot, "shared").apply { mkdirs() }
+            val userDir = File(tempRoot, "user").apply { mkdirs() }
+            val client = CountingRimeClient()
+            val manager = RimeDataManager(sharedDir, userDir, client)
+
+            // Initial sync writes scel-v2:sha256:<hex>
+            val initial = runBlocking { manager.refreshLiveHotwordsLexicon(force = true, httpClient = mockClient) }
+            assertTrue(initial is LiveLexiconSyncResult.Updated)
+            val etagFile = File(File(sharedDir, "cn_dicts"), ".etag_${RemoteLexiconCatalog.ID_LIVE_DAILY_HOTWORDS}.txt")
+            val v2Lines = etagFile.readLines(Charsets.UTF_8)
+            assertTrue("Expected scel-v2 fingerprint, got ${v2Lines.firstOrNull()}", v2Lines[0].startsWith("scel-v2:sha256:"))
+
+            // Simulate a Stage 6 device that cached legacy `sha256:<same_hex>` without `scel-v2:` prefix
+            val legacyLines = listOf(v2Lines[0].removePrefix("scel-v2:")) + v2Lines.drop(1)
+            etagFile.writeText(legacyLines.joinToString("\n"), Charsets.UTF_8)
+
+            // Even within 1 minute of last sync, refreshLiveHotwordsIfStale must detect legacy fingerprint and re-parse!
+            val migrated = runBlocking {
+                manager.refreshLiveHotwordsIfStale(
+                    nowMillis = System.currentTimeMillis() + 60_000L,
+                    httpClient = mockClient
+                )
+            }
+            assertTrue("Legacy sha256 fingerprint must trigger automatic re-parse", migrated is LiveLexiconSyncResult.Updated)
+            assertEquals(2, client.deployCalls.get())
+            assertTrue(etagFile.readLines(Charsets.UTF_8)[0].startsWith("scel-v2:sha256:"))
+
+            // Subsequent check within 24h returns null (no-op) and manual check returns AlreadyUpToDate
+            val skipped = runBlocking {
+                manager.refreshLiveHotwordsIfStale(
+                    nowMillis = System.currentTimeMillis() + 60_000L,
+                    httpClient = mockClient
+                )
+            }
+            assertEquals(null, skipped)
+            val upToDate = runBlocking { manager.refreshLiveHotwordsLexicon(force = false, httpClient = mockClient) }
+            assertTrue(upToDate is LiveLexiconSyncResult.AlreadyUpToDate)
+            assertEquals(2, client.deployCalls.get())
         } finally {
             tempRoot.deleteRecursively()
         }

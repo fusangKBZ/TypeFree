@@ -2256,6 +2256,14 @@ class RimeDataManager(
 
     private fun convertScelBytesToRimeYamlStream(bytes: ByteArray): InputStream {
         val parsed = ScelParser.parse(bytes)
+        if (parsed.entries.isEmpty()) {
+            runCatching {
+                android.util.Log.w(
+                    "TypeFreeRime",
+                    "ScelParser returned 0 entries (bytes=${bytes.size}, skipped=${parsed.skippedCount})"
+                )
+            }
+        }
         val sb = StringBuilder(parsed.entries.size * 28)
         for (entry in parsed.entries) {
             sb.append(entry.word)
@@ -2288,9 +2296,26 @@ class RimeDataManager(
         else SequenceInputStream(Collections.enumeration(streams))
     }
 
-    private fun formatPartFingerprint(etag: String?, sha256Hex: String): String {
+    private fun formatPartFingerprint(
+        format: RemoteLexiconFormat,
+        etag: String?,
+        sha256Hex: String
+    ): String {
         val cleanEtag = etag?.trim().orEmpty()
-        return if (cleanEtag.isNotEmpty()) "etag:$cleanEtag" else "sha256:$sha256Hex"
+        val base = if (cleanEtag.isNotEmpty()) "etag:$cleanEtag" else "sha256:$sha256Hex"
+        return if (format == RemoteLexiconFormat.SOGOU_SCEL) "$SCEL_FINGERPRINT_PREFIX$base" else base
+    }
+
+    private fun hasLegacyScelFingerprint(
+        preset: RemoteLexiconPreset,
+        savedFingerprints: List<String>
+    ): Boolean {
+        val parts = preset.allTypedSourceParts()
+        if (savedFingerprints.size != parts.size) return true
+        return parts.indices.any { idx ->
+            parts[idx].format == RemoteLexiconFormat.SOGOU_SCEL &&
+                !savedFingerprints[idx].startsWith(SCEL_FINGERPRINT_PREFIX)
+        }
     }
 
     /**
@@ -2381,7 +2406,7 @@ class RimeDataManager(
                     if (!expectedSha.isNullOrEmpty() && actualSha != expectedSha) {
                         throw SecurityException("SHA-256 校验未通过，已中止挂载")
                     }
-                    newFingerprints[idx] = formatPartFingerprint(responseEtag, actualSha)
+                    newFingerprints[idx] = formatPartFingerprint(part.format, responseEtag, actualSha)
                     typedFiles.add(partFile to part.format)
                 } catch (e: Exception) {
                     if (!preset.isLiveRolling || e is SecurityException) {
@@ -2439,8 +2464,11 @@ class RimeDataManager(
         val presetId = RemoteLexiconCatalog.ID_LIVE_DAILY_HOTWORDS
         val existing = getUserLexiconManager().findLexicon(presetId) ?: return null
         if (!existing.enabled) return null
+        val preset = RemoteLexiconCatalog.findPreset(presetId) ?: return null
+        val savedFingerprints = readRemoteLexiconEtags(presetId)
+        val needsParserMigration = hasLegacyScelFingerprint(preset, savedFingerprints)
         val lastCheck = maxOf(readLiveLexiconLastCheckMs(presetId), existing.updatedAtMs)
-        if (lastCheck > 0L && (nowMillis - lastCheck) < maxAgeMillis) {
+        if (!needsParserMigration && lastCheck > 0L && (nowMillis - lastCheck) < maxAgeMillis) {
             return null
         }
         return refreshLiveHotwordsLexicon(force = false, httpClient = httpClient)
@@ -2482,15 +2510,18 @@ class RimeDataManager(
             )
             parts.forEachIndexed { idx, part ->
                 val savedFp = savedFingerprints[idx]
-                val savedEtag = when {
-                    savedFp.startsWith("etag:") -> savedFp.removePrefix("etag:").trim()
-                    savedFp.startsWith("sha256:") -> ""
-                    else -> savedFp.trim()
-                }
-                val savedSha = if (savedFp.startsWith("sha256:")) {
-                    savedFp.removePrefix("sha256:").trim()
+                val isLegacyScelFp = part.format == RemoteLexiconFormat.SOGOU_SCEL &&
+                    !savedFp.startsWith(SCEL_FINGERPRINT_PREFIX)
+                val normalizedSavedFp = if (part.format == RemoteLexiconFormat.SOGOU_SCEL) {
+                    savedFp.removePrefix(SCEL_FINGERPRINT_PREFIX)
                 } else {
-                    ""
+                    savedFp
+                }
+                val savedEtag = when {
+                    isLegacyScelFp -> ""
+                    normalizedSavedFp.startsWith("etag:") -> normalizedSavedFp.removePrefix("etag:").trim()
+                    normalizedSavedFp.startsWith("sha256:") -> ""
+                    else -> normalizedSavedFp.trim()
                 }
                 try {
                     val reqBuilder = Request.Builder()
@@ -2534,10 +2565,12 @@ class RimeDataManager(
                                     throw SecurityException("SHA-256 校验未通过，已中止挂载")
                                 }
                                 downloadedPartFiles[idx] = partFile
-                                val nextFp = formatPartFingerprint(resp.header("ETag"), actualSha)
+                                val nextFp = formatPartFingerprint(part.format, resp.header("ETag"), actualSha)
                                 latestFingerprints[idx] = nextFp
-                                val unchangedBySha = savedSha.isNotEmpty() && actualSha == savedSha
-                                if (!unchangedBySha) {
+                                val unchangedByFingerprint = !isLegacyScelFp &&
+                                    savedFp.isNotEmpty() &&
+                                    nextFp == savedFp
+                                if (!unchangedByFingerprint) {
                                     anyModified = true
                                 }
                             }
@@ -2601,7 +2634,7 @@ class RimeDataManager(
                             throw SecurityException("SHA-256 校验未通过，已中止挂载")
                         }
                         downloadedPartFiles[idx] = partFile
-                        latestFingerprints[idx] = formatPartFingerprint(resp.header("ETag"), actualSha)
+                        latestFingerprints[idx] = formatPartFingerprint(part.format, resp.header("ETag"), actualSha)
                     }
                 } catch (e: Exception) {
                     if (!preset.isLiveRolling || e is SecurityException) {
@@ -3120,6 +3153,7 @@ class RimeDataManager(
         const val BUILTIN_ASSETS_VERSION = "3.9.5-low-latency-14key"
         const val LIVE_HOTWORDS_AUTO_REFRESH_INTERVAL_MS = 24L * 60L * 60L * 1000L
         private const val REMOTE_LEXICON_USER_AGENT = "Mozilla/5.0 (Linux; Android 14) TypeNeo/3.9"
+        private const val SCEL_FINGERPRINT_PREFIX = "scel-v2:"
 
         val OPENCC_ASSET_FILES = listOf(
             "opencc/s2tw.json",
