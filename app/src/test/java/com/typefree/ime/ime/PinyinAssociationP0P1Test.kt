@@ -211,8 +211,9 @@ class PinyinAssociationP0P1Test {
             assertTrue(dictYaml.contains("cn_dicts/tencent"))
             assertTrue(dictYaml.contains("cn_dicts/others"))
 
-            // Install octagram model A -> writes grammar patches for rime_ice, double_pinyin_flypy, t9
-            val fakeGramA = ByteArray(1024) { 0x42 }
+            // Install octagram model A -> writes grammar patches for all 4 schemes
+            val header = "Rime::Grammar/1.0\u0000".toByteArray(Charsets.US_ASCII)
+            val fakeGramA = ByteArray(1024) { 0x42 }.also { header.copyInto(it) }
             val readyA = manager.installGrammarModelFromStreamSync(
                 modelId = "zh-hans-t-essay-bgc-compact",
                 inputStream = ByteArrayInputStream(fakeGramA),
@@ -222,7 +223,7 @@ class PinyinAssociationP0P1Test {
             assertEquals("zh-hans-t-essay-bgc-compact", (readyA as RimeDeploymentState.Ready).activeGrammarModelId)
             assertTrue(File(sharedDir, "zh-hans-t-essay-bgc-compact.gram").isFile)
 
-            for (schema in listOf("rime_ice", "double_pinyin_flypy", "t9")) {
+            for (schema in listOf("rime_ice", "double_pinyin_flypy", "double_pinyin_flypy_14", "t9")) {
                 val patchFile = File(sharedDir, "$schema.custom.yaml")
                 assertTrue("Expected $schema.custom.yaml", patchFile.isFile)
                 val patchContent = patchFile.readText(Charsets.UTF_8)
@@ -231,7 +232,7 @@ class PinyinAssociationP0P1Test {
             }
 
             // Switch to model B -> old .gram A is removed automatically
-            val fakeGramB = ByteArray(2048) { 0x24 }
+            val fakeGramB = ByteArray(2048) { 0x24 }.also { header.copyInto(it) }
             val readyB = manager.installGrammarModelFromStreamSync(
                 modelId = "wanxiang-lts-zh-hans",
                 inputStream = ByteArrayInputStream(fakeGramB),

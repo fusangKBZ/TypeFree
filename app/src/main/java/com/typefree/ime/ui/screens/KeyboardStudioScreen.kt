@@ -789,7 +789,269 @@ private fun KeyboardDictionaryPane(
             }
         }
 
-        // 全拼 / 九键拼音 / 小鹤双拼(26键/14键)：雾凇拼音词库管理 + 八元组语法模型
+        // 八元组语法模型卡片 (librime-octagram) —— 前置展示，10 MB 即可显著提升四方案整句准确度
+        val recommendedGrammar = RimeDataManager.GRAMMAR_MODEL_PRESETS.first()
+        val recommendedPartial = remember(metadataVersion, rimeDeployState, recommendedGrammar.id) {
+            rimeDataManager.grammarPartialProgress(recommendedGrammar)
+        }
+        val grammarDeployingState = (rimeDeployState as? RimeDeploymentState.Deploying)?.takeIf {
+            it.message.contains("语法模型") || it.message.contains("八元组")
+        }
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(
+                1.dp,
+                if (!activeGrammarId.isNullOrBlank()) {
+                    TypeFreeEmerald.copy(alpha = 0.45f)
+                } else {
+                    MaterialTheme.colorScheme.outline.copy(alpha = 0.52f)
+                }
+            )
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "八元组语法模型 (librime-octagram)",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (!activeGrammarId.isNullOrBlank()) {
+                                "已针对全拼 / 26键 / 14键 / T9 独立调优参数 · 离线 mmap 零内存负担"
+                            } else {
+                                "离线大幅提升全拼 / 26键 / 14键 / T9 长句连打准确率（的/地/得、在/再、多键消歧）"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (!activeGrammarId.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = TypeFreeEmerald.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = "已启用",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = TypeFreeEmerald,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (grammarDeployingState != null) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                Text(
+                                    text = grammarDeployingState.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { grammarDeployingState.progress.coerceIn(0.02f, 1f) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+
+                if (activeGrammarId.isNullOrBlank()) {
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                try {
+                                    rimeDataManager.downloadGrammarModel(recommendedGrammar)
+                                    Toast.makeText(
+                                        context,
+                                        "✓ 已启用「${recommendedGrammar.displayName}」",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                } catch (e: Exception) {
+                                    Toast.makeText(
+                                        context,
+                                        "语法模型下载失败: ${e.message ?: "请检查网络"}",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            }
+                        },
+                        enabled = !isDeployingRime,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        val quickLabel = if (recommendedPartial != null) {
+                            "继续启用推荐轻量模型 (${recommendedGrammar.sizeLabel} · ${(recommendedPartial * 100).toInt()}%)"
+                        } else {
+                            "一键启用推荐轻量模型 (${recommendedGrammar.sizeLabel} · 秒装体验)"
+                        }
+                        Text(
+                            text = quickLabel,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+
+                RimeDataManager.GRAMMAR_MODEL_PRESETS.forEach { preset ->
+                    val isInstalled = activeGrammarId == preset.id
+                    val partialProgress = remember(metadataVersion, rimeDeployState, preset.id) {
+                        if (isInstalled) null else rimeDataManager.grammarPartialProgress(preset)
+                    }
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isInstalled) {
+                            TypeFreeEmerald.copy(alpha = 0.08f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (isInstalled) TypeFreeEmerald.copy(alpha = 0.45f)
+                            else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = preset.displayName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = preset.sizeLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    if (preset.badge.isNotBlank()) {
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                        ) {
+                                            Text(
+                                                text = preset.badge,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 10.sp,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = preset.subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    lineHeight = 16.sp
+                                )
+                            }
+                            if (isInstalled) {
+                                OutlinedButton(
+                                    onClick = {
+                                        scope.launch {
+                                            runCatching { rimeDataManager.removeGrammarModel() }
+                                                .onSuccess {
+                                                    Toast.makeText(context, "已停用并删除语法模型", Toast.LENGTH_SHORT).show()
+                                                }
+                                                .onFailure {
+                                                    Toast.makeText(context, "停用失败: ${it.message}", Toast.LENGTH_SHORT).show()
+                                                }
+                                        }
+                                    },
+                                    enabled = !isDeployingRime,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text("卸载", fontSize = 12.sp)
+                                }
+                            } else {
+                                FilledTonalButton(
+                                    onClick = {
+                                        scope.launch {
+                                            try {
+                                                rimeDataManager.downloadGrammarModel(preset)
+                                                Toast.makeText(
+                                                    context,
+                                                    "✓ 已启用「${preset.displayName}」",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                            } catch (e: Exception) {
+                                                Toast.makeText(
+                                                    context,
+                                                    "语法模型下载失败: ${e.message ?: "请检查网络"}",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                            }
+                                        }
+                                    },
+                                    enabled = !isDeployingRime,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    val actionLabel = if (partialProgress != null) {
+                                        "继续 ${(partialProgress * 100).toInt()}%"
+                                    } else {
+                                        "安装"
+                                    }
+                                    Text(actionLabel, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 全拼 / 九键拼音 / 小鹤双拼(26键/14键)：雾凇拼音词库管理
         Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(18.dp),
@@ -959,157 +1221,6 @@ private fun KeyboardDictionaryPane(
                         shape = RoundedCornerShape(10.dp)
                     ) {
                         Text("恢复默认雾凇词库（清空自定义扩展词库）", fontSize = 12.sp)
-                    }
-                }
-            }
-
-            // 八元组语法模型卡片 (librime-octagram)
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.52f))
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text(
-                                text = "八元组语法模型 (librime-octagram)",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "离线大幅提升全拼 / 双拼 / 九键长句连打选词准确率（的/地/得、在/再、同音歧义）",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        if (!activeGrammarId.isNullOrBlank()) {
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = TypeFreeEmerald.copy(alpha = 0.14f)
-                            ) {
-                                Text(
-                                    text = "已启用",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = TypeFreeEmerald,
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    RimeDataManager.GRAMMAR_MODEL_PRESETS.forEach { preset ->
-                        val isInstalled = activeGrammarId == preset.id
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (isInstalled) {
-                                TypeFreeEmerald.copy(alpha = 0.08f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
-                            },
-                            border = BorderStroke(
-                                1.dp,
-                                if (isInstalled) TypeFreeEmerald.copy(alpha = 0.45f)
-                                else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
-                            )
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Text(
-                                            text = preset.displayName,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                        Text(
-                                            text = preset.sizeLabel,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
-                                    Text(
-                                        text = preset.subtitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        lineHeight = 16.sp
-                                    )
-                                }
-                                if (isInstalled) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            scope.launch {
-                                                runCatching { rimeDataManager.removeGrammarModel() }
-                                                    .onSuccess {
-                                                        Toast.makeText(context, "已停用并删除语法模型", Toast.LENGTH_SHORT).show()
-                                                    }
-                                                    .onFailure {
-                                                        Toast.makeText(context, "停用失败: ${it.message}", Toast.LENGTH_SHORT).show()
-                                                    }
-                                            }
-                                        },
-                                        enabled = !isDeployingRime,
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                        shape = RoundedCornerShape(10.dp)
-                                    ) {
-                                        Text("卸载", fontSize = 12.sp)
-                                    }
-                                } else {
-                                    FilledTonalButton(
-                                        onClick = {
-                                            scope.launch {
-                                                try {
-                                                    rimeDataManager.downloadGrammarModel(preset)
-                                                    Toast.makeText(
-                                                        context,
-                                                        "✓ 已启用「${preset.displayName}」",
-                                                        Toast.LENGTH_LONG
-                                                    ).show()
-                                                } catch (e: Exception) {
-                                                    Toast.makeText(
-                                                        context,
-                                                        "语法模型下载失败: ${e.message ?: "请检查网络"}",
-                                                        Toast.LENGTH_LONG
-                                                    ).show()
-                                                }
-                                            }
-                                        },
-                                        enabled = !isDeployingRime,
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                        shape = RoundedCornerShape(10.dp)
-                                    ) {
-                                        Text("安装", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
             }

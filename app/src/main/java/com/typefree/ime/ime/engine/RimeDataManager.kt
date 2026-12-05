@@ -51,15 +51,6 @@ import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import java.util.zip.ZipInputStream
 
-data class GrammarModelPreset(
-    val id: String,
-    val displayName: String,
-    val sizeLabel: String,
-    val subtitle: String,
-    val url: String,
-    val expectedBytes: Long
-)
-
 sealed interface RimeDeploymentState {
     data object Idle : RimeDeploymentState
 
@@ -208,10 +199,71 @@ class RimeDataManager(
     fun installedGrammarModelId(): String? {
         if (!sharedDir.isDirectory) return null
         val gramFile = sharedDir.listFiles().orEmpty()
-            .filter { it.isFile && it.name.endsWith(".gram") && it.length() > 0L }
+            .filter {
+                it.isFile &&
+                    it.name.endsWith(".gram") &&
+                    GrammarModelPolicy.hasValidGramHeader(it)
+            }
             .sortedByDescending { it.lastModified() }
             .firstOrNull()
         return gramFile?.name?.removeSuffix(".gram")
+    }
+
+    /**
+     * Returns resume progress in `(0f, 1f)` if a valid partial `.gram.part` exists for [preset],
+     * or `null` when no resumable partial download is present.
+     */
+    fun grammarPartialProgress(preset: GrammarModelPreset): Float? {
+        if (!sharedDir.isDirectory) return null
+        val cleanId = preset.id.trim().removeSuffix(".gram")
+        val partFile = File(sharedDir, "$cleanId.gram.part")
+        if (!partFile.isFile || partFile.length() <= 0L) return null
+        if (partFile.length() >= GrammarModelPolicy.MIN_GRAM_FILE_BYTES &&
+            !GrammarModelPolicy.hasValidGramHeader(partFile)
+        ) {
+            return null
+        }
+        val metaTotal = readGrammarPartMeta(File(sharedDir, "$cleanId.gram.part.meta"))?.first
+        val total = metaTotal?.takeIf { it > 0L } ?: preset.expectedBytes
+        if (total <= 0L || partFile.length() >= total) return null
+        return (partFile.length().toFloat() / total.toFloat()).coerceIn(0.01f, 0.99f)
+    }
+
+    private fun readGrammarPartMeta(metaFile: File): Pair<Long, String?>? {
+        if (!metaFile.isFile) return null
+        return runCatching {
+            val lines = metaFile.readLines(Charsets.UTF_8)
+            val total = lines.getOrNull(0)?.trim()?.toLongOrNull() ?: -1L
+            val etag = lines.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+            if (total > 0L || etag != null) total to etag else null
+        }.getOrNull()
+    }
+
+    private fun writeGrammarPartMeta(metaFile: File, totalBytes: Long, etag: String?) {
+        runCatching {
+            metaFile.writeText(
+                buildString {
+                    appendLine(totalBytes)
+                    if (!etag.isNullOrBlank()) appendLine(etag.trim())
+                },
+                Charsets.UTF_8
+            )
+        }
+    }
+
+    private fun cleanupGrammarPartFiles(excludeCleanId: String? = null) {
+        if (!sharedDir.isDirectory) return
+        sharedDir.listFiles().orEmpty().forEach { f ->
+            if (!f.isFile) return@forEach
+            val isPart = f.name.endsWith(".gram.part") ||
+                f.name.endsWith(".gram.part.meta") ||
+                f.name.endsWith(".gram.tmp")
+            if (isPart) {
+                val keep = excludeCleanId != null &&
+                    (f.name == "$excludeCleanId.gram.part" || f.name == "$excludeCleanId.gram.part.meta")
+                if (!keep) runCatching { f.delete() }
+            }
+        }
     }
 
     private fun buildReadyState(
@@ -766,29 +818,32 @@ class RimeDataManager(
     }
 
     /**
-     * Installs an octagram `.gram` language model stream into [sharedDir], cleans up older `.gram`
-     * files, writes `grammar:` patches for `rime_ice`, `double_pinyin_flypy`, and `t9`, and redeploys.
+     * Installs an octagram `.gram` language model stream into [sharedDir], verifies byte size,
+     * `Rime::Grammar/` binary header, and optional SHA-256, cleans up older `.gram` files, writes
+     * schema-tuned `grammar:` patches for all 4 schemes, and redeploys.
      */
     fun installGrammarModelFromStreamSync(
         modelId: String,
         inputStream: InputStream,
         expectedBytes: Long = -1L,
-        label: String = modelId
+        label: String = modelId,
+        expectedSha256: String? = null,
+        isRollingTag: Boolean = false,
+        minValidBytes: Long = GrammarModelPolicy.MIN_GRAM_FILE_BYTES,
+        remoteContentLength: Long = -1L
     ): RimeDeploymentState = synchronized(deployLock) {
-        val cleanId = modelId.trim().removeSuffix(".gram")
-        require(cleanId.isNotEmpty() && !cleanId.contains("/") && !cleanId.contains("..")) {
-            "非法语法模型名称: $modelId"
-        }
+        val cleanId = sanitizeGrammarModelId(modelId)
         val t0 = System.currentTimeMillis()
         try {
             sharedDir.mkdirs()
             userDir.mkdirs()
             extractBuiltInAssetsIfNeeded(forceOverwrite = false)
 
-            val targetFile = File(sharedDir, "$cleanId.gram")
             val tmpFile = File(sharedDir, "$cleanId.gram.tmp")
+            val digest = MessageDigest.getInstance("SHA-256")
             var totalBytes = 0L
             var lastReportMs = 0L
+            val progressTargetBytes = remoteContentLength.takeIf { it > 0L } ?: expectedBytes
 
             try {
                 inputStream.use { input ->
@@ -797,26 +852,16 @@ class RimeDataManager(
                         var read = input.read(buffer)
                         while (read > 0) {
                             output.write(buffer, 0, read)
+                            digest.update(buffer, 0, read)
                             totalBytes += read
                             val now = System.currentTimeMillis()
                             if (now - lastReportMs >= 200L) {
                                 lastReportMs = now
-                                val frac = if (expectedBytes > 0L) {
-                                    (totalBytes.toFloat() / expectedBytes.toFloat()).coerceIn(0f, 1f)
-                                } else {
-                                    0.5f
-                                }
-                                val pct = (frac * 100).toInt()
-                                val mbDone = "%.1f".format(totalBytes / (1024.0 * 1024.0))
-                                val msg = if (expectedBytes > 0L) {
-                                    val mbTotal = "%.1f".format(expectedBytes / (1024.0 * 1024.0))
-                                    "正在下载语法模型 $label ($mbDone / $mbTotal MB · $pct%)…"
-                                } else {
-                                    "正在安装语法模型 $label ($mbDone MB)…"
-                                }
-                                _deploymentState.value = RimeDeploymentState.Deploying(
-                                    progress = 0.05f + 0.78f * frac,
-                                    message = msg
+                                reportGrammarDownloadProgress(
+                                    label = label,
+                                    downloadedBytes = totalBytes,
+                                    totalBytes = progressTargetBytes,
+                                    resumed = false
                                 )
                             }
                             read = input.read(buffer)
@@ -828,41 +873,20 @@ class RimeDataManager(
                 throw e
             }
 
-            if (totalBytes <= 0L) {
-                tmpFile.delete()
-                throw IllegalArgumentException("语法模型内容为空")
-            }
-            if (expectedBytes > 0L && totalBytes != expectedBytes) {
-                tmpFile.delete()
-                throw IllegalStateException("语法模型下载不完整 (expected=$expectedBytes, actual=$totalBytes)")
-            }
-
-            // Remove previously installed .gram models to save device storage
-            sharedDir.listFiles().orEmpty().forEach { f ->
-                if (f.isFile && f.name.endsWith(".gram") && f.name != targetFile.name) {
-                    runCatching { f.delete() }
-                }
-            }
-            if (!tmpFile.renameTo(targetFile)) {
-                tmpFile.copyTo(targetFile, overwrite = true)
-                tmpFile.delete()
-            }
-
-            syncGrammarPatches(cleanId)
-            _deploymentState.value = RimeDeploymentState.Deploying(0.88f, "正在启用八元组语法模型 ($label)…")
-            // Only schema yaml build cache needs rebuild; dictionaries do not need full recompilation
-            clearSchemaYamlBuildCache()
-            rimeBridge.initialize(sharedDir.absolutePath, userDir.absolutePath)
-            rimeBridge.deploy(rimeBridge.activeSchemaId)
-
-            val elapsed = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
-            val ready = buildReadyState(
-                wordCount = rimeBridge.wordCount,
-                deployDurationMs = elapsed
+            val actualSha256 = digest.digest().joinToString("") { "%02x".format(it) }
+            activateStagedGrammarFileLocked(
+                cleanId = cleanId,
+                stagedFile = tmpFile,
+                actualBytes = totalBytes,
+                actualSha256 = actualSha256,
+                label = label,
+                presetExpectedBytes = expectedBytes,
+                remoteContentLength = remoteContentLength,
+                expectedSha256 = expectedSha256,
+                isRollingTag = isRollingTag,
+                minValidBytes = minValidBytes,
+                startTimeMs = t0
             )
-            _deploymentState.value = ready
-            _metadataVersion.value++
-            ready
         } catch (e: Exception) {
             val err = RimeDeploymentState.Error("语法模型安装失败: ${e.message ?: "网络异常"}")
             _deploymentState.value = err
@@ -870,33 +894,302 @@ class RimeDataManager(
         }
     }
 
-    suspend fun downloadGrammarModel(preset: GrammarModelPreset): RimeDeploymentState = withContext(Dispatchers.IO) {
+    private fun sanitizeGrammarModelId(modelId: String): String {
+        val cleanId = modelId.trim().removeSuffix(".gram")
+        require(cleanId.isNotEmpty() && !cleanId.contains("/") && !cleanId.contains("..")) {
+            "非法语法模型名称: $modelId"
+        }
+        return cleanId
+    }
+
+    private fun reportGrammarDownloadProgress(
+        label: String,
+        downloadedBytes: Long,
+        totalBytes: Long,
+        resumed: Boolean
+    ) {
+        val frac = if (totalBytes > 0L) {
+            (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+        } else {
+            0.5f
+        }
+        val pct = (frac * 100).toInt()
+        val mbDone = "%.1f".format(downloadedBytes / (1024.0 * 1024.0))
+        val verb = if (resumed) "正在续传语法模型" else "正在下载语法模型"
+        val msg = if (totalBytes > 0L) {
+            val mbTotal = "%.1f".format(totalBytes / (1024.0 * 1024.0))
+            "$verb $label ($mbDone / $mbTotal MB · $pct%)…"
+        } else {
+            "正在安装语法模型 $label ($mbDone MB)…"
+        }
+        _deploymentState.value = RimeDeploymentState.Deploying(
+            progress = 0.05f + 0.78f * frac,
+            message = msg
+        )
+    }
+
+    private fun activateStagedGrammarFileLocked(
+        cleanId: String,
+        stagedFile: File,
+        actualBytes: Long,
+        actualSha256: String,
+        label: String,
+        presetExpectedBytes: Long,
+        remoteContentLength: Long,
+        expectedSha256: String?,
+        isRollingTag: Boolean,
+        minValidBytes: Long,
+        startTimeMs: Long
+    ): RimeDeploymentState {
         try {
-            _deploymentState.value = RimeDeploymentState.Deploying(
-                progress = 0.03f,
-                message = "正在连接 GitHub 下载 ${preset.displayName} (${preset.sizeLabel})…"
+            GrammarModelPolicy.verifyStagedGrammarFile(
+                file = stagedFile,
+                actualBytes = actualBytes,
+                actualSha256 = actualSha256,
+                presetExpectedBytes = presetExpectedBytes,
+                remoteContentLength = remoteContentLength,
+                expectedSha256 = expectedSha256,
+                isRollingTag = isRollingTag,
+                minValidBytes = minValidBytes
             )
-            val client = OkHttpClient.Builder()
+        } catch (e: Exception) {
+            runCatching { stagedFile.delete() }
+            runCatching { File(sharedDir, "$cleanId.gram.part.meta").delete() }
+            throw e
+        }
+
+        val targetFile = File(sharedDir, "$cleanId.gram")
+        // Remove previously installed .gram models & stale part files to save device storage
+        sharedDir.listFiles().orEmpty().forEach { f ->
+            if (f.isFile && f.name.endsWith(".gram") && f.name != targetFile.name) {
+                runCatching { f.delete() }
+            }
+        }
+        if (stagedFile != targetFile) {
+            if (targetFile.exists()) runCatching { targetFile.delete() }
+            if (!stagedFile.renameTo(targetFile)) {
+                stagedFile.copyTo(targetFile, overwrite = true)
+                stagedFile.delete()
+            }
+        }
+        cleanupGrammarPartFiles(excludeCleanId = null)
+
+        syncGrammarPatches(cleanId)
+        _deploymentState.value = RimeDeploymentState.Deploying(0.88f, "正在启用八元组语法模型 ($label)…")
+        // Only schema yaml build cache needs rebuild; dictionaries do not need full recompilation
+        clearSchemaYamlBuildCache()
+        rimeBridge.initialize(sharedDir.absolutePath, userDir.absolutePath)
+        rimeBridge.deploy(rimeBridge.activeSchemaId)
+
+        val elapsed = (System.currentTimeMillis() - startTimeMs).coerceAtLeast(1L)
+        val ready = buildReadyState(
+            wordCount = rimeBridge.wordCount,
+            deployDurationMs = elapsed
+        )
+        _deploymentState.value = ready
+        _metadataVersion.value++
+        return ready
+    }
+
+    suspend fun downloadGrammarModel(
+        preset: GrammarModelPreset,
+        httpClient: OkHttpClient? = null
+    ): RimeDeploymentState = withContext(Dispatchers.IO) {
+        val cleanId = sanitizeGrammarModelId(preset.id)
+        val t0 = System.currentTimeMillis()
+        try {
+            sharedDir.mkdirs()
+            userDir.mkdirs()
+            extractBuiltInAssetsIfNeeded(forceOverwrite = false)
+            cleanupGrammarPartFiles(excludeCleanId = cleanId)
+
+            val partFile = File(sharedDir, "$cleanId.gram.part")
+            val metaFile = File(sharedDir, "$cleanId.gram.part.meta")
+
+            // If a previously completed `.gram.part` already exists on disk (e.g. app killed right
+            // before rename), try activating it directly without re-downloading.
+            val savedMeta = readGrammarPartMeta(metaFile)
+            val savedTotal = savedMeta?.first?.takeIf { it > 0L } ?: preset.expectedBytes
+            if (partFile.isFile && savedTotal > 0L && partFile.length() == savedTotal &&
+                GrammarModelPolicy.hasValidGramHeader(partFile)
+            ) {
+                _deploymentState.value = RimeDeploymentState.Deploying(
+                    progress = 0.84f,
+                    message = "检测到已完成缓存，正在校验 ${preset.displayName}…"
+                )
+                val cachedSha = computeFileSha256(partFile)
+                val activated = runCatching {
+                    synchronized(deployLock) {
+                        activateStagedGrammarFileLocked(
+                            cleanId = cleanId,
+                            stagedFile = partFile,
+                            actualBytes = partFile.length(),
+                            actualSha256 = cachedSha,
+                            label = preset.displayName,
+                            presetExpectedBytes = preset.expectedBytes,
+                            remoteContentLength = savedTotal,
+                            expectedSha256 = preset.expectedSha256,
+                            isRollingTag = preset.isRollingTag,
+                            minValidBytes = preset.minValidBytes,
+                            startTimeMs = t0
+                        )
+                    }
+                }.getOrNull()
+                if (activated != null) return@withContext activated
+                runCatching { partFile.delete() }
+                runCatching { metaFile.delete() }
+            }
+
+            val client = httpClient ?: OkHttpClient.Builder()
                 .connectTimeout(25, TimeUnit.SECONDS)
                 .readTimeout(240, TimeUnit.SECONDS)
                 .followRedirects(true)
                 .build()
-            val req = Request.Builder().url(preset.url).get().build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    throw IllegalStateException("HTTP ${resp.code}")
+
+            var attempt = 0
+            while (attempt < 2) {
+                attempt++
+                val existingMeta = readGrammarPartMeta(metaFile)
+                var resumeOffset = if (partFile.isFile) partFile.length() else 0L
+                val knownTotal = existingMeta?.first?.takeIf { it > 0L } ?: preset.expectedBytes
+                if (resumeOffset > 0L &&
+                    ((knownTotal > 0L && resumeOffset >= knownTotal) ||
+                        (resumeOffset >= GrammarModelPolicy.MIN_GRAM_FILE_BYTES &&
+                            !GrammarModelPolicy.hasValidGramHeader(partFile)))
+                ) {
+                    runCatching { partFile.delete() }
+                    runCatching { metaFile.delete() }
+                    resumeOffset = 0L
                 }
-                val body = resp.body ?: throw IllegalStateException("空响应体")
-                val expectedLen = preset.expectedBytes.takeIf { it > 0L } ?: body.contentLength()
-                body.byteStream().use { stream ->
-                    installGrammarModelFromStreamSync(
-                        modelId = preset.id,
-                        inputStream = stream,
-                        expectedBytes = expectedLen,
-                        label = preset.displayName
+
+                val isResumeAttempt = resumeOffset > 0L
+                _deploymentState.value = RimeDeploymentState.Deploying(
+                    progress = if (isResumeAttempt && knownTotal > 0L) {
+                        (0.05f + 0.78f * (resumeOffset.toFloat() / knownTotal.toFloat())).coerceIn(0.05f, 0.82f)
+                    } else {
+                        0.03f
+                    },
+                    message = if (isResumeAttempt) {
+                        val mbDone = "%.1f".format(resumeOffset / (1024.0 * 1024.0))
+                        "正在断点续传 ${preset.displayName} (已下载 $mbDone MB)…"
+                    } else {
+                        "正在连接下载 ${preset.displayName} (${preset.sizeLabel})…"
+                    }
+                )
+
+                val reqBuilder = Request.Builder().url(preset.url).get()
+                if (isResumeAttempt) {
+                    reqBuilder.header("Range", "bytes=$resumeOffset-")
+                    val savedEtag = existingMeta?.second
+                    if (!savedEtag.isNullOrBlank()) {
+                        reqBuilder.header("If-Range", savedEtag)
+                    }
+                }
+
+                var retryFromZero = false
+                var finalBytes = 0L
+                var remoteTotalBytes = -1L
+                var incrementalSha256: String? = null
+
+                client.newCall(reqBuilder.build()).execute().use { resp ->
+                    val code = resp.code
+                    if (code == 416 && isResumeAttempt && attempt == 1) {
+                        runCatching { partFile.delete() }
+                        runCatching { metaFile.delete() }
+                        retryFromZero = true
+                        return@use
+                    }
+                    if (!resp.isSuccessful) {
+                        throw IllegalStateException("HTTP $code")
+                    }
+                    val body = resp.body ?: throw IllegalStateException("空响应体")
+                    val etag = resp.header("ETag")
+
+                    val appendMode: Boolean
+                    val startOffset: Long
+                    if (code == 206 && isResumeAttempt) {
+                        val parsedTotal = GrammarModelPolicy.parseContentRangeTotalBytes(
+                            resp.header("Content-Range"),
+                            expectedStart = resumeOffset
+                        )
+                        if (parsedTotal == null) {
+                            if (attempt == 1) {
+                                runCatching { partFile.delete() }
+                                runCatching { metaFile.delete() }
+                                retryFromZero = true
+                                return@use
+                            }
+                            throw IllegalStateException("服务端返回异常断点范围 (Content-Range)")
+                        }
+                        appendMode = true
+                        startOffset = resumeOffset
+                        remoteTotalBytes = parsedTotal
+                    } else {
+                        // Server returned 200 OK (no Range support or remote file changed): restart cleanly
+                        appendMode = false
+                        startOffset = 0L
+                        remoteTotalBytes = body.contentLength()
+                        if (partFile.exists()) runCatching { partFile.delete() }
+                    }
+
+                    writeGrammarPartMeta(metaFile, remoteTotalBytes, etag)
+
+                    val digest = if (!appendMode) MessageDigest.getInstance("SHA-256") else null
+                    var written = startOffset
+                    var lastReportMs = 0L
+                    val progressTarget = remoteTotalBytes.takeIf { it > 0L } ?: preset.expectedBytes
+
+                    body.byteStream().use { input ->
+                        FileOutputStream(partFile, appendMode).use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            var read = input.read(buffer)
+                            while (read > 0) {
+                                output.write(buffer, 0, read)
+                                digest?.update(buffer, 0, read)
+                                written += read
+                                val now = System.currentTimeMillis()
+                                if (now - lastReportMs >= 200L) {
+                                    lastReportMs = now
+                                    reportGrammarDownloadProgress(
+                                        label = preset.displayName,
+                                        downloadedBytes = written,
+                                        totalBytes = progressTarget,
+                                        resumed = appendMode
+                                    )
+                                }
+                                read = input.read(buffer)
+                            }
+                        }
+                    }
+
+                    finalBytes = written
+                    incrementalSha256 = digest?.digest()?.joinToString("") { "%02x".format(it) }
+                }
+
+                if (retryFromZero) continue
+
+                _deploymentState.value = RimeDeploymentState.Deploying(
+                    progress = 0.85f,
+                    message = "正在校验语法模型完整性 (${preset.displayName})…"
+                )
+                val fullSha256 = incrementalSha256 ?: computeFileSha256(partFile)
+                return@withContext synchronized(deployLock) {
+                    activateStagedGrammarFileLocked(
+                        cleanId = cleanId,
+                        stagedFile = partFile,
+                        actualBytes = finalBytes,
+                        actualSha256 = fullSha256,
+                        label = preset.displayName,
+                        presetExpectedBytes = preset.expectedBytes,
+                        remoteContentLength = remoteTotalBytes,
+                        expectedSha256 = preset.expectedSha256,
+                        isRollingTag = preset.isRollingTag,
+                        minValidBytes = preset.minValidBytes,
+                        startTimeMs = t0
                     )
                 }
             }
+            throw IllegalStateException("语法模型断点续传重试超限")
         } catch (e: Exception) {
             val err = RimeDeploymentState.Error("语法模型下载失败: ${e.message ?: "网络异常"}")
             _deploymentState.value = err
@@ -907,7 +1200,11 @@ class RimeDataManager(
     fun removeGrammarModelSync(): RimeDeploymentState = synchronized(deployLock) {
         val t0 = System.currentTimeMillis()
         sharedDir.listFiles().orEmpty().forEach { f ->
-            if (f.isFile && (f.name.endsWith(".gram") || f.name.endsWith(".gram.tmp"))) {
+            if (f.isFile && (f.name.endsWith(".gram") ||
+                    f.name.endsWith(".gram.tmp") ||
+                    f.name.endsWith(".gram.part") ||
+                    f.name.endsWith(".gram.part.meta"))
+            ) {
                 runCatching { f.delete() }
             }
         }
@@ -967,32 +1264,19 @@ class RimeDataManager(
     }
 
     /**
-     * Generates or removes `*.custom.yaml` patches enabling `librime-octagram` grammar scoring
-     * on `rime_ice`, `double_pinyin_flypy`, and `t9` depending on whether [activeModelId] is installed.
+     * Generates or removes schema-tuned `*.custom.yaml` patches enabling `librime-octagram`
+     * grammar scoring across `rime_ice`, `double_pinyin_flypy`, `double_pinyin_flypy_14`, and `t9`.
      */
     fun syncGrammarPatches(activeModelId: String?) {
-        val targetSchemas = listOf("rime_ice", "double_pinyin_flypy", "double_pinyin_flypy_14", "t9")
-        val cleanId = activeModelId?.trim()?.takeIf { it.isNotEmpty() && File(sharedDir, "$it.gram").isFile }
-        for (schema in targetSchemas) {
+        val cleanId = activeModelId?.trim()?.takeIf {
+            it.isNotEmpty() && GrammarModelPolicy.hasValidGramHeader(File(sharedDir, "$it.gram"))
+        }
+        for (schema in GrammarModelPolicy.TARGET_SCHEMAS) {
             val customFile = File(sharedDir, "$schema.custom.yaml")
             if (cleanId == null) {
                 if (customFile.exists()) runCatching { customFile.delete() }
             } else {
-                val patchYaml = buildString {
-                    appendLine("# Auto-managed by TypeFree RimeDataManager (librime-octagram)")
-                    appendLine("patch:")
-                    appendLine("  grammar:")
-                    appendLine("    language: $cleanId")
-                    appendLine("    collocation_max_length: 5")
-                    appendLine("    collocation_min_length: 2")
-                    appendLine("    collocation_penalty: -12")
-                    appendLine("    non_collocation_penalty: -12")
-                    appendLine("    weak_collocation_penalty: -24")
-                    appendLine("    rear_penalty: -18")
-                    appendLine("  translator/contextual_suggestions: true")
-                    appendLine("  translator/max_homophones: 7")
-                    appendLine("  translator/max_homographs: 7")
-                }
+                val patchYaml = GrammarModelPolicy.buildPatchYaml(schemaId = schema, modelId = cleanId)
                 customFile.writeText(patchYaml, Charsets.UTF_8)
             }
         }
@@ -2094,32 +2378,7 @@ class RimeDataManager(
         /**
          * Open-source `librime-octagram` language models for Chinese sentence prediction & disambiguation.
          */
-        val GRAMMAR_MODEL_PRESETS: List<GrammarModelPreset> = listOf(
-            GrammarModelPreset(
-                id = "zh-hans-t-essay-bgc-compact",
-                displayName = "八股文轻量模型",
-                sizeLabel = "10 MB",
-                subtitle = "Rime 官方八股文精简版 · 下载快、内存极省，适合先体验长句纠偏",
-                url = "https://github.com/lotem/rime-octagram-data/releases/download/20260712/zh-hans-t-essay-bgc-compact.gram",
-                expectedBytes = 10_397_740L
-            ),
-            GrammarModelPreset(
-                id = "zh-hans-t-essay-bgw-compact",
-                displayName = "八股文标准模型",
-                sizeLabel = "39 MB",
-                subtitle = "Rime 官方八股文均衡版 · 覆盖更广，日常全拼/双拼均衡推荐",
-                url = "https://github.com/lotem/rime-octagram-data/releases/download/20260712/zh-hans-t-essay-bgw-compact.gram",
-                expectedBytes = 40_925_228L
-            ),
-            GrammarModelPreset(
-                id = "wanxiang-lts-zh-hans",
-                displayName = "万象 LTS 旗舰模型",
-                sizeLabel = "373 MB",
-                subtitle = "社区热门现代语料八元组模型 · 最强整句准确率（建议 Wi-Fi 下载，mmap 按需加载）",
-                url = "https://github.com/amzxyz/rime-wanxiang-data/releases/download/LTS/wanxiang-lts-zh-hans.gram",
-                expectedBytes = 390_786_092L
-            )
-        )
+        val GRAMMAR_MODEL_PRESETS: List<GrammarModelPreset> = GrammarModelPolicy.PRESETS
 
         fun computeFileSha256(file: File): String {
             val digest = MessageDigest.getInstance("SHA-256")
