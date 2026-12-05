@@ -20,6 +20,8 @@ import com.typefree.core.ime.lexicon.LocalHanziPinyinConverter
 import com.typefree.core.ime.lexicon.RemoteLexiconCatalog
 import com.typefree.core.ime.lexicon.RemoteLexiconFormat
 import com.typefree.core.ime.lexicon.RemoteLexiconPreset
+import com.typefree.core.ime.lexicon.RemoteLexiconSourcePart
+import com.typefree.core.ime.lexicon.ScelParser
 import com.typefree.core.ime.lexicon.UserLexiconDescriptor
 import com.typefree.core.ime.lexicon.UserLexiconSource
 import com.typefree.core.ime.lexicon.UserRimeLexiconManager
@@ -438,6 +440,7 @@ class RimeDataManager(
             if (!ok && rimeBridge.isNativeLoaded) {
                 throw IllegalStateException("librime 原生部署未完成 ($schemaId)")
             }
+            runCatching { syncNeuralRerankerRuntime() }
 
             val elapsed = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
             val ready = buildReadyState(
@@ -2200,6 +2203,25 @@ class RimeDataManager(
                     enabled = true
                 )
             }
+            RemoteLexiconFormat.SOGOU_SCEL -> {
+                _deploymentState.value = RimeDeploymentState.Deploying(
+                    progress = 0.72f,
+                    message = "正在解析搜狗热词并清洗限权「${preset.displayName}」…"
+                )
+                val rawBytes = inputStream.readBytes()
+                val yamlStream = if (ScelParser.isScelHeader(rawBytes)) {
+                    convertScelBytesToRimeYamlStream(rawBytes)
+                } else {
+                    java.io.ByteArrayInputStream(rawBytes)
+                }
+                mgr.saveStreamingRimeDictYaml(
+                    fixedId = preset.id,
+                    displayName = preset.displayName,
+                    source = UserLexiconSource.REMOTE_OPEN_SOURCE,
+                    inputStream = yamlStream,
+                    enabled = true
+                )
+            }
         }
         val compileHint = if (preset.isLargeWarning) {
             "正在编译「${preset.displayName}」(${descriptor.wordCount} 词，大词库首次编译约需 20–40 秒)…"
@@ -2211,10 +2233,72 @@ class RimeDataManager(
     }
 
     /**
+     * Installs a multi-part remote lexicon whose parts may mix binary `.scel` and text `.dict.yaml`
+     * formats, normalizing every `.scel` part into clean `word\tpinyin\tweight` lines before
+     * streaming through [UserRimeLexiconManager.saveStreamingRimeDictYaml] + `RimeDictSanitizePolicy`.
+     */
+    internal fun installRemoteOpenLexiconFromTypedFilesSync(
+        preset: RemoteLexiconPreset,
+        typedFiles: List<Pair<File, RemoteLexiconFormat>>
+    ): UserLexiconDescriptor {
+        require(typedFiles.isNotEmpty()) { "词库源列表为空" }
+        val normalizedPreset = if (typedFiles.any { it.second == RemoteLexiconFormat.RIME_DICT_YAML } ||
+            typedFiles.any { it.second == RemoteLexiconFormat.SOGOU_SCEL }
+        ) {
+            preset.copy(format = RemoteLexiconFormat.RIME_DICT_YAML)
+        } else {
+            preset
+        }
+        return openTypedSequentialFiles(typedFiles).use { mergedStream ->
+            installRemoteOpenLexiconFromStreamSync(normalizedPreset, mergedStream)
+        }
+    }
+
+    private fun convertScelBytesToRimeYamlStream(bytes: ByteArray): InputStream {
+        val parsed = ScelParser.parse(bytes)
+        val sb = StringBuilder(parsed.entries.size * 28)
+        for (entry in parsed.entries) {
+            sb.append(entry.word)
+                .append('\t')
+                .append(entry.pinyin)
+                .append('\t')
+                .append(entry.weight)
+                .append('\n')
+        }
+        return java.io.ByteArrayInputStream(sb.toString().toByteArray(Charsets.UTF_8))
+    }
+
+    private fun openTypedSequentialFiles(typedFiles: List<Pair<File, RemoteLexiconFormat>>): InputStream {
+        require(typedFiles.isNotEmpty()) { "词库源列表为空" }
+        val streams = ArrayList<InputStream>(typedFiles.size * 2)
+        typedFiles.forEachIndexed { idx, (file, fmt) ->
+            if (idx > 0) streams.add(java.io.ByteArrayInputStream(byteArrayOf('\n'.code.toByte())))
+            if (fmt == RemoteLexiconFormat.SOGOU_SCEL) {
+                val bytes = file.readBytes()
+                if (ScelParser.isScelHeader(bytes)) {
+                    streams.add(convertScelBytesToRimeYamlStream(bytes))
+                } else {
+                    streams.add(java.io.ByteArrayInputStream(bytes))
+                }
+            } else {
+                streams.add(FileInputStream(file))
+            }
+        }
+        return if (streams.size == 1) streams.first()
+        else SequenceInputStream(Collections.enumeration(streams))
+    }
+
+    private fun formatPartFingerprint(etag: String?, sha256Hex: String): String {
+        val cleanEtag = etag?.trim().orEmpty()
+        return if (cleanEtag.isNotEmpty()) "etag:$cleanEtag" else "sha256:$sha256Hex"
+    }
+
+    /**
      * Downloads a verified open-source lexicon preset (Daily Live Hotwords / Moegirl / Rime Frost /
      * Tsinghua THUOCL / Chinese Wiktionary / Chinese Wikipedia) via streaming HTTPS.
-     * Supports multi-file presets ([RemoteLexiconPreset.allSourceParts]) with per-part SHA-256
-     * verification and records response ETags for rolling live presets.
+     * Supports mixed-format multi-file presets ([RemoteLexiconPreset.allTypedSourceParts]) with
+     * per-part SHA-256 verification, single-source fault tolerance for rolling live presets,
+     * and ETag/SHA-256 dual change fingerprints.
      */
     suspend fun downloadRemoteOpenLexicon(
         presetId: String,
@@ -2223,13 +2307,14 @@ class RimeDataManager(
         val preset = RemoteLexiconCatalog.findPreset(presetId)
             ?: throw IllegalArgumentException("未知开源词库: $presetId")
         val cnDictsDir = File(sharedDir, "cn_dicts").apply { mkdirs() }
-        val parts = preset.allSourceParts()
-        val partFiles = ArrayList<File>(parts.size)
-        val newEtags = ArrayList<String>(parts.size)
+        val parts = preset.allTypedSourceParts()
+        val typedFiles = ArrayList<Pair<File, RemoteLexiconFormat>>(parts.size)
+        val tempFiles = ArrayList<File>(parts.size)
+        val newFingerprints = MutableList(parts.size) { "" }
         try {
             _deploymentState.value = RimeDeploymentState.Deploying(
                 progress = 0.04f,
-                message = "正在连接 GitHub 下载「${preset.displayName}」(${preset.sizeLabel})…"
+                message = "正在连接下载「${preset.displayName}」(${preset.sizeLabel})…"
             )
             val client = httpClient ?: OkHttpClient.Builder()
                 .connectTimeout(25, TimeUnit.SECONDS)
@@ -2239,65 +2324,82 @@ class RimeDataManager(
 
             var cumulativeBytes = 0L
             var lastReportMs = 0L
-            parts.forEachIndexed { idx, (partUrl, partExpectedSha) ->
+            var firstError: Exception? = null
+            parts.forEachIndexed { idx, part ->
                 val partFile = File(cnDictsDir, ".${preset.id}.part$idx.download.tmp")
-                partFiles.add(partFile)
-                val req = Request.Builder().url(partUrl).get().build()
-                val digest = MessageDigest.getInstance("SHA-256")
-                var partBytes = 0L
+                tempFiles.add(partFile)
+                try {
+                    val req = Request.Builder()
+                        .url(part.url)
+                        .header("User-Agent", REMOTE_LEXICON_USER_AGENT)
+                        .get()
+                        .build()
+                    val digest = MessageDigest.getInstance("SHA-256")
+                    var partBytes = 0L
+                    var responseEtag: String? = null
 
-                client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) {
-                        throw IllegalStateException("HTTP ${resp.code}")
-                    }
-                    newEtags.add(resp.header("ETag").orEmpty().trim())
-                    val body = resp.body ?: throw IllegalStateException("空响应体")
-                    val expectedLen = preset.expectedBytes.takeIf { it > 0L } ?: body.contentLength()
-                    body.byteStream().use { input ->
-                        FileOutputStream(partFile).use { output ->
-                            val buf = ByteArray(32 * 1024)
-                            var n = input.read(buf)
-                            while (n > 0) {
-                                output.write(buf, 0, n)
-                                digest.update(buf, 0, n)
-                                partBytes += n
-                                cumulativeBytes += n
-                                val now = System.currentTimeMillis()
-                                if (now - lastReportMs >= 200L) {
-                                    lastReportMs = now
-                                    val frac = if (expectedLen > 0L) {
-                                        (cumulativeBytes.toFloat() / expectedLen.toFloat()).coerceIn(0f, 1f)
-                                    } else {
-                                        ((idx + 0.5f) / parts.size.toFloat()).coerceIn(0.1f, 0.9f)
+                    client.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) {
+                            throw IllegalStateException("HTTP ${resp.code}")
+                        }
+                        responseEtag = resp.header("ETag")
+                        val body = resp.body ?: throw IllegalStateException("空响应体")
+                        val expectedLen = preset.expectedBytes.takeIf { it > 0L } ?: body.contentLength()
+                        body.byteStream().use { input ->
+                            FileOutputStream(partFile).use { output ->
+                                val buf = ByteArray(32 * 1024)
+                                var n = input.read(buf)
+                                while (n > 0) {
+                                    output.write(buf, 0, n)
+                                    digest.update(buf, 0, n)
+                                    partBytes += n
+                                    cumulativeBytes += n
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastReportMs >= 200L) {
+                                        lastReportMs = now
+                                        val frac = if (expectedLen > 0L) {
+                                            (cumulativeBytes.toFloat() / expectedLen.toFloat()).coerceIn(0f, 1f)
+                                        } else {
+                                            ((idx + 0.5f) / parts.size.toFloat()).coerceIn(0.1f, 0.9f)
+                                        }
+                                        val pct = (frac * 100).toInt()
+                                        _deploymentState.value = RimeDeploymentState.Deploying(
+                                            progress = 0.05f + 0.62f * frac,
+                                            message = "正在下载「${preset.displayName}」($pct%)…"
+                                        )
                                     }
-                                    val pct = (frac * 100).toInt()
-                                    _deploymentState.value = RimeDeploymentState.Deploying(
-                                        progress = 0.05f + 0.62f * frac,
-                                        message = "正在下载「${preset.displayName}」($pct%)…"
-                                    )
+                                    n = input.read(buf)
                                 }
-                                n = input.read(buf)
                             }
                         }
                     }
-                }
-                if (partBytes <= 0L) {
-                    throw IllegalStateException("下载内容为空")
-                }
-                val expectedSha = partExpectedSha?.trim()?.lowercase()
-                if (!expectedSha.isNullOrEmpty()) {
+                    if (partBytes <= 0L) {
+                        throw IllegalStateException("下载内容为空")
+                    }
                     val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
-                    if (actualSha != expectedSha) {
+                    val expectedSha = part.expectedSha256?.trim()?.lowercase()
+                    if (!expectedSha.isNullOrEmpty() && actualSha != expectedSha) {
                         throw SecurityException("SHA-256 校验未通过，已中止挂载")
                     }
+                    newFingerprints[idx] = formatPartFingerprint(responseEtag, actualSha)
+                    typedFiles.add(partFile to part.format)
+                } catch (e: Exception) {
+                    if (!preset.isLiveRolling || e is SecurityException) {
+                        throw e
+                    }
+                    if (firstError == null) firstError = e
+                    runCatching { partFile.delete() }
                 }
             }
 
-            val descriptor = openSequentialFiles(partFiles).use { mergedStream ->
-                installRemoteOpenLexiconFromStreamSync(preset, mergedStream)
+            if (typedFiles.isEmpty()) {
+                throw firstError ?: IllegalStateException("所有热词源均不可用")
             }
+
+            val descriptor = installRemoteOpenLexiconFromTypedFilesSync(preset, typedFiles)
             if (preset.isLiveRolling) {
-                writeRemoteLexiconEtags(preset.id, newEtags)
+                writeRemoteLexiconEtags(preset.id, newFingerprints)
+                writeLiveLexiconLastCheckMs(preset.id, System.currentTimeMillis())
             }
             descriptor
         } catch (e: Exception) {
@@ -2306,15 +2408,15 @@ class RimeDataManager(
             )
             throw e
         } finally {
-            partFiles.forEach { f -> runCatching { f.delete() } }
+            tempFiles.forEach { f -> runCatching { f.delete() } }
         }
     }
 
     /**
      * Checks and incrementally updates a rolling live lexicon preset (defaulting to daily hotwords)
-     * using HTTP `ETag` / `If-None-Match` conditional requests. When upstream has no new commits
-     * (all parts return `304 Not Modified`), returns [LiveLexiconSyncResult.AlreadyUpToDate]
-     * immediately without recompiling Rime dictionaries.
+     * using HTTP `ETag` / `If-None-Match` conditional requests (with content SHA-256 fallback for
+     * endpoints like Sogou `.scel` that omit `ETag`). Returns [LiveLexiconSyncResult.AlreadyUpToDate]
+     * immediately without recompiling Rime dictionaries when all reachable sources are unchanged.
      */
     suspend fun refreshLiveHotwordsLexicon(
         force: Boolean = false,
@@ -2325,6 +2427,25 @@ class RimeDataManager(
         httpClient = httpClient
     )
 
+    /**
+     * Silently checks and refreshes the subscribed daily hotwords lexicon if it is installed,
+     * enabled, and older than [maxAgeMillis] (default 24 hours). Never blocks IME startup.
+     */
+    suspend fun refreshLiveHotwordsIfStale(
+        maxAgeMillis: Long = LIVE_HOTWORDS_AUTO_REFRESH_INTERVAL_MS,
+        nowMillis: Long = System.currentTimeMillis(),
+        httpClient: OkHttpClient? = null
+    ): LiveLexiconSyncResult? {
+        val presetId = RemoteLexiconCatalog.ID_LIVE_DAILY_HOTWORDS
+        val existing = getUserLexiconManager().findLexicon(presetId) ?: return null
+        if (!existing.enabled) return null
+        val lastCheck = maxOf(readLiveLexiconLastCheckMs(presetId), existing.updatedAtMs)
+        if (lastCheck > 0L && (nowMillis - lastCheck) < maxAgeMillis) {
+            return null
+        }
+        return refreshLiveHotwordsLexicon(force = false, httpClient = httpClient)
+    }
+
     suspend fun refreshLiveRemoteLexicon(
         presetId: String,
         force: Boolean = false,
@@ -2333,10 +2454,10 @@ class RimeDataManager(
         val preset = RemoteLexiconCatalog.findPreset(presetId)
             ?: throw IllegalArgumentException("未知开源词库: $presetId")
         val existing = getUserLexiconManager().findLexicon(preset.id)
-        val savedEtags = readRemoteLexiconEtags(preset.id)
-        val parts = preset.allSourceParts()
+        val savedFingerprints = readRemoteLexiconEtags(preset.id)
+        val parts = preset.allTypedSourceParts()
 
-        if (force || existing == null || savedEtags.size != parts.size || savedEtags.any { it.isBlank() }) {
+        if (force || existing == null || savedFingerprints.size != parts.size || savedFingerprints.all { it.isBlank() }) {
             val desc = downloadRemoteOpenLexicon(preset.id, httpClient = httpClient)
             return@withContext LiveLexiconSyncResult.Updated(desc)
         }
@@ -2349,103 +2470,160 @@ class RimeDataManager(
             .build()
 
         val downloadedPartFiles = arrayOfNulls<File>(parts.size)
-        val latestEtags = savedEtags.toMutableList()
+        val latestFingerprints = savedFingerprints.toMutableList()
         var anyModified = false
+        var reachableParts = 0
+        var firstError: Exception? = null
 
         try {
             _deploymentState.value = RimeDeploymentState.Deploying(
                 progress = 0.12f,
                 message = "正在检查「${preset.displayName}」上游更新…"
             )
-            parts.forEachIndexed { idx, (partUrl, partExpectedSha) ->
-                val req = Request.Builder()
-                    .url(partUrl)
-                    .header("If-None-Match", savedEtags[idx])
-                    .get()
-                    .build()
-                client.newCall(req).execute().use { resp ->
-                    when {
-                        resp.code == 304 -> Unit
-                        resp.isSuccessful -> {
-                            anyModified = true
-                            latestEtags[idx] = resp.header("ETag").orEmpty().trim()
-                            val partFile = File(cnDictsDir, ".${preset.id}.live$idx.tmp")
-                            downloadedPartFiles[idx] = partFile
-                            val body = resp.body ?: throw IllegalStateException("空响应体")
-                            val digest = MessageDigest.getInstance("SHA-256")
-                            var bytes = 0L
-                            body.byteStream().use { input ->
-                                FileOutputStream(partFile).use { output ->
-                                    val buf = ByteArray(32 * 1024)
-                                    var n = input.read(buf)
-                                    while (n > 0) {
-                                        output.write(buf, 0, n)
-                                        digest.update(buf, 0, n)
-                                        bytes += n
-                                        n = input.read(buf)
+            parts.forEachIndexed { idx, part ->
+                val savedFp = savedFingerprints[idx]
+                val savedEtag = when {
+                    savedFp.startsWith("etag:") -> savedFp.removePrefix("etag:").trim()
+                    savedFp.startsWith("sha256:") -> ""
+                    else -> savedFp.trim()
+                }
+                val savedSha = if (savedFp.startsWith("sha256:")) {
+                    savedFp.removePrefix("sha256:").trim()
+                } else {
+                    ""
+                }
+                try {
+                    val reqBuilder = Request.Builder()
+                        .url(part.url)
+                        .header("User-Agent", REMOTE_LEXICON_USER_AGENT)
+                        .get()
+                    if (savedEtag.isNotEmpty()) {
+                        reqBuilder.header("If-None-Match", savedEtag)
+                    }
+                    client.newCall(reqBuilder.build()).execute().use { resp ->
+                        when {
+                            resp.code == 304 -> {
+                                reachableParts++
+                            }
+                            resp.isSuccessful -> {
+                                reachableParts++
+                                val partFile = File(cnDictsDir, ".${preset.id}.live$idx.tmp")
+                                val body = resp.body ?: throw IllegalStateException("空响应体")
+                                val digest = MessageDigest.getInstance("SHA-256")
+                                var bytes = 0L
+                                body.byteStream().use { input ->
+                                    FileOutputStream(partFile).use { output ->
+                                        val buf = ByteArray(32 * 1024)
+                                        var n = input.read(buf)
+                                        while (n > 0) {
+                                            output.write(buf, 0, n)
+                                            digest.update(buf, 0, n)
+                                            bytes += n
+                                            n = input.read(buf)
+                                        }
                                     }
                                 }
-                            }
-                            if (bytes <= 0L) throw IllegalStateException("下载内容为空")
-                            val expectedSha = partExpectedSha?.trim()?.lowercase()
-                            if (!expectedSha.isNullOrEmpty()) {
+                                if (bytes <= 0L) {
+                                    runCatching { partFile.delete() }
+                                    throw IllegalStateException("下载内容为空")
+                                }
                                 val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
-                                if (actualSha != expectedSha) {
+                                val expectedSha = part.expectedSha256?.trim()?.lowercase()
+                                if (!expectedSha.isNullOrEmpty() && actualSha != expectedSha) {
+                                    runCatching { partFile.delete() }
                                     throw SecurityException("SHA-256 校验未通过，已中止挂载")
                                 }
+                                downloadedPartFiles[idx] = partFile
+                                val nextFp = formatPartFingerprint(resp.header("ETag"), actualSha)
+                                latestFingerprints[idx] = nextFp
+                                val unchangedBySha = savedSha.isNotEmpty() && actualSha == savedSha
+                                if (!unchangedBySha) {
+                                    anyModified = true
+                                }
                             }
+                            else -> throw IllegalStateException("HTTP ${resp.code}")
                         }
-                        else -> throw IllegalStateException("HTTP ${resp.code}")
                     }
+                } catch (e: Exception) {
+                    if (!preset.isLiveRolling || e is SecurityException) {
+                        throw e
+                    }
+                    if (firstError == null) firstError = e
                 }
             }
 
+            if (reachableParts == 0) {
+                throw firstError ?: IllegalStateException("所有热词源均不可用")
+            }
+
             if (!anyModified) {
+                writeLiveLexiconLastCheckMs(preset.id, System.currentTimeMillis())
                 val ready = buildReadyState(wordCount = rimeBridge.wordCount, deployDurationMs = 1L)
                 _deploymentState.value = ready
                 return@withContext LiveLexiconSyncResult.AlreadyUpToDate(existing)
             }
 
             // At least one part changed: fetch any remaining 304-skipped parts so we compile a complete table
-            parts.forEachIndexed { idx, (partUrl, partExpectedSha) ->
+            parts.forEachIndexed { idx, part ->
                 if (downloadedPartFiles[idx] != null) return@forEachIndexed
-                val partFile = File(cnDictsDir, ".${preset.id}.live$idx.tmp")
-                downloadedPartFiles[idx] = partFile
-                val req = Request.Builder().url(partUrl).get().build()
-                client.newCall(req).execute().use { resp ->
-                    if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
-                    latestEtags[idx] = resp.header("ETag").orEmpty().trim()
-                    val body = resp.body ?: throw IllegalStateException("空响应体")
-                    val digest = MessageDigest.getInstance("SHA-256")
-                    var bytes = 0L
-                    body.byteStream().use { input ->
-                        FileOutputStream(partFile).use { output ->
-                            val buf = ByteArray(32 * 1024)
-                            var n = input.read(buf)
-                            while (n > 0) {
-                                output.write(buf, 0, n)
-                                digest.update(buf, 0, n)
-                                bytes += n
-                                n = input.read(buf)
+                try {
+                    val partFile = File(cnDictsDir, ".${preset.id}.live$idx.tmp")
+                    val req = Request.Builder()
+                        .url(part.url)
+                        .header("User-Agent", REMOTE_LEXICON_USER_AGENT)
+                        .get()
+                        .build()
+                    client.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) throw IllegalStateException("HTTP ${resp.code}")
+                        val body = resp.body ?: throw IllegalStateException("空响应体")
+                        val digest = MessageDigest.getInstance("SHA-256")
+                        var bytes = 0L
+                        body.byteStream().use { input ->
+                            FileOutputStream(partFile).use { output ->
+                                val buf = ByteArray(32 * 1024)
+                                var n = input.read(buf)
+                                while (n > 0) {
+                                    output.write(buf, 0, n)
+                                    digest.update(buf, 0, n)
+                                    bytes += n
+                                    n = input.read(buf)
+                                }
                             }
                         }
-                    }
-                    if (bytes <= 0L) throw IllegalStateException("下载内容为空")
-                    val expectedSha = partExpectedSha?.trim()?.lowercase()
-                    if (!expectedSha.isNullOrEmpty()) {
+                        if (bytes <= 0L) {
+                            runCatching { partFile.delete() }
+                            throw IllegalStateException("下载内容为空")
+                        }
                         val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
-                        if (actualSha != expectedSha) {
+                        val expectedSha = part.expectedSha256?.trim()?.lowercase()
+                        if (!expectedSha.isNullOrEmpty() && actualSha != expectedSha) {
+                            runCatching { partFile.delete() }
                             throw SecurityException("SHA-256 校验未通过，已中止挂载")
                         }
+                        downloadedPartFiles[idx] = partFile
+                        latestFingerprints[idx] = formatPartFingerprint(resp.header("ETag"), actualSha)
+                    }
+                } catch (e: Exception) {
+                    if (!preset.isLiveRolling || e is SecurityException) {
+                        throw e
                     }
                 }
             }
 
-            val orderedFiles = downloadedPartFiles.filterNotNull()
-            val descriptor = openSequentialFiles(orderedFiles).use { mergedStream ->
-                installRemoteOpenLexiconFromStreamSync(preset, mergedStream)
+            val typedFiles = ArrayList<Pair<File, RemoteLexiconFormat>>(parts.size)
+            parts.forEachIndexed { idx, part ->
+                val f = downloadedPartFiles[idx]
+                if (f != null && f.isFile && f.length() > 0L) {
+                    typedFiles.add(f to part.format)
+                }
             }
-            writeRemoteLexiconEtags(preset.id, latestEtags)
+            if (typedFiles.isEmpty()) {
+                throw firstError ?: IllegalStateException("热词合并内容为空")
+            }
+
+            val descriptor = installRemoteOpenLexiconFromTypedFilesSync(preset, typedFiles)
+            writeRemoteLexiconEtags(preset.id, latestFingerprints)
+            writeLiveLexiconLastCheckMs(preset.id, System.currentTimeMillis())
             LiveLexiconSyncResult.Updated(descriptor)
         } catch (e: Exception) {
             _deploymentState.value = RimeDeploymentState.Error(
@@ -2486,8 +2664,26 @@ class RimeDataManager(
         }
     }
 
+    private fun remoteLexiconLastCheckFile(presetId: String): File =
+        File(File(sharedDir, "cn_dicts"), ".last_check_$presetId.txt")
+
+    private fun readLiveLexiconLastCheckMs(presetId: String): Long {
+        val file = remoteLexiconLastCheckFile(presetId)
+        if (!file.isFile) return 0L
+        return runCatching { file.readText(Charsets.UTF_8).trim().toLongOrNull() ?: 0L }.getOrDefault(0L)
+    }
+
+    private fun writeLiveLexiconLastCheckMs(presetId: String, timestampMs: Long) {
+        runCatching {
+            val file = remoteLexiconLastCheckFile(presetId)
+            file.parentFile?.mkdirs()
+            file.writeText(timestampMs.toString(), Charsets.UTF_8)
+        }
+    }
+
     suspend fun removeRemoteOpenLexicon(presetId: String): Boolean {
         runCatching { remoteLexiconEtagFile(presetId).delete() }
+        runCatching { remoteLexiconLastCheckFile(presetId).delete() }
         return deleteUserLexicon(presetId)
     }
 
@@ -2922,6 +3118,8 @@ class RimeDataManager(
         const val CUSTOM_SCHEMA_ID_FILENAME = ".custom_schema_id"
         const val BUILTIN_ASSETS_VERSION_FILENAME = ".builtin_assets_version"
         const val BUILTIN_ASSETS_VERSION = "3.9.5-low-latency-14key"
+        const val LIVE_HOTWORDS_AUTO_REFRESH_INTERVAL_MS = 24L * 60L * 60L * 1000L
+        private const val REMOTE_LEXICON_USER_AGENT = "Mozilla/5.0 (Linux; Android 14) TypeNeo/3.9"
 
         val OPENCC_ASSET_FILES = listOf(
             "opencc/s2tw.json",

@@ -196,8 +196,15 @@ class CandidateContextReranker(
             return null
         }
         val leadMeta = rimeCandidateMeta[0]
-        // Strict anti-regression gate: never override trusted dictionary hits or partial prefixes.
-        if (!leadMeta.isSentence || !leadMeta.isFullCoverage) {
+        val beamSlotCount = beamSlotCharLists?.size ?: 0
+        val allowBeamOnLead = neuralBeamDecoder != null &&
+            beamSlotCount >= Flypy14SlotCharIndex.MIN_BEAM_SYLLABLES &&
+            isLeadCandidateEligibleForBeam(leadMeta, beamSlotCount)
+        val isStrictSentenceLead = leadMeta.isSentence && leadMeta.isFullCoverage
+        // Strict anti-regression gate: never override trusted 2-4 char dictionary hits or partial prefixes,
+        // while allowing 5+ syllable full-length sentences to trigger neural beam even if Rime flagged them
+        // as `user_phrase`/`completion` instead of `sentence`.
+        if (!isStrictSentenceLead && !allowBeamOnLead) {
             return null
         }
 
@@ -359,12 +366,16 @@ class CandidateContextReranker(
         isFixedCandidateOrder: Boolean,
         hasBeamSlots: Boolean,
         hasNeuralScorer: Boolean,
-        hasNeuralBeamDecoder: Boolean
+        hasNeuralBeamDecoder: Boolean,
+        beamSlotCount: Int = 0
     ): Boolean {
         if (isFixedCandidateOrder || rimeCandidateMeta.isEmpty()) return false
         val lead = rimeCandidateMeta[0]
+        val effectiveSlots = if (beamSlotCount > 0) beamSlotCount else if (hasBeamSlots) Flypy14SlotCharIndex.MIN_BEAM_SYLLABLES else 0
+        if (hasBeamSlots && hasNeuralBeamDecoder && isLeadCandidateEligibleForBeam(lead, effectiveSlots)) {
+            return true
+        }
         if (!lead.isSentence || !lead.isFullCoverage) return false
-        if (hasBeamSlots && hasNeuralBeamDecoder) return true
         if (!hasNeuralScorer) return false
         var fullSentenceCount = 0
         val limit = minOf(MAX_NEURAL_SCAN_WINDOW, rimeCandidateMeta.size)
@@ -378,8 +389,29 @@ class CandidateContextReranker(
         return false
     }
 
+    internal fun isLeadCandidateEligibleForBeam(
+        leadMeta: RimeCandidate,
+        beamSlotCount: Int
+    ): Boolean {
+        if (leadMeta.isSentence && leadMeta.isFullCoverage) return true
+        // Long sentences (5+ syllables, e.g. 12-char `完全不知到这个人在说什么`) cannot be a regular
+        // 2-4 char dictionary hotword; allow beam rescue when Rime covered all slots even if flagged
+        // as user_phrase/completion instead of sentence.
+        if (beamSlotCount >= LONG_SENTENCE_BEAM_MIN_SLOTS) {
+            val textLen = leadMeta.text.length
+            if (leadMeta.isFullCoverage && textLen >= LONG_SENTENCE_BEAM_MIN_SLOTS) {
+                return true
+            }
+            if (textLen == beamSlotCount && leadMeta.text.all { it.code >= 0x3400 }) {
+                return true
+            }
+        }
+        return false
+    }
+
     companion object {
         const val WINDOW_SIZE: Int = 12
+        const val LONG_SENTENCE_BEAM_MIN_SLOTS: Int = 5
         const val MAX_NEURAL_CANDIDATES: Int = 6
         const val MAX_FUSED_MISSING_RIME_SENTENCES: Int = 2
         const val MAX_MERGED_SENTENCES: Int = 8

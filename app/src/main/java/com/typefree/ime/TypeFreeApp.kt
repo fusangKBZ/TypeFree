@@ -9,6 +9,7 @@ import com.typefree.ime.ime.engine.Flypy14SlotCharIndex
 import com.typefree.ime.ime.engine.RimeDataManager
 import com.typefree.ime.ime.engine.RimeDeploymentState
 import com.typefree.ime.ime.engine.RimeInputEngine
+import com.typefree.rime.NeuralRerankerBridge
 import com.typefree.ime.localai.LocalAiProcessInit
 import com.typefree.ime.localai.LocalAiServiceClient
 import com.typefree.ime.localai.LocalInferenceEngineBootstrap
@@ -72,15 +73,39 @@ class TypeFreeApp : Application() {
             neuralAsyncDispatcher = RimeInputEngine.createDefaultNeuralAsyncDispatcher()
         )
         rimeInputEngine.setFixedCandidateOrder(repository.settings.value.fixedCandidateOrder)
+        rimeInputEngine.ensureNeuralReady = {
+            if (!Flypy14SlotCharIndex.shared.isLoaded) {
+                val slotOk = Flypy14SlotCharIndex.shared.loadFromContextAssets(this@TypeFreeApp)
+                Log.i("TypeFreeRime", "Lazy-loaded Flypy14SlotCharIndex: ok=$slotOk")
+            }
+            if (!NeuralRerankerBridge.isLoaded() && rimeDataManager.installedNeuralModelFile() != null) {
+                val modelOk = rimeDataManager.syncNeuralRerankerRuntime()
+                Log.i(
+                    "TypeFreeRime",
+                    "Lazy-loaded NeuralReranker: ok=$modelOk, err='${NeuralRerankerBridge.lastLoadError()}'"
+                )
+            }
+        }
         appScope.launch {
+            val sharedEnglish = runCatching {
+                CompactEnglishLexicon.loadFromContextAssets(this@TypeFreeApp)
+            }.getOrNull()
             runCatching {
-                val sharedEnglish = CompactEnglishLexicon.loadFromContextAssets(this@TypeFreeApp)
                 rimeInputEngine.flypy14MixedMatcher.loadFromContextAssets(this@TypeFreeApp, sharedEnglish)
-                rimeInputEngine.t9MixedMatcher.loadFromContextAssets(this@TypeFreeApp, sharedEnglish)
-                Flypy14SlotCharIndex.shared.loadFromContextAssets(this@TypeFreeApp)
             }
             runCatching {
-                rimeDataManager.syncNeuralRerankerRuntime()
+                rimeInputEngine.t9MixedMatcher.loadFromContextAssets(this@TypeFreeApp, sharedEnglish)
+            }
+            runCatching {
+                val slotOk = Flypy14SlotCharIndex.shared.loadFromContextAssets(this@TypeFreeApp)
+                Log.i("TypeFreeRime", "Startup Flypy14SlotCharIndex ready=$slotOk")
+            }
+            runCatching {
+                val modelOk = rimeDataManager.syncNeuralRerankerRuntime()
+                Log.i(
+                    "TypeFreeRime",
+                    "Startup NeuralReranker ready=$modelOk, err='${NeuralRerankerBridge.lastLoadError()}'"
+                )
             }
         }
         TypeFreeBubbleController.syncBubbleService(this)
@@ -102,6 +127,17 @@ class TypeFreeApp : Application() {
                         "TypeFreeRime",
                         "librime(${rimeDataManager.rimeBridge.getVersion()}) deployed in background: words=${state.wordCount}, schema=${state.activeSchemaId}, full=${state.hasFullRimeIce}, durationMs=${state.deployDurationMs}"
                     )
+                    appScope.launch {
+                        runCatching {
+                            rimeDataManager.refreshLiveHotwordsIfStale()
+                        }.onSuccess { syncRes ->
+                            if (syncRes != null) {
+                                Log.i("TypeFreeRime", "Background daily hotwords check completed: $syncRes")
+                            }
+                        }.onFailure { err ->
+                            Log.w("TypeFreeRime", "Background daily hotwords check skipped: ${err.message}")
+                        }
+                    }
                 }
             } catch (e: Exception) {
                 Log.e("TypeFreeRime", "Failed to deploy Rime in background", e)

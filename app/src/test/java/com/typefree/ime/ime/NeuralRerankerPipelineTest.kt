@@ -656,4 +656,122 @@ class NeuralRerankerPipelineTest {
         engine.requestMoreCandidates(24)
         assertEquals(24, fakeClient.pageSize)
     }
+
+    @Test
+    fun longSentenceBeamFallback_rescues12SyllableSentenceEvenWhenRimeFlagsUserPhraseAndProtectsShortHotwords() {
+        val reranker = CandidateContextReranker()
+        val beamCalls = AtomicInteger(0)
+        val mockBeam = NeuralBeamDecoder { _, slots ->
+            beamCalls.incrementAndGet()
+            if (slots.size == 12) {
+                listOf(
+                    NeuralBeamCandidate("完全不知道这个人在说什么", -2.21f),
+                    NeuralBeamCandidate("完全不知道这个人在说甚么", -2.84f)
+                )
+            } else {
+                listOf(NeuralBeamCandidate("文集二", -4.0f))
+            }
+        }
+        val mockScorer = NeuralSentenceScorer { _, missing ->
+            FloatArray(missing.size) { -3.06f }
+        }
+
+        // Case 1: 3-char exact hotword (`文吉儿`) flagged as non-sentence -> MUST remain 100% protected!
+        val hotwordOut = reranker.rerank(
+            rimeCandidates = listOf(FlypyCandidate("文吉儿"), FlypyCandidate("文集二")),
+            rimeCandidateMeta = listOf(
+                RimeCandidate("文吉儿", isSentence = false, isFullCoverage = true),
+                RimeCandidate("文集二", isSentence = true, isFullCoverage = true)
+            ),
+            beamSlotCharLists = listOf("文", "吉", "儿"),
+            neuralBeamDecoder = mockBeam,
+            neuralScorer = mockScorer
+        )
+        assertEquals(0, beamCalls.get())
+        assertEquals("文吉儿", hotwordOut[0].candidate.text)
+
+        // Case 2: 12-syllable sentence `完全不知到这个人在说什么` even if Rime flagged it `'F'` (user_phrase/completion)
+        // instead of `'S'` -> MUST still trigger neural beam rescue and rank `完全不知道这个人在说什么` #1!
+        val twelveSlots = listOf("完", "全", "不", "知", "道到", "这", "个", "人", "在", "说", "什", "么")
+        val longOut = reranker.rerank(
+            rimeCandidates = listOf(
+                FlypyCandidate("完全不知到这个人在说什么"),
+                FlypyCandidate("完全不知道")
+            ),
+            rimeCandidateMeta = listOf(
+                RimeCandidate("完全不知到这个人在说什么", isSentence = false, isFullCoverage = true),
+                RimeCandidate("完全不知道", isSentence = false, isFullCoverage = false)
+            ),
+            beamSlotCharLists = twelveSlots,
+            neuralBeamDecoder = mockBeam,
+            neuralScorer = mockScorer
+        )
+        assertEquals(1, beamCalls.get())
+        assertEquals("完全不知道这个人在说什么", longOut[0].candidate.text)
+    }
+
+    @Test
+    fun flypy14AndFlypy26Engines_supportLazySelfHealingAndBeamDecodeOn12Syllables() {
+        val index = Flypy14SlotCharIndex()
+        val miniDict = sequenceOf(
+            "---", "name: 8105", "...",
+            "完\twan\t1000", "全\tquan\t1000", "不\tbu\t2000", "知\tzhi\t2000",
+            "到\tdao\t3000", "道\tdao\t2000", "这\tzhe\t2000", "个\tge\t2000",
+            "人\tren\t2000", "在\tzai\t2000", "说\tshuo\t2000", "什\tshen\t2000", "么\tme\t2000"
+        )
+        val recoveryInvocations = AtomicInteger(0)
+
+        for ((scheme, rawCode) in listOf(
+            InputScheme.RIME_DOUBLE_PINYIN_FLYPY_14 to "QJQEBUCUDCCEGEEDZDUOUDmE",
+            InputScheme.RIME_DOUBLE_PINYIN_FLYPY to "wjqrbuvidcvegerfzduoufme"
+        )) {
+            val localIndex = Flypy14SlotCharIndex()
+            val typedBuf = StringBuilder()
+            val fakeClient = FakeRimeClient {
+                val code = typedBuf.toString()
+                if (code == rawCode) {
+                    RimeContextSnapshot(
+                        preedit = code,
+                        rawInput = code,
+                        candidates = listOf(
+                            RimeCandidate("完全不知到这个人在说什么", isSentence = true, isFullCoverage = true),
+                            RimeCandidate("完全不知道", isSentence = false, isFullCoverage = false)
+                        )
+                    )
+                } else {
+                    RimeContextSnapshot(
+                        preedit = code,
+                        rawInput = code,
+                        candidates = listOf(RimeCandidate("完全", isSentence = false, isFullCoverage = true))
+                    )
+                }
+            }
+            val engine = RimeInputEngine(
+                rimeBridge = fakeClient,
+                initialScheme = scheme,
+                neuralSentenceScorer = NeuralSentenceScorer { _, missing -> FloatArray(missing.size) { -3.06f } },
+                neuralBeamDecoder = NeuralBeamDecoder { _, slots ->
+                    if (slots.size == 12) {
+                        listOf(NeuralBeamCandidate("完全不知道这个人在说什么", -2.21f))
+                    } else {
+                        emptyList()
+                    }
+                },
+                flypy14SlotCharIndex = localIndex
+            )
+            engine.ensureNeuralReady = {
+                recoveryInvocations.incrementAndGet()
+                localIndex.loadFromLines(miniDict)
+            }
+
+            // Type all 24 keys; lazy self-healing loads localIndex on first key and rescues 12-syllable sentence!
+            for (ch in rawCode) {
+                typedBuf.append(ch)
+                engine.onKey(KeyInput.CharKey(ch))
+            }
+            assertTrue("Lazy recovery should load slot index for $scheme", localIndex.isLoaded)
+            assertEquals("完全不知道这个人在说什么", engine.state.value.candidates.firstOrNull()?.text)
+        }
+        assertTrue(recoveryInvocations.get() >= 2)
+    }
 }

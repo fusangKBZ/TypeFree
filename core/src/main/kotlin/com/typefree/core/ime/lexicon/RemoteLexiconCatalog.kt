@@ -4,8 +4,15 @@ import kotlin.math.ln
 
 enum class RemoteLexiconFormat {
     THUOCL_PLAIN_TSV,
-    RIME_DICT_YAML
+    RIME_DICT_YAML,
+    SOGOU_SCEL
 }
+
+data class RemoteLexiconSourcePart(
+    val url: String,
+    val expectedSha256: String? = null,
+    val format: RemoteLexiconFormat
+)
 
 /**
  * Verified open-source online lexicon preset downloadable on demand from GitHub
@@ -30,7 +37,8 @@ data class RemoteLexiconPreset(
     val isLargeWarning: Boolean = false,
     val isLiveRolling: Boolean = false,
     val secondaryUrls: List<String> = emptyList(),
-    val secondaryExpectedSha256s: List<String> = emptyList()
+    val secondaryExpectedSha256s: List<String> = emptyList(),
+    val secondaryFormats: List<RemoteLexiconFormat> = emptyList()
 ) {
     /**
      * Ordered list of `(url, optionalExpectedSha256)` pairs that compose this preset.
@@ -40,6 +48,25 @@ data class RemoteLexiconPreset(
         parts.add(url to expectedSha256)
         secondaryUrls.forEachIndexed { idx, extraUrl ->
             parts.add(extraUrl to secondaryExpectedSha256s.getOrNull(idx)?.takeIf { it.isNotBlank() })
+        }
+        return parts
+    }
+
+    /**
+     * Ordered list of typed source parts preserving per-part format for mixed-source presets
+     * (e.g. Sogou live `.scel` merged with Rime Frost `.dict.yaml`).
+     */
+    fun allTypedSourceParts(): List<RemoteLexiconSourcePart> {
+        val parts = ArrayList<RemoteLexiconSourcePart>(1 + secondaryUrls.size)
+        parts.add(RemoteLexiconSourcePart(url = url, expectedSha256 = expectedSha256, format = format))
+        secondaryUrls.forEachIndexed { idx, extraUrl ->
+            parts.add(
+                RemoteLexiconSourcePart(
+                    url = extraUrl,
+                    expectedSha256 = secondaryExpectedSha256s.getOrNull(idx)?.takeIf { it.isNotBlank() },
+                    format = secondaryFormats.getOrNull(idx) ?: format
+                )
+            )
         }
         return parts
     }
@@ -60,6 +87,8 @@ object RemoteLexiconCatalog {
     const val MOEGIRL_RELEASE_TAG = "20261024"
     const val ZHWIKI_RELEASE_TAG = "0.3.1"
     const val ZHWIKI_DATE = "20261018"
+    const val SOGOU_OFFICIAL_HOTWORDS_SCEL_URL =
+        "https://pinyin.sogou.com/d/dict/download_cell.php?id=4&name=%E7%BD%91%E7%BB%9C%E6%B5%81%E8%A1%8C%E6%96%B0%E8%AF%8D%E3%80%90%E5%AE%98%E6%96%B9%E6%8E%A8%E8%8D%90%E3%80%91"
 
     const val ID_LIVE_DAILY_HOTWORDS = "remote_live_daily_hotwords"
     const val ID_FROST_CORRECTIONS = "remote_frost_corrections"
@@ -140,16 +169,21 @@ object RemoteLexiconCatalog {
     private val ALL_PRESETS: List<RemoteLexiconPreset> = listOf(
         RemoteLexiconPreset(
             id = ID_LIVE_DAILY_HOTWORDS,
-            displayName = "每日热词实时订阅 (知乎热榜 + 网络新梗)",
+            displayName = "每日热词实时订阅 (搜狗全网热词 + 知乎热榜 + 网络新梗)",
             categoryLabel = "实时日更",
-            sizeLabel = "~170 KB",
-            subtitle = "直连开源白霜主分支每日自动合入的知乎热榜新词与互联网热梗，支持 ETag 增量检查更新，秒级同步不污染高频词",
-            url = "https://raw.githubusercontent.com/gaboolic/rime-frost/master/cn_dicts/others.dict.yaml",
-            format = RemoteLexiconFormat.RIME_DICT_YAML,
-            expectedBytes = 170_000L,
+            sizeLabel = "~410 KB",
+            subtitle = "融合搜狗官方实时《网络流行新词》(.scel) + 白霜知乎热榜与网络新梗，覆盖微博/抖音/小红书/综艺热点，支持自动按天保鲜与防污染限权",
+            url = SOGOU_OFFICIAL_HOTWORDS_SCEL_URL,
+            format = RemoteLexiconFormat.SOGOU_SCEL,
+            expectedBytes = 415_000L,
             isLiveRolling = true,
             secondaryUrls = listOf(
+                "https://raw.githubusercontent.com/gaboolic/rime-frost/master/cn_dicts/others.dict.yaml",
                 "https://raw.githubusercontent.com/gaboolic/rime-frost/master/cn_dicts_cell/exthot.dict.yaml"
+            ),
+            secondaryFormats = listOf(
+                RemoteLexiconFormat.RIME_DICT_YAML,
+                RemoteLexiconFormat.RIME_DICT_YAML
             )
         ),
         RemoteLexiconPreset(

@@ -67,9 +67,11 @@ import com.typefree.ime.i18n.AppStrings
 import com.typefree.ime.i18n.LocalAppLanguage
 import com.typefree.ime.i18n.tr
 import com.typefree.ime.ime.KeyboardMetrics
+import com.typefree.ime.ime.engine.Flypy14SlotCharIndex
 import com.typefree.ime.ime.engine.NeuralRerankerPolicy
 import com.typefree.ime.ime.engine.RimeDataManager
 import com.typefree.ime.ime.engine.RimeDeploymentState
+import com.typefree.rime.NeuralRerankerBridge
 import com.typefree.ime.ui.AppDestinations
 import com.typefree.ime.ui.components.ContinuousRoundedCornerShape
 import com.typefree.ime.ui.components.SpringSegmentedControl
@@ -1048,6 +1050,20 @@ private fun KeyboardDictionaryPane(
 
         // 端侧神经整句重排模型 (chinese-ime-lm · Apache-2.0 · 纯 C++17 ARM64 NEON)
         val recommendedNeural = RimeDataManager.NEURAL_MODEL_PRESETS.first()
+        var neuralReloadTick by remember { mutableIntStateOf(0) }
+        val isNeuralRuntimeLoaded = remember(activeNeuralId, metadataVersion, rimeDeployState, neuralReloadTick) {
+            NeuralRerankerBridge.isLoaded()
+        }
+        val isSlotIndexLoaded = remember(activeNeuralId, metadataVersion, neuralReloadTick) {
+            Flypy14SlotCharIndex.shared.isLoaded
+        }
+        val neuralLoadError = remember(activeNeuralId, isNeuralRuntimeLoaded, neuralReloadTick) {
+            if (isNeuralRuntimeLoaded) "" else NeuralRerankerBridge.lastLoadError()
+        }
+        val neuralDiag = remember(activeNeuralId, metadataVersion, neuralReloadTick) {
+            TypeFreeApp.instance.rimeInputEngine.neuralDiagnostics
+        }
+        val isDynamicFreqPaused = settings.fixedCandidateOrder == true
         val recommendedNeuralPartial = remember(metadataVersion, rimeDeployState, recommendedNeural.id) {
             rimeDataManager.neuralPartialProgress(recommendedNeural)
         }
@@ -1060,8 +1076,10 @@ private fun KeyboardDictionaryPane(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             border = BorderStroke(
                 1.dp,
-                if (!activeNeuralId.isNullOrBlank()) {
+                if (!activeNeuralId.isNullOrBlank() && isNeuralRuntimeLoaded && !isDynamicFreqPaused) {
                     TypeFreeEmerald.copy(alpha = 0.45f)
+                } else if (!activeNeuralId.isNullOrBlank()) {
+                    TypeFreeAmber.copy(alpha = 0.55f)
                 } else {
                     MaterialTheme.colorScheme.outline.copy(alpha = 0.52f)
                 }
@@ -1088,28 +1106,76 @@ private fun KeyboardDictionaryPane(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = if (!activeNeuralId.isNullOrBlank()) {
-                                "已启用 ARM64 NEON 整句语义重排 · 仅重排整句候选，100% 保护词典专名与热词"
-                            } else {
-                                "仅 8 MB 即可专治 14 键/T9 长句语义不通（搭配 10 MB 八股文，无需 365 MB 万象），纯离线零上传"
+                            text = when {
+                                activeNeuralId.isNullOrBlank() ->
+                                    "仅 8 MB 即可专治 14 键/T9 长句语义不通（搭配 10 MB 八股文，无需 365 MB 万象），纯离线零上传"
+                                isDynamicFreqPaused ->
+                                    "已关闭「智能词频动态调频」，神经整句重排已按固定顺序策略暂停；重新开启即可恢复生效"
+                                !isNeuralRuntimeLoaded -> {
+                                    val errSuffix = if (neuralLoadError.isNotBlank()) "（$neuralLoadError）" else ""
+                                    "模型文件已就绪但尚未加载到内存$errSuffix，点击下方「重新加载」立即激活"
+                                }
+                                else -> {
+                                    val slotHint = if (isSlotIndexLoaded) "14键字表就绪" else "14键字表加载中"
+                                    val hitHint = if (neuralDiag.beamSuccessCount > 0) {
+                                        " · 已纠偏 ${neuralDiag.beamSuccessCount} 次 (${neuralDiag.lastBeamLatencyMs}ms)"
+                                    } else {
+                                        ""
+                                    }
+                                    "ARM64 NEON 运行中 · $slotHint$hitHint · 仅重排整句，100% 保护词典热词"
+                                }
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     if (!activeNeuralId.isNullOrBlank()) {
+                        val badgeColor = if (isNeuralRuntimeLoaded && !isDynamicFreqPaused) TypeFreeEmerald else TypeFreeAmber
+                        val badgeLabel = when {
+                            isDynamicFreqPaused -> "已暂停"
+                            isNeuralRuntimeLoaded -> "运行中"
+                            else -> "未加载"
+                        }
                         Surface(
                             shape = RoundedCornerShape(50),
-                            color = TypeFreeEmerald.copy(alpha = 0.14f)
+                            color = badgeColor.copy(alpha = 0.14f)
                         ) {
                             Text(
-                                text = "已启用",
+                                text = badgeLabel,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = TypeFreeEmerald,
+                                color = badgeColor,
                                 modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
                             )
                         }
+                    }
+                }
+
+                if (!activeNeuralId.isNullOrBlank() && (!isNeuralRuntimeLoaded || !isSlotIndexLoaded)) {
+                    FilledTonalButton(
+                        onClick = {
+                            scope.launch {
+                                val (slotOk, modelOk) = withContext(Dispatchers.IO) {
+                                    val s = Flypy14SlotCharIndex.shared.loadFromContextAssets(context)
+                                    val m = rimeDataManager.syncNeuralRerankerRuntime()
+                                    s to m
+                                }
+                                neuralReloadTick++
+                                val err = NeuralRerankerBridge.lastLoadError()
+                                Toast.makeText(
+                                    context,
+                                    if (modelOk && slotOk) "✓ 神经重排与 14 键字表已重新加载"
+                                    else "重载状态: 模型=$modelOk 字表=$slotOk ${err.take(40)}",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                        },
+                        enabled = !isDeployingRime,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text("重新加载神经重排运行态", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
 

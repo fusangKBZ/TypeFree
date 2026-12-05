@@ -3,6 +3,7 @@ package com.typefree.ime.ime.engine
 import com.typefree.ime.data.InputScheme
 import com.typefree.ime.data.SnippetEntry
 import com.typefree.ime.ime.flypy.FlypyCandidate
+import com.typefree.rime.NeuralRerankerBridge
 import com.typefree.rime.RimeBridge
 import com.typefree.rime.RimeSessionClient
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -11,6 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -64,11 +66,30 @@ class RimeInputEngine(
     @Volatile
     private var pendingNeuralFuture: CompletableFuture<Unit>? = null
 
+    data class NeuralRuntimeDiagnostics(
+        val beamSuccessCount: Int = 0,
+        val lastBeamLatencyMs: Long = 0L,
+        val lastBeamTopText: String = "",
+        val lastStatusNote: String = ""
+    )
+
     /**
      * Optional callback invoked when an asynchronous background neural beam/rerank pass
      * updates [state] so IME UI controllers (e.g. [TypingController]) can repaint immediately.
      */
     var onAsyncCandidatesUpdated: (() -> Unit)? = null
+
+    /**
+     * Optional lazy self-healing hook invoked on the background neural worker when the native
+     * neural reranker or 8105 slot char index is not yet loaded.
+     */
+    var ensureNeuralReady: (() -> Unit)? = null
+
+    @Volatile
+    var neuralDiagnostics: NeuralRuntimeDiagnostics = NeuralRuntimeDiagnostics()
+        private set
+
+    private val lazyNeuralRecoveryInFlight = AtomicBoolean(false)
 
     /**
      * Optional contextual scorer and previous-word chain supplier injected by [TypingController]
@@ -82,6 +103,9 @@ class RimeInputEngine(
 
     private val isFlypy14Mode: Boolean
         get() = inputScheme == InputScheme.RIME_DOUBLE_PINYIN_FLYPY_14
+
+    private val isFlypy26Mode: Boolean
+        get() = inputScheme == InputScheme.RIME_DOUBLE_PINYIN_FLYPY
 
     var lastCommittedText: String = ""
         private set
@@ -940,6 +964,28 @@ class RimeInputEngine(
         }
     }
 
+    private fun triggerLazyNeuralRecoveryAsync() {
+        val hook = ensureNeuralReady ?: return
+        val dispatcher = neuralAsyncDispatcher
+        if (!lazyNeuralRecoveryInFlight.compareAndSet(false, true)) return
+        val task = Runnable {
+            try {
+                hook.invoke()
+            } catch (t: Throwable) {
+                neuralDiagnostics = neuralDiagnostics.copy(
+                    lastStatusNote = "自愈失败: ${t.message ?: t.javaClass.simpleName}"
+                )
+            } finally {
+                lazyNeuralRecoveryInFlight.set(false)
+            }
+        }
+        if (dispatcher != null) {
+            dispatcher.invoke(task)
+        } else {
+            task.run()
+        }
+    }
+
     private fun scheduleLatestNeuralRefinement(
         gen: Long,
         compute: () -> Pair<List<FlypyCandidate>, IntArray>?,
@@ -953,7 +999,9 @@ class RimeInputEngine(
             Runnable {
                 try {
                     if (neuralGeneration.get() != gen) return@Runnable
+                    val t0 = System.nanoTime()
                     val updated = compute() ?: return@Runnable
+                    val elapsedMs = ((System.nanoTime() - t0) / 1_000_000L).coerceAtLeast(0L)
                     var published = false
                     synchronized(statePublishLock) {
                         if (neuralGeneration.get() == gen) {
@@ -963,7 +1011,22 @@ class RimeInputEngine(
                         }
                     }
                     if (published) {
+                        val topText = updated.first.firstOrNull()?.text.orEmpty()
+                        val prevDiag = neuralDiagnostics
+                        neuralDiagnostics = prevDiag.copy(
+                            beamSuccessCount = prevDiag.beamSuccessCount + 1,
+                            lastBeamLatencyMs = elapsedMs,
+                            lastBeamTopText = topText,
+                            lastStatusNote = "ok"
+                        )
                         onAsyncCandidatesUpdated?.invoke()
+                    }
+                } catch (t: Throwable) {
+                    neuralDiagnostics = neuralDiagnostics.copy(
+                        lastStatusNote = "异常: ${t.message ?: t.javaClass.simpleName}"
+                    )
+                    runCatching {
+                        android.util.Log.w("TypeFreeRime", "Async neural refinement failed", t)
                     }
                 } finally {
                     future.complete(Unit)
@@ -1173,6 +1236,9 @@ class RimeInputEngine(
                 !isFixedCandidateOrder &&
                 neuralBeamDecoder != null
             ) {
+                if (!flypy14SlotCharIndex.isLoaded) {
+                    triggerLazyNeuralRecoveryAsync()
+                }
                 flypy14SlotCharIndex.resolveSlotsForRawCode(currentRawCode)
             } else {
                 null
@@ -1184,9 +1250,13 @@ class RimeInputEngine(
                     isFixedCandidateOrder = isFixedCandidateOrder,
                     hasBeamSlots = !beamSlots.isNullOrEmpty(),
                     hasNeuralScorer = neuralSentenceScorer != null,
-                    hasNeuralBeamDecoder = neuralBeamDecoder != null
+                    hasNeuralBeamDecoder = neuralBeamDecoder != null,
+                    beamSlotCount = beamSlots?.size ?: 0
                 )
             val deferNeural = neuralAsyncDispatcher != null && canRunFlypy14Neural
+            if (!deferNeural && canRunFlypy14Neural) {
+                ensureNeuralReady?.invoke()
+            }
             val rerankedFlypy14 = if (inCompPrefix.isEmpty() && t9PendingCommittedPrefix.isEmpty()) {
                 contextReranker.rerank(
                     rimeCandidates = rawRimeCands,
@@ -1294,9 +1364,15 @@ class RimeInputEngine(
                 val beamDec = neuralBeamDecoder
                 val ctxScorer = contextMatchScorer
                 val fixed = isFixedCandidateOrder
+                val ensureHook = ensureNeuralReady
+                val rawCodeForBeam = currentRawCode
                 scheduleLatestNeuralRefinement(
                     gen = gen,
                     compute = {
+                        if (ensureHook != null && (!NeuralRerankerBridge.isLoaded() || !flypy14SlotCharIndex.isLoaded)) {
+                            runCatching { ensureHook.invoke() }
+                        }
+                        val effectiveSlots = beamSlots ?: flypy14SlotCharIndex.resolveSlotsForRawCode(rawCodeForBeam)
                         val refined = contextReranker.rerank(
                             rimeCandidates = rawRimeCands,
                             prevPrevWord = prevPrevWord,
@@ -1305,7 +1381,7 @@ class RimeInputEngine(
                             contextScorer = ctxScorer,
                             rimeCandidateMeta = rimeCtx.candidates,
                             neuralScorer = scorer,
-                            beamSlotCharLists = beamSlots,
+                            beamSlotCharLists = effectiveSlots,
                             neuralBeamDecoder = beamDec
                         )
                         assembleFlypy14(refined)
@@ -1340,15 +1416,32 @@ class RimeInputEngine(
         }
         val (inCompPrefix, _) = T9PinyinHelper.splitRimePreedit(rimeCtx.preedit.ifEmpty { currentRawCode })
         val (prevPrevWord, prevWord) = resolveContextPrevWords()
+        val stdBeamSlots = if (
+            isFlypy26Mode &&
+            inCompPrefix.isEmpty() &&
+            !isFixedCandidateOrder &&
+            neuralBeamDecoder != null
+        ) {
+            if (!flypy14SlotCharIndex.isLoaded) {
+                triggerLazyNeuralRecoveryAsync()
+            }
+            flypy14SlotCharIndex.resolveSlotsForRawCode(currentRawCode)
+        } else {
+            null
+        }
         val canRunStdNeural = inCompPrefix.isEmpty() &&
             contextReranker.isNeuralRefinementEligible(
                 rimeCandidateMeta = rimeCtx.candidates,
                 isFixedCandidateOrder = isFixedCandidateOrder,
-                hasBeamSlots = false,
+                hasBeamSlots = !stdBeamSlots.isNullOrEmpty(),
                 hasNeuralScorer = neuralSentenceScorer != null,
-                hasNeuralBeamDecoder = false
+                hasNeuralBeamDecoder = isFlypy26Mode && neuralBeamDecoder != null,
+                beamSlotCount = stdBeamSlots?.size ?: 0
             )
         val deferNeural = neuralAsyncDispatcher != null && canRunStdNeural
+        if (!deferNeural && canRunStdNeural) {
+            ensureNeuralReady?.invoke()
+        }
         val rerankedStd = if (inCompPrefix.isEmpty()) {
             contextReranker.rerank(
                 rimeCandidates = rawEngineCands,
@@ -1357,7 +1450,9 @@ class RimeInputEngine(
                 isFixedCandidateOrder = isFixedCandidateOrder,
                 contextScorer = contextMatchScorer,
                 rimeCandidateMeta = rimeCtx.candidates,
-                neuralScorer = if (deferNeural) null else neuralSentenceScorer
+                neuralScorer = if (deferNeural) null else neuralSentenceScorer,
+                beamSlotCharLists = if (deferNeural) null else stdBeamSlots,
+                neuralBeamDecoder = if (deferNeural || !isFlypy26Mode) null else neuralBeamDecoder
             )
         } else {
             rawEngineCands.mapIndexed { idx, c -> CandidateContextReranker.IndexedCandidate(c, idx) }
@@ -1402,11 +1497,21 @@ class RimeInputEngine(
         )
         if (deferNeural) {
             val scorer = neuralSentenceScorer
+            val beamDec = if (isFlypy26Mode) neuralBeamDecoder else null
             val ctxScorer = contextMatchScorer
             val fixed = isFixedCandidateOrder
+            val ensureHook = ensureNeuralReady
             scheduleLatestNeuralRefinement(
                 gen = gen,
                 compute = {
+                    if (ensureHook != null && (!NeuralRerankerBridge.isLoaded() || (isFlypy26Mode && !flypy14SlotCharIndex.isLoaded))) {
+                        runCatching { ensureHook.invoke() }
+                    }
+                    val effectiveSlots = if (isFlypy26Mode) {
+                        stdBeamSlots ?: flypy14SlotCharIndex.resolveSlotsForRawCode(rawCodeSnapshot)
+                    } else {
+                        null
+                    }
                     val refined = contextReranker.rerank(
                         rimeCandidates = rawEngineCands,
                         prevPrevWord = prevPrevWord,
@@ -1414,7 +1519,9 @@ class RimeInputEngine(
                         isFixedCandidateOrder = fixed,
                         contextScorer = ctxScorer,
                         rimeCandidateMeta = rimeCtx.candidates,
-                        neuralScorer = scorer
+                        neuralScorer = scorer,
+                        beamSlotCharLists = effectiveSlots,
+                        neuralBeamDecoder = beamDec
                     )
                     assembleStd(refined)
                 },

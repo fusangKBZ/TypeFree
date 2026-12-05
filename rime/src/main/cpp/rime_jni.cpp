@@ -449,6 +449,9 @@ typeneo::NeuralReranker& globalNeuralReranker() {
   return instance;
 }
 
+std::mutex g_neural_err_mutex;
+std::string g_neural_last_error;
+
 }  // namespace
 
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* /* jvm */, void* /* reserved */) {
@@ -1117,6 +1120,10 @@ Java_com_typefree_rime_NeuralRerankerBridge_nativeLoadModel(
   if (path.empty()) return JNI_FALSE;
   std::string err;
   bool ok = globalNeuralReranker().Load(path, &err);
+  {
+    std::lock_guard<std::mutex> lock(g_neural_err_mutex);
+    g_neural_last_error = ok ? "" : err;
+  }
   if (!ok) {
     LOGW("NeuralReranker load failed (%s): %s", path.c_str(), err.c_str());
   } else {
@@ -1130,7 +1137,23 @@ Java_com_typefree_rime_NeuralRerankerBridge_nativeUnloadModel(
     JNIEnv* /* env */,
     jobject /* thiz */) {
   globalNeuralReranker().Unload();
+  {
+    std::lock_guard<std::mutex> lock(g_neural_err_mutex);
+    g_neural_last_error.clear();
+  }
   LOGI("NeuralReranker unloaded");
+}
+
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_typefree_rime_NeuralRerankerBridge_nativeGetLastLoadErrorUtf8(
+    JNIEnv* env,
+    jobject /* thiz */) {
+  std::string copy;
+  {
+    std::lock_guard<std::mutex> lock(g_neural_err_mutex);
+    copy = g_neural_last_error;
+  }
+  return stdStringToJByteArray(env, copy);
 }
 
 extern "C" JNIEXPORT jboolean JNICALL

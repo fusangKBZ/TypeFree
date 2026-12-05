@@ -55,9 +55,61 @@ class LiveHotwordsAndLexiconUpgradeTest {
         override fun getVersion(): String = "1.17.0-counting"
     }
 
+    private fun buildSyntheticScel(
+        title: String,
+        pinyinTable: List<Pair<Int, String>>,
+        groups: List<Triple<List<Int>, String, Int>>
+    ): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        fun writeLe16(v: Int) {
+            out.write(v and 0xFF)
+            out.write((v ushr 8) and 0xFF)
+        }
+        val header = ByteArray(0x1540)
+        header[0] = 0x40; header[1] = 0x15; header[2] = 0x00; header[3] = 0x00
+        header[4] = 0x45; header[5] = 0x43; header[6] = 0x53; header[7] = 0x01
+        val titleBytes = title.toByteArray(Charsets.UTF_16LE)
+        System.arraycopy(titleBytes, 0, header, 0x130, minOf(titleBytes.size, 0x200))
+        out.write(header)
+
+        // Pinyin table at 0x1540
+        out.write(byteArrayOf(0x9D.toByte(), 0x01, 0x00, 0x00))
+        for ((idx, py) in pinyinTable) {
+            val pyBytes = py.toByteArray(Charsets.UTF_16LE)
+            writeLe16(idx)
+            writeLe16(pyBytes.size)
+            out.write(pyBytes)
+        }
+        val padLen = 0x2628 - out.size()
+        if (padLen > 0) out.write(ByteArray(padLen))
+
+        // Word groups at 0x2628
+        for ((pyIndices, word, freq) in groups) {
+            writeLe16(1) // sameCount
+            writeLe16(pyIndices.size * 2)
+            for (pi in pyIndices) writeLe16(pi)
+            val wordBytes = word.toByteArray(Charsets.UTF_16LE)
+            writeLe16(wordBytes.size)
+            out.write(wordBytes)
+            writeLe16(12) // extLen
+            writeLe16(freq)
+            out.write(ByteArray(10))
+        }
+        return out.toByteArray()
+    }
+
     @Test
-    fun liveDailyHotwords_mergesDualYamlSourcesSupportsEtag304AndUpdatesIncrementally() {
+    fun liveDailyHotwords_mergesSogouScelAndDualYamlSupportsShaAndEtag304AndUpdatesIncrementally() {
         val textPlain = "text/plain; charset=utf-8".toMediaType()
+        val octetStream = "application/octet-stream".toMediaType()
+        val sogouScelV1 = buildSyntheticScel(
+            title = "网络流行新词",
+            pinyinTable = listOf(0 to "wen", 1 to "ji", 2 to "er", 3 to "li", 4 to "na"),
+            groups = listOf(
+                Triple(listOf(0, 1, 2), "文吉儿", 9876),
+                Triple(listOf(3, 4), "厉娜", 8765)
+            )
+        )
         val othersV1 = """
             ---
             name: others
@@ -95,6 +147,16 @@ class LiveHotwordsAndLexiconUpgradeTest {
                 val req = chain.request()
                 val path = req.url.encodedPath
                 val ifNoneMatch = req.header("If-None-Match")
+                if (path.contains("download_cell.php")) {
+                    // Simulate Sogou endpoint (binary .scel without ETag header -> SHA-256 fingerprint)
+                    return@addInterceptor Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body(sogouScelV1.toResponseBody(octetStream))
+                        .build()
+                }
                 val (etag, body) = when {
                     path.endsWith("/others.dict.yaml") -> currentOthersEtag.get() to currentOthersBody.get()
                     path.endsWith("/exthot.dict.yaml") -> currentExthotEtag.get() to exthotV1
@@ -129,15 +191,17 @@ class LiveHotwordsAndLexiconUpgradeTest {
             val client = CountingRimeClient()
             val manager = RimeDataManager(sharedDir, userDir, client)
 
-            // 1. Initial subscribe downloads both YAML files, merges cleanly, and applies sanitize guard
+            // 1. Initial subscribe downloads Sogou .scel + both YAML files, merges cleanly, and applies sanitize guard
             val first = runBlocking { manager.refreshLiveHotwordsLexicon(force = false, httpClient = mockClient) }
             assertTrue(first is LiveLexiconSyncResult.Updated)
             val firstDesc = (first as LiveLexiconSyncResult.Updated).descriptor
-            assertEquals(4, firstDesc.wordCount) // 美光, 电压钳, 霸王茶姬, 八方来财 (18-char noise dropped)
+            assertEquals(6, firstDesc.wordCount) // 文吉儿, 厉娜, 美光, 电压钳, 霸王茶姬, 八方来财
             assertEquals(1, client.deployCalls.get())
 
             val dictFile = File(sharedDir, firstDesc.relativeFilePath)
             val contentV1 = dictFile.readText(Charsets.UTF_8)
+            assertTrue("Sogou .scel word 文吉儿 must be merged", contentV1.contains("文吉儿\twen ji er\t"))
+            assertTrue("Sogou .scel word 厉娜 must be merged", contentV1.contains("厉娜\tli na\t"))
             assertTrue(contentV1.contains("美光\tmei guang\t40"))
             assertTrue(contentV1.contains("八方来财\tba fang lai cai\t80"))
             assertFalse("Second YAML header must not leak", contentV1.contains("name: exthot"))
@@ -149,23 +213,90 @@ class LiveHotwordsAndLexiconUpgradeTest {
                 .toInt()
             assertTrue("Expected capped weight <= 400, got $chajiWeight", chajiWeight in 260..400)
 
-            // 2. Second check with unchanged ETags -> HTTP 304 -> AlreadyUpToDate & zero redeploy
+            // 2. Second check with unchanged SHA-256 (Sogou) + unchanged ETags (Frost) -> AlreadyUpToDate & zero redeploy
             val second = runBlocking { manager.refreshLiveHotwordsLexicon(force = false, httpClient = mockClient) }
             assertTrue(second is LiveLexiconSyncResult.AlreadyUpToDate)
             assertEquals(1, client.deployCalls.get())
 
-            // 3. Upstream updates only others.dict.yaml -> pulls updated others + 304-skipped exthot and recompiles
+            // 3. Stale check within 24h returns null; after 24h runs check cleanly
+            val nowMs = System.currentTimeMillis()
+            val freshSkip = runBlocking {
+                manager.refreshLiveHotwordsIfStale(nowMillis = nowMs + 60_000L, httpClient = mockClient)
+            }
+            assertEquals(null, freshSkip)
+            val staleCheck = runBlocking {
+                manager.refreshLiveHotwordsIfStale(
+                    nowMillis = nowMs + RimeDataManager.LIVE_HOTWORDS_AUTO_REFRESH_INTERVAL_MS + 10_000L,
+                    httpClient = mockClient
+                )
+            }
+            assertTrue(staleCheck is LiveLexiconSyncResult.AlreadyUpToDate)
+
+            // 4. Upstream updates only others.dict.yaml -> pulls updated others + preserved Sogou & exthot and recompiles
             currentOthersEtag.set("\"others-v2\"")
             currentOthersBody.set(othersV2)
             val third = runBlocking { manager.refreshLiveHotwordsLexicon(force = false, httpClient = mockClient) }
             assertTrue(third is LiveLexiconSyncResult.Updated)
             val thirdDesc = (third as LiveLexiconSyncResult.Updated).descriptor
-            assertEquals(6, thirdDesc.wordCount)
+            assertEquals(8, thirdDesc.wordCount)
             assertEquals(2, client.deployCalls.get())
             val contentV2 = dictFile.readText(Charsets.UTF_8)
+            assertTrue(contentV2.contains("文吉儿\twen ji er\t"))
             assertTrue(contentV2.contains("厌童\tyan tong\t40"))
             assertTrue(contentV2.contains("首堆\tshou dui\t40"))
             assertTrue("exthot entries must be preserved when only others changed", contentV2.contains("霸王茶姬\t"))
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun liveDailyHotwords_succeedsWithSogouScelEvenWhenGithubMirrorFails() {
+        val octetStream = "application/octet-stream".toMediaType()
+        val textPlain = "text/plain; charset=utf-8".toMediaType()
+        val sogouScel = buildSyntheticScel(
+            title = "网络流行新词",
+            pinyinTable = listOf(0 to "wen", 1 to "ji", 2 to "er", 3 to "hou", 4 to "hui", 5 to "you", 6 to "qi"),
+            groups = listOf(
+                Triple(listOf(0, 1, 2), "文吉儿", 5000),
+                Triple(listOf(3, 4, 5, 6), "后会友期", 4000)
+            )
+        )
+        val mockClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                if (req.url.encodedPath.contains("download_cell.php")) {
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body(sogouScel.toResponseBody(octetStream))
+                        .build()
+                } else {
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(503)
+                        .message("Upstream Unavailable")
+                        .body(ByteArray(0).toResponseBody(textPlain))
+                        .build()
+                }
+            }
+            .build()
+
+        val tempRoot = Files.createTempDirectory("typefree_live_fault_tolerant_").toFile()
+        try {
+            val sharedDir = File(tempRoot, "shared").apply { mkdirs() }
+            val userDir = File(tempRoot, "user").apply { mkdirs() }
+            val manager = RimeDataManager(sharedDir, userDir, CountingRimeClient())
+            val res = runBlocking { manager.refreshLiveHotwordsLexicon(force = true, httpClient = mockClient) }
+            assertTrue(res is LiveLexiconSyncResult.Updated)
+            val desc = (res as LiveLexiconSyncResult.Updated).descriptor
+            assertEquals(2, desc.wordCount)
+            val content = File(sharedDir, desc.relativeFilePath).readText(Charsets.UTF_8)
+            assertTrue(content.contains("文吉儿\twen ji er\t"))
+            assertTrue(content.contains("后会友期\thou hui you qi\t"))
         } finally {
             tempRoot.deleteRecursively()
         }

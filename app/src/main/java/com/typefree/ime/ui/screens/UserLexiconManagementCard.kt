@@ -561,7 +561,7 @@ fun UserLexiconManagementCard(
                                 color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
                             ) {
                                 Text(
-                                    text = "日更 · ~170 KB",
+                                    text = "日更 · ~410 KB",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.primary,
@@ -597,9 +597,9 @@ fun UserLexiconManagementCard(
                     Text(
                         text = if (liveHotwordsMounted != null) {
                             val tsText = liveSyncTimeLabel?.let { " · 上次同步 $it" }.orEmpty()
-                            "已挂载 ${liveHotwordsMounted.wordCount} 条知乎热榜与网络新梗$tsText（ETag 增量检测，自动防污染清洗）"
+                            "已挂载 ${liveHotwordsMounted.wordCount} 条全网实时热词（搜狗实时新词 + 知乎热榜 + 网络新梗）$tsText，每 24h 自动保鲜并限权防污染"
                         } else {
-                            "直连开源白霜每日知乎热榜新词 + 互联网新梗，仅 ~170 KB 秒级同步，并自动限权防污染。"
+                            "融合搜狗官方实时《网络流行新词》+ 知乎热榜与网络新梗，覆盖微博/抖音/小红书/综艺热点（~410 KB），开启后每 24h 自动保鲜并防污染限权。"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -639,7 +639,7 @@ fun UserLexiconManagementCard(
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                         ) {
                             Text(
-                                text = "一键开启每日热词实时订阅 (~170 KB)",
+                                text = "一键开启每日热词实时订阅 (~410 KB)",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold
                             )

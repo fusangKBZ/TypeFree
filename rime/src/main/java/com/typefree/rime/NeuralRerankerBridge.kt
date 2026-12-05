@@ -44,6 +44,13 @@ object NeuralRerankerBridge {
 
     fun currentLoadedModelPath(): String? = if (isLoaded()) loadedModelPath else null
 
+    fun lastLoadError(): String {
+        if (!isNativeAvailable) return ""
+        return runCatching {
+            String(nativeGetLastLoadErrorUtf8(), StandardCharsets.UTF_8)
+        }.getOrDefault("")
+    }
+
     /**
      * Non-blocking batch scoring for candidate sentences given [precedingContext].
      * Returns an empty [FloatArray] when no model is loaded, native libs are absent (JVM tests),
@@ -108,6 +115,7 @@ object NeuralRerankerBridge {
     private external fun nativeLoadModel(pathUtf8: ByteArray): Boolean
     private external fun nativeUnloadModel()
     private external fun nativeIsLoaded(): Boolean
+    private external fun nativeGetLastLoadErrorUtf8(): ByteArray
     private external fun nativeScoreCandidatesUtf8(
         contextUtf8: ByteArray,
         candidatesUtf8: Array<ByteArray>
