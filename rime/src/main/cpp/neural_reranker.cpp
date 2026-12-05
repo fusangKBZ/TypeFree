@@ -422,6 +422,175 @@ inline float dotF16F32(const uint16_t* w, const float* x, size_t n) {
   return sum;
 }
 
+inline void dotI8F32x4(
+    const int8_t* w,
+    const float* x0,
+    const float* x1,
+    const float* x2,
+    const float* x3,
+    size_t n,
+    float& out0,
+    float& out1,
+    float& out2,
+    float& out3) {
+  size_t i = 0;
+#if defined(__aarch64__)
+  float32x4_t a0 = vdupq_n_f32(0.0f);
+  float32x4_t a1 = vdupq_n_f32(0.0f);
+  float32x4_t a2 = vdupq_n_f32(0.0f);
+  float32x4_t a3 = vdupq_n_f32(0.0f);
+  float32x4_t b0 = vdupq_n_f32(0.0f);
+  float32x4_t b1 = vdupq_n_f32(0.0f);
+  float32x4_t b2 = vdupq_n_f32(0.0f);
+  float32x4_t b3 = vdupq_n_f32(0.0f);
+  for (; i + 16 <= n; i += 16) {
+    int8x16_t w8 = vld1q_s8(w + i);
+    int16x8_t w16_lo = vmovl_s8(vget_low_s8(w8));
+    int16x8_t w16_hi = vmovl_s8(vget_high_s8(w8));
+    float32x4_t wf0 = vcvtq_f32_s32(vmovl_s16(vget_low_s16(w16_lo)));
+    float32x4_t wf1 = vcvtq_f32_s32(vmovl_s16(vget_high_s16(w16_lo)));
+    float32x4_t wf2 = vcvtq_f32_s32(vmovl_s16(vget_low_s16(w16_hi)));
+    float32x4_t wf3 = vcvtq_f32_s32(vmovl_s16(vget_high_s16(w16_hi)));
+
+    a0 = vfmaq_f32(a0, wf0, vld1q_f32(x0 + i));
+    b0 = vfmaq_f32(b0, wf1, vld1q_f32(x0 + i + 4));
+    a0 = vfmaq_f32(a0, wf2, vld1q_f32(x0 + i + 8));
+    b0 = vfmaq_f32(b0, wf3, vld1q_f32(x0 + i + 12));
+
+    a1 = vfmaq_f32(a1, wf0, vld1q_f32(x1 + i));
+    b1 = vfmaq_f32(b1, wf1, vld1q_f32(x1 + i + 4));
+    a1 = vfmaq_f32(a1, wf2, vld1q_f32(x1 + i + 8));
+    b1 = vfmaq_f32(b1, wf3, vld1q_f32(x1 + i + 12));
+
+    a2 = vfmaq_f32(a2, wf0, vld1q_f32(x2 + i));
+    b2 = vfmaq_f32(b2, wf1, vld1q_f32(x2 + i + 4));
+    a2 = vfmaq_f32(a2, wf2, vld1q_f32(x2 + i + 8));
+    b2 = vfmaq_f32(b2, wf3, vld1q_f32(x2 + i + 12));
+
+    a3 = vfmaq_f32(a3, wf0, vld1q_f32(x3 + i));
+    b3 = vfmaq_f32(b3, wf1, vld1q_f32(x3 + i + 4));
+    a3 = vfmaq_f32(a3, wf2, vld1q_f32(x3 + i + 8));
+    b3 = vfmaq_f32(b3, wf3, vld1q_f32(x3 + i + 12));
+  }
+  float s0 = vaddvq_f32(vaddq_f32(a0, b0));
+  float s1 = vaddvq_f32(vaddq_f32(a1, b1));
+  float s2 = vaddvq_f32(vaddq_f32(a2, b2));
+  float s3 = vaddvq_f32(vaddq_f32(a3, b3));
+  for (; i < n; ++i) {
+    float wf = static_cast<float>(w[i]);
+    s0 += wf * x0[i];
+    s1 += wf * x1[i];
+    s2 += wf * x2[i];
+    s3 += wf * x3[i];
+  }
+  out0 = s0;
+  out1 = s1;
+  out2 = s2;
+  out3 = s3;
+#else
+  float s0 = 0.0f, s1 = 0.0f, s2 = 0.0f, s3 = 0.0f;
+  float t0 = 0.0f, t1 = 0.0f, t2 = 0.0f, t3 = 0.0f;
+  for (; i + 4 <= n; i += 4) {
+    float w0 = static_cast<float>(w[i + 0]);
+    float w1 = static_cast<float>(w[i + 1]);
+    float w2 = static_cast<float>(w[i + 2]);
+    float w3 = static_cast<float>(w[i + 3]);
+    s0 += w0 * x0[i + 0] + w1 * x0[i + 1];
+    t0 += w2 * x0[i + 2] + w3 * x0[i + 3];
+    s1 += w0 * x1[i + 0] + w1 * x1[i + 1];
+    t1 += w2 * x1[i + 2] + w3 * x1[i + 3];
+    s2 += w0 * x2[i + 0] + w1 * x2[i + 1];
+    t2 += w2 * x2[i + 2] + w3 * x2[i + 3];
+    s3 += w0 * x3[i + 0] + w1 * x3[i + 1];
+    t3 += w2 * x3[i + 2] + w3 * x3[i + 3];
+  }
+  s0 += t0;
+  s1 += t1;
+  s2 += t2;
+  s3 += t3;
+  for (; i < n; ++i) {
+    float wf = static_cast<float>(w[i]);
+    s0 += wf * x0[i];
+    s1 += wf * x1[i];
+    s2 += wf * x2[i];
+    s3 += wf * x3[i];
+  }
+  out0 = s0;
+  out1 = s1;
+  out2 = s2;
+  out3 = s3;
+#endif
+}
+
+inline void dotF32x4(
+    const float* w,
+    const float* x0,
+    const float* x1,
+    const float* x2,
+    const float* x3,
+    size_t n,
+    float& out0,
+    float& out1,
+    float& out2,
+    float& out3) {
+  size_t i = 0;
+#if defined(__aarch64__)
+  float32x4_t a0 = vdupq_n_f32(0.0f);
+  float32x4_t a1 = vdupq_n_f32(0.0f);
+  float32x4_t a2 = vdupq_n_f32(0.0f);
+  float32x4_t a3 = vdupq_n_f32(0.0f);
+  for (; i + 4 <= n; i += 4) {
+    float32x4_t wv = vld1q_f32(w + i);
+    a0 = vfmaq_f32(a0, wv, vld1q_f32(x0 + i));
+    a1 = vfmaq_f32(a1, wv, vld1q_f32(x1 + i));
+    a2 = vfmaq_f32(a2, wv, vld1q_f32(x2 + i));
+    a3 = vfmaq_f32(a3, wv, vld1q_f32(x3 + i));
+  }
+  float s0 = vaddvq_f32(a0);
+  float s1 = vaddvq_f32(a1);
+  float s2 = vaddvq_f32(a2);
+  float s3 = vaddvq_f32(a3);
+#else
+  float s0 = 0.0f, s1 = 0.0f, s2 = 0.0f, s3 = 0.0f;
+#endif
+  for (; i < n; ++i) {
+    float wf = w[i];
+    s0 += wf * x0[i];
+    s1 += wf * x1[i];
+    s2 += wf * x2[i];
+    s3 += wf * x3[i];
+  }
+  out0 = s0;
+  out1 = s1;
+  out2 = s2;
+  out3 = s3;
+}
+
+inline void dotF16F32x4(
+    const uint16_t* w,
+    const float* x0,
+    const float* x1,
+    const float* x2,
+    const float* x3,
+    size_t n,
+    float& out0,
+    float& out1,
+    float& out2,
+    float& out3) {
+  float s0 = 0.0f, s1 = 0.0f, s2 = 0.0f, s3 = 0.0f;
+  for (size_t i = 0; i < n; ++i) {
+    float wf = fp16ToFp32(w[i]);
+    s0 += wf * x0[i];
+    s1 += wf * x1[i];
+    s2 += wf * x2[i];
+    s3 += wf * x3[i];
+  }
+  out0 = s0;
+  out1 = s1;
+  out2 = s2;
+  out3 = s3;
+}
+
 inline void layerNorm(const float* x, const float* w, const float* b, float* out, int n) {
   double sum = 0.0;
   for (int i = 0; i < n; ++i) sum += static_cast<double>(x[i]);
@@ -810,6 +979,13 @@ bool NeuralReranker::Load(const std::string& file_path, std::string* error_out) 
   scratch_att_scores_.assign(static_cast<size_t>(cfg_.context), 0.0f);
   scratch_ffn_.assign(static_cast<size_t>(ffn_dim_), 0.0f);
   scratch_tok_row_.assign(static_cast<size_t>(cfg_.n_embd), 0.0f);
+  for (int b = 0; b < 4; ++b) {
+    batch_x_[b].assign(static_cast<size_t>(cfg_.n_embd), 0.0f);
+    batch_y_[b].assign(static_cast<size_t>(cfg_.n_embd), 0.0f);
+    batch_qkv_[b].assign(static_cast<size_t>(cfg_.n_embd * 3), 0.0f);
+    batch_attn_[b].assign(static_cast<size_t>(cfg_.n_embd), 0.0f);
+    batch_ffn_[b].assign(static_cast<size_t>(ffn_dim_), 0.0f);
+  }
 
   loaded_path_ = file_path;
   loaded_ = true;
@@ -889,6 +1065,64 @@ void NeuralReranker::ApplyLinear(const LinearLayer& layer, const float* input, f
       float val = dotF32(w_base + r * cols, input, cols);
       if (layer.bias) val += layer.bias[r];
       output[r] = val;
+    }
+  }
+}
+
+void NeuralReranker::ApplyLinearBatch(
+    const LinearLayer& layer,
+    const float* const* inputs,
+    float* const* outputs,
+    int batch) const {
+  if (batch != 4) {
+    for (int b = 0; b < batch; ++b) {
+      ApplyLinear(layer, inputs[b], outputs[b]);
+    }
+    return;
+  }
+  const size_t rows = layer.weight.rows;
+  const size_t cols = layer.weight.cols;
+  const float* x0 = inputs[0];
+  const float* x1 = inputs[1];
+  const float* x2 = inputs[2];
+  const float* x3 = inputs[3];
+  float* y0 = outputs[0];
+  float* y1 = outputs[1];
+  float* y2 = outputs[2];
+  float* y3 = outputs[3];
+  if (layer.weight.dtype == TensorDType::kI8) {
+    const int8_t* w_base = reinterpret_cast<const int8_t*>(layer.weight.data);
+    for (size_t r = 0; r < rows; ++r) {
+      float v0 = 0.0f, v1 = 0.0f, v2 = 0.0f, v3 = 0.0f;
+      dotI8F32x4(w_base + r * cols, x0, x1, x2, x3, cols, v0, v1, v2, v3);
+      const float sc = layer.scale[r];
+      const float bias = layer.bias ? layer.bias[r] : 0.0f;
+      y0[r] = v0 * sc + bias;
+      y1[r] = v1 * sc + bias;
+      y2[r] = v2 * sc + bias;
+      y3[r] = v3 * sc + bias;
+    }
+  } else if (layer.weight.dtype == TensorDType::kF16) {
+    const uint16_t* w_base = reinterpret_cast<const uint16_t*>(layer.weight.data);
+    for (size_t r = 0; r < rows; ++r) {
+      float v0 = 0.0f, v1 = 0.0f, v2 = 0.0f, v3 = 0.0f;
+      dotF16F32x4(w_base + r * cols, x0, x1, x2, x3, cols, v0, v1, v2, v3);
+      const float bias = layer.bias ? layer.bias[r] : 0.0f;
+      y0[r] = v0 + bias;
+      y1[r] = v1 + bias;
+      y2[r] = v2 + bias;
+      y3[r] = v3 + bias;
+    }
+  } else {
+    const float* w_base = reinterpret_cast<const float*>(layer.weight.data);
+    for (size_t r = 0; r < rows; ++r) {
+      float v0 = 0.0f, v1 = 0.0f, v2 = 0.0f, v3 = 0.0f;
+      dotF32x4(w_base + r * cols, x0, x1, x2, x3, cols, v0, v1, v2, v3);
+      const float bias = layer.bias ? layer.bias[r] : 0.0f;
+      y0[r] = v0 + bias;
+      y1[r] = v1 + bias;
+      y2[r] = v2 + bias;
+      y3[r] = v3 + bias;
     }
   }
 }
@@ -1172,12 +1406,171 @@ void NeuralReranker::StepBeamNodeLocked(int level_idx, int node_idx, int prefix_
   node.kv_computed = true;
 }
 
+void NeuralReranker::StepBeamBatchLocked(
+    int level_idx,
+    const int* node_indices,
+    int count,
+    int prefix_len) {
+  if (count <= 0) return;
+  if (count == 1) {
+    StepBeamNodeLocked(level_idx, node_indices[0], prefix_len);
+    return;
+  }
+  const int embd = cfg_.n_embd;
+  const int pos = prefix_len + level_idx;
+  const int seq_len = pos + 1;
+  auto& level_nodes = beam_levels_[static_cast<size_t>(level_idx)].nodes;
+
+  std::vector<const BeamNode*> ancestors[4];
+  for (int b = 0; b < count; ++b) {
+    BeamNode& node = level_nodes[static_cast<size_t>(node_indices[b])];
+    ancestors[b].assign(static_cast<size_t>(level_idx), nullptr);
+    int cur_parent = node.parent_idx;
+    for (int lvl = level_idx - 1; lvl >= 0; --lvl) {
+      ancestors[b][static_cast<size_t>(lvl)] =
+          &beam_levels_[static_cast<size_t>(lvl)].nodes[static_cast<size_t>(cur_parent)];
+      cur_parent = ancestors[b][static_cast<size_t>(lvl)]->parent_idx;
+    }
+    DequantTokenRow(node.token_id, batch_x_[b].data());
+    if (pos_w_.dtype == TensorDType::kF32) {
+      const float* p_row = reinterpret_cast<const float*>(pos_w_.data) + static_cast<size_t>(pos) * embd;
+      for (int i = 0; i < embd; ++i) batch_x_[b][i] += p_row[i];
+    } else if (pos_w_.dtype == TensorDType::kF16) {
+      const uint16_t* p_row = reinterpret_cast<const uint16_t*>(pos_w_.data) + static_cast<size_t>(pos) * embd;
+      for (int i = 0; i < embd; ++i) batch_x_[b][i] += fp16ToFp32(p_row[i]);
+    }
+    node.k_step.resize(static_cast<size_t>(cfg_.n_layer) * static_cast<size_t>(embd));
+    node.v_step.resize(static_cast<size_t>(cfg_.n_layer) * static_cast<size_t>(embd));
+    node.hidden.resize(static_cast<size_t>(embd));
+  }
+
+  const float* y_ptrs[4] = {batch_y_[0].data(), batch_y_[1].data(), batch_y_[2].data(), batch_y_[3].data()};
+  float* y_out_ptrs[4] = {batch_y_[0].data(), batch_y_[1].data(), batch_y_[2].data(), batch_y_[3].data()};
+  float* qkv_ptrs[4] = {batch_qkv_[0].data(), batch_qkv_[1].data(), batch_qkv_[2].data(), batch_qkv_[3].data()};
+  const float* attn_ptrs[4] = {batch_attn_[0].data(), batch_attn_[1].data(), batch_attn_[2].data(), batch_attn_[3].data()};
+  float* ffn_out_ptrs[4] = {batch_ffn_[0].data(), batch_ffn_[1].data(), batch_ffn_[2].data(), batch_ffn_[3].data()};
+  const float* ffn_in_ptrs[4] = {batch_ffn_[0].data(), batch_ffn_[1].data(), batch_ffn_[2].data(), batch_ffn_[3].data()};
+
+  const float attn_scale = 1.0f / std::sqrt(static_cast<float>(head_dim_));
+
+  for (int l = 0; l < cfg_.n_layer; ++l) {
+    const auto& blk = blocks_[static_cast<size_t>(l)];
+    const size_t layer_off = static_cast<size_t>(l) * static_cast<size_t>(embd);
+
+    // 1. Pre-LN + batched QKV projection
+    for (int b = 0; b < count; ++b) {
+      layerNorm(batch_x_[b].data(), blk.ln1_w, blk.ln1_b, batch_y_[b].data(), embd);
+    }
+    ApplyLinearBatch(blk.qkv, y_ptrs, qkv_ptrs, count);
+
+    const float* k_prefix = k_cache_[static_cast<size_t>(l)].data();
+    const float* v_prefix = v_cache_[static_cast<size_t>(l)].data();
+
+    // 2. Per-beam causal multi-head self-attention
+    for (int b = 0; b < count; ++b) {
+      BeamNode& node = level_nodes[static_cast<size_t>(node_indices[b])];
+      const float* q_all = batch_qkv_[b].data();
+      const float* k_cur = q_all + embd;
+      const float* v_cur = q_all + embd * 2;
+      std::memcpy(node.k_step.data() + layer_off, k_cur, static_cast<size_t>(embd) * sizeof(float));
+      std::memcpy(node.v_step.data() + layer_off, v_cur, static_cast<size_t>(embd) * sizeof(float));
+
+      for (int h = 0; h < cfg_.n_head; ++h) {
+        const int h_off = h * head_dim_;
+        const float* q_h = q_all + h_off;
+        float max_score = -std::numeric_limits<float>::infinity();
+
+        for (int t = 0; t < prefix_len; ++t) {
+          const float* k_t = k_prefix + static_cast<size_t>(t) * embd + h_off;
+          float s = dotF32(q_h, k_t, static_cast<size_t>(head_dim_)) * attn_scale;
+          scratch_att_scores_[static_cast<size_t>(t)] = s;
+          if (s > max_score) max_score = s;
+        }
+        for (int j = 0; j < level_idx; ++j) {
+          const float* k_t = ancestors[b][static_cast<size_t>(j)]->k_step.data() + layer_off + h_off;
+          float s = dotF32(q_h, k_t, static_cast<size_t>(head_dim_)) * attn_scale;
+          scratch_att_scores_[static_cast<size_t>(prefix_len + j)] = s;
+          if (s > max_score) max_score = s;
+        }
+        {
+          float s = dotF32(q_h, k_cur + h_off, static_cast<size_t>(head_dim_)) * attn_scale;
+          scratch_att_scores_[static_cast<size_t>(pos)] = s;
+          if (s > max_score) max_score = s;
+        }
+
+        float sum_exp = 0.0f;
+        for (int t = 0; t < seq_len; ++t) {
+          float e = std::exp(scratch_att_scores_[static_cast<size_t>(t)] - max_score);
+          scratch_att_scores_[static_cast<size_t>(t)] = e;
+          sum_exp += e;
+        }
+        float inv_sum = 1.0f / sum_exp;
+        float* out_h = batch_attn_[b].data() + h_off;
+        std::memset(out_h, 0, static_cast<size_t>(head_dim_) * sizeof(float));
+
+        for (int t = 0; t < prefix_len; ++t) {
+          float w_t = scratch_att_scores_[static_cast<size_t>(t)] * inv_sum;
+          const float* v_t = v_prefix + static_cast<size_t>(t) * embd + h_off;
+          for (int d = 0; d < head_dim_; ++d) out_h[d] += w_t * v_t[d];
+        }
+        for (int j = 0; j < level_idx; ++j) {
+          float w_t = scratch_att_scores_[static_cast<size_t>(prefix_len + j)] * inv_sum;
+          const float* v_t = ancestors[b][static_cast<size_t>(j)]->v_step.data() + layer_off + h_off;
+          for (int d = 0; d < head_dim_; ++d) out_h[d] += w_t * v_t[d];
+        }
+        {
+          float w_t = scratch_att_scores_[static_cast<size_t>(pos)] * inv_sum;
+          const float* v_t = v_cur + h_off;
+          for (int d = 0; d < head_dim_; ++d) out_h[d] += w_t * v_t[d];
+        }
+      }
+    }
+
+    // 3. Batched attention output projection + residual
+    ApplyLinearBatch(blk.proj, attn_ptrs, y_out_ptrs, count);
+    for (int b = 0; b < count; ++b) {
+      for (int i = 0; i < embd; ++i) batch_x_[b][i] += batch_y_[b][i];
+    }
+
+    // 4. Pre-LN + batched FFN (GELU) + residual
+    for (int b = 0; b < count; ++b) {
+      layerNorm(batch_x_[b].data(), blk.ln2_w, blk.ln2_b, batch_y_[b].data(), embd);
+    }
+    ApplyLinearBatch(blk.fc, y_ptrs, ffn_out_ptrs, count);
+    for (int b = 0; b < count; ++b) {
+      for (int i = 0; i < ffn_dim_; ++i) {
+        batch_ffn_[b][static_cast<size_t>(i)] =
+            geluScalar(batch_ffn_[b][static_cast<size_t>(i)], cfg_.gelu_tanh);
+      }
+    }
+    ApplyLinearBatch(blk.out, ffn_in_ptrs, y_out_ptrs, count);
+    for (int b = 0; b < count; ++b) {
+      for (int i = 0; i < embd; ++i) batch_x_[b][i] += batch_y_[b][i];
+    }
+  }
+
+  for (int b = 0; b < count; ++b) {
+    BeamNode& node = level_nodes[static_cast<size_t>(node_indices[b])];
+    layerNorm(batch_x_[b].data(), ln_f_w_, ln_f_b_, node.hidden.data(), embd);
+    node.kv_computed = true;
+  }
+}
+
 void NeuralReranker::MaterializeBeamLevelLocked(int level_idx, int prefix_len) {
   auto& nodes = beam_levels_[static_cast<size_t>(level_idx)].nodes;
+  int pending[4];
+  int pending_count = 0;
   for (size_t i = 0; i < nodes.size(); ++i) {
     if (!nodes[i].kv_computed) {
-      StepBeamNodeLocked(level_idx, static_cast<int>(i), prefix_len);
+      pending[pending_count++] = static_cast<int>(i);
+      if (pending_count == 4) {
+        StepBeamBatchLocked(level_idx, pending, 4, prefix_len);
+        pending_count = 0;
+      }
     }
+  }
+  if (pending_count > 0) {
+    StepBeamBatchLocked(level_idx, pending, pending_count, prefix_len);
   }
 }
 

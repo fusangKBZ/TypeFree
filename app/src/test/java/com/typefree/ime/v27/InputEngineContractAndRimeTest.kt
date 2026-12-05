@@ -296,37 +296,12 @@ class InputEngineContractAndRimeTest {
                     engine.clear()
                 }
 
-                // 8) Custom snippet expansion (`/sd` & `/yx`, auto-migrating legacy `;yx` / `;sd`)
-                val snippets = listOf(
-                    SnippetEntry(
-                        title = "邮箱",
-                        voiceTriggers = "我的邮箱",
-                        flypyCode = ";yx",
-                        content = "dev@typefree.ai",
-                        enabled = true
-                    ),
-                    SnippetEntry(
-                        title = "地址",
-                        voiceTriggers = "收货地址",
-                        flypyCode = "/sd",
-                        content = "上海市浦东新区张江高科",
-                        enabled = true
-                    )
-                )
-                engine.updateSnippets(snippets)
-                assertEquals(EngineResult.Consumed, engine.onKey(KeyInput.CharKey('/')))
-                assertTrue("$label `/` should list all enabled snippets", engine.state.value.candidates.size >= 2)
-                assertEquals(EngineResult.Consumed, engine.onKey(KeyInput.CharKey('y')))
-                assertEquals(EngineResult.Consumed, engine.onKey(KeyInput.CharKey('x')))
-                val snipRes = engine.onKey(KeyInput.Space)
+                // 8) Idle `/` commits literal `/` directly (coding-snippet mode removed)
                 assertEquals(
-                    "$label should commit /yx snippet on Space",
-                    EngineResult.Commit("dev@typefree.ai", false),
-                    snipRes
+                    "$label idle `/` should commit literally",
+                    EngineResult.Commit("/", false),
+                    engine.onKey(KeyInput.CharKey('/'))
                 )
-                // `//` commits literal `/`
-                assertEquals(EngineResult.Consumed, engine.onKey(KeyInput.CharKey('/')))
-                assertEquals(EngineResult.Commit("/", false), engine.onKey(KeyInput.CharKey('/')))
             }
         } finally {
             tempRoot.deleteRecursively()

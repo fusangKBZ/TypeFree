@@ -34,8 +34,10 @@ import com.typefree.ime.ime.predict.PredictionStore
 import com.typefree.ime.ime.predict.StaticPredictor
 import com.typefree.ime.network.AiPipelineEngine
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import java.io.File
 
 interface ImeHostCallbacks {
@@ -105,6 +107,11 @@ class TypingController(
         engine.contextMatchScorer = contextMatchScorer
         engine.contextPrevWordsProvider = {
             predictionCoordinator.secondLastCommittedWord to predictionCoordinator.lastCommittedWord
+        }
+        engine.onAsyncCandidatesUpdated = {
+            host.scope.launch(Dispatchers.Main.immediate) {
+                syncEngineStateToUi()
+            }
         }
     }
 

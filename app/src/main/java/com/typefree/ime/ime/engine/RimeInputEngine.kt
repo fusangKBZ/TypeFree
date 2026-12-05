@@ -8,6 +8,10 @@ import com.typefree.rime.RimeSessionClient
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * [InputEngine] implementation backed by `:rime` ([RimeSessionClient] / [RimeBridge]) supporting:
@@ -29,7 +33,8 @@ class RimeInputEngine(
     val contextReranker: CandidateContextReranker = CandidateContextReranker(),
     var neuralSentenceScorer: NeuralSentenceScorer? = CandidateContextReranker.defaultNeuralScorer(),
     var neuralBeamDecoder: NeuralBeamDecoder? = CandidateContextReranker.defaultNeuralBeamDecoder(),
-    var flypy14SlotCharIndex: Flypy14SlotCharIndex = Flypy14SlotCharIndex.shared
+    var flypy14SlotCharIndex: Flypy14SlotCharIndex = Flypy14SlotCharIndex.shared,
+    var neuralAsyncDispatcher: ((Runnable) -> Unit)? = null
 ) : InputEngine {
 
     var inputScheme: InputScheme = initialScheme
@@ -52,6 +57,18 @@ class RimeInputEngine(
     private var flypy14CandidateRimeIndexMap: IntArray = IntArray(0)
     private var t9CandidateRimeIndexMap: IntArray = IntArray(0)
     private var standardCandidateRimeIndexMap: IntArray = IntArray(0)
+    private val statePublishLock = Any()
+    private val neuralGeneration = AtomicLong(0L)
+    @Volatile
+    private var pendingNeuralGen: Long = -1L
+    @Volatile
+    private var pendingNeuralFuture: CompletableFuture<Unit>? = null
+
+    /**
+     * Optional callback invoked when an asynchronous background neural beam/rerank pass
+     * updates [state] so IME UI controllers (e.g. [TypingController]) can repaint immediately.
+     */
+    var onAsyncCandidatesUpdated: (() -> Unit)? = null
 
     /**
      * Optional contextual scorer and previous-word chain supplier injected by [TypingController]
@@ -181,11 +198,25 @@ class RimeInputEngine(
     }
 
     override fun select(index: Int): EngineResult {
-        val cands = _state.value.candidates
+        val cands: List<FlypyCandidate>
+        val rimeIdxSnapshot: Int
+        synchronized(statePublishLock) {
+            cands = _state.value.candidates
+            rimeIdxSnapshot = when {
+                isFlypy14Mode -> flypy14CandidateRimeIndexMap.getOrNull(index) ?: -1
+                isT9Mode -> t9CandidateRimeIndexMap.getOrNull(index) ?: -1
+                else -> if (index < standardCandidateRimeIndexMap.size) {
+                    standardCandidateRimeIndexMap[index]
+                } else {
+                    val prefixCount = CandidateMerger.dynamicCommandCandidates(currentRawCode).size
+                    index - prefixCount
+                }
+            }
+        }
         val picked = cands.getOrNull(index) ?: return EngineResult.Consumed
         if (isFlypy14Mode) {
-            if (!currentRawCode.startsWith(";") && !currentRawCode.startsWith("/")) {
-                val rimeIdx = flypy14CandidateRimeIndexMap.getOrNull(index) ?: -1
+            if (!currentRawCode.startsWith(";")) {
+                val rimeIdx = rimeIdxSnapshot
                 if (rimeIdx >= 0) {
                     val committed = rimeBridge.selectCandidate(rimeIdx)
                     val afterCtx = rimeBridge.getContext(currentMaxCandidates)
@@ -203,7 +234,7 @@ class RimeInputEngine(
                 }
             }
             val finalOut = t9PendingCommittedPrefix + picked.text
-            if (!currentRawCode.startsWith(";") && !currentRawCode.startsWith("/")) {
+            if (!currentRawCode.startsWith(";")) {
                 flypy14MixedMatcher.recordWordSelected(picked.text, isIncognito)
                 contextReranker.domainHeatTracker.recordCommittedWord(finalOut, isIncognito)
             }
@@ -212,7 +243,7 @@ class RimeInputEngine(
             return EngineResult.Commit(finalOut, remainComposing = false)
         }
         if (isT9Mode) {
-            val rimeIdx = t9CandidateRimeIndexMap.getOrNull(index) ?: -1
+            val rimeIdx = rimeIdxSnapshot
             if (rimeIdx >= 0) {
                 val committed = rimeBridge.selectCandidate(rimeIdx)
                 val afterCtx = rimeBridge.getContext(currentMaxCandidates)
@@ -234,14 +265,8 @@ class RimeInputEngine(
             lastCommittedText = finalOut
             return EngineResult.Commit(finalOut, remainComposing = false)
         }
-        if (!currentRawCode.startsWith(";") && !currentRawCode.startsWith("/")) {
-            val rimeIdx = if (index < standardCandidateRimeIndexMap.size) {
-                standardCandidateRimeIndexMap[index]
-            } else {
-                val prefixCount = CandidateMerger.exactSnippetsForCode(currentRawCode, normalizedSnippets).size +
-                    CandidateMerger.dynamicCommandCandidates(currentRawCode).size
-                index - prefixCount
-            }
+        if (!currentRawCode.startsWith(";")) {
+            val rimeIdx = rimeIdxSnapshot
             if (rimeIdx >= 0) {
                 val committed = rimeBridge.selectCandidate(rimeIdx)
                 val afterCtx = rimeBridge.getContext(currentMaxCandidates)
@@ -416,14 +441,19 @@ class RimeInputEngine(
     }
 
     override fun clear() {
+        neuralGeneration.incrementAndGet()
+        pendingNeuralGen = -1L
+        pendingNeuralFuture = null
         val wasComposing = currentRawCode.isNotEmpty() || t9PendingCommittedPrefix.isNotEmpty()
         currentRawCode = ""
         t9PendingCommittedPrefix = ""
         t9LockedSegments.clear()
         flypy14LockedSegments.clear()
-        flypy14CandidateRimeIndexMap = IntArray(0)
-        t9CandidateRimeIndexMap = IntArray(0)
-        standardCandidateRimeIndexMap = IntArray(0)
+        synchronized(statePublishLock) {
+            flypy14CandidateRimeIndexMap = IntArray(0)
+            t9CandidateRimeIndexMap = IntArray(0)
+            standardCandidateRimeIndexMap = IntArray(0)
+        }
         currentMaxCandidates = DEFAULT_PAGE_SIZE
         if (!externalEnhancedSchemePredicate(inputScheme) || wasComposing) {
             rimeBridge.pageSize = DEFAULT_PAGE_SIZE
@@ -432,17 +462,30 @@ class RimeInputEngine(
         _state.value = EngineState()
     }
 
+    private fun awaitPendingNeuralIfMatching(timeoutMs: Long = NEURAL_SPACE_SYNC_TIMEOUT_MS) {
+        val currentGen = neuralGeneration.get()
+        val future = pendingNeuralFuture
+        if (future != null && pendingNeuralGen == currentGen && !future.isDone) {
+            runCatching { future.get(timeoutMs, TimeUnit.MILLISECONDS) }
+        }
+    }
+
     override fun flush(): String {
         if (currentRawCode.isEmpty() && t9PendingCommittedPrefix.isEmpty()) return ""
+        awaitPendingNeuralIfMatching()
         val prefix = t9PendingCommittedPrefix
-        val cands = _state.value.candidates
+        val cands: List<FlypyCandidate>
+        val firstRimeIdx: Int?
+        synchronized(statePublishLock) {
+            cands = _state.value.candidates
+            firstRimeIdx = when {
+                isFlypy14Mode -> flypy14CandidateRimeIndexMap.firstOrNull()
+                isT9Mode -> t9CandidateRimeIndexMap.firstOrNull()
+                else -> standardCandidateRimeIndexMap.firstOrNull()
+            }
+        }
         if (cands.isNotEmpty()) {
-            if (!currentRawCode.startsWith(";") && !currentRawCode.startsWith("/")) {
-                val firstRimeIdx = when {
-                    isFlypy14Mode -> flypy14CandidateRimeIndexMap.firstOrNull()
-                    isT9Mode -> t9CandidateRimeIndexMap.firstOrNull()
-                    else -> standardCandidateRimeIndexMap.firstOrNull()
-                }
+            if (!currentRawCode.startsWith(";")) {
                 if (firstRimeIdx == null || firstRimeIdx == 0) {
                     val committed = rimeBridge.commitComposition()
                     if (!committed.isNullOrEmpty()) {
@@ -512,31 +555,10 @@ class RimeInputEngine(
             return EngineResult.Commit(out, remainComposing = false)
         }
 
-        // 14-key Xiaohe Shuangpin mode: supports `/xx` & `;xx` snippets/quick-symbols,
+        // 14-key Xiaohe Shuangpin mode: supports `;q` quick symbols, `;f` repeat commit,
         // ambiguous tap tokens (Q E T U O A D G J Z C B), exact lowercase swipe/solo letters (a-z),
         // delimiter `'`, and mixed CN-EN / English matching.
         if (isFlypy14Mode) {
-            if (ch == '/') {
-                return when {
-                    currentRawCode.isEmpty() -> {
-                        currentRawCode = "/"
-                        rimeBridge.clearComposition()
-                        syncState(nowMillis)
-                        EngineResult.Consumed
-                    }
-                    currentRawCode == "/" -> {
-                        clear()
-                        lastCommittedText = "/"
-                        EngineResult.Commit("/", remainComposing = false)
-                    }
-                    else -> {
-                        val pushed = flush()
-                        val out = pushed + '/'
-                        lastCommittedText = out
-                        EngineResult.Commit(out, remainComposing = false)
-                    }
-                }
-            }
             if (ch == ';' || ch == '；') {
                 return when {
                     currentRawCode.isEmpty() -> {
@@ -560,9 +582,9 @@ class RimeInputEngine(
                     }
                 }
             }
-            if (currentRawCode.startsWith("/") || currentRawCode.startsWith(";")) {
+            if (currentRawCode.startsWith(";")) {
                 if (Flypy14KeyHelper.isFlypy14InputChar(ch)) {
-                    if (currentRawCode.length >= 10) {
+                    if (currentRawCode.length >= 6) {
                         val pushed = flush()
                         val follow = onCharInput(ch, nowMillis)
                         return mergePushedWithFollowUp(pushed, follow)
@@ -617,58 +639,6 @@ class RimeInputEngine(
             if (out.isNotBlank()) {
                 lastCommittedText = out
             }
-            return EngineResult.Commit(out, remainComposing = false)
-        }
-
-        // 0. Slash (`/`): idle enters `/xx` snippet mode, `//` commits literal `/`
-        if (ch == '/') {
-            return when {
-                currentRawCode.isEmpty() -> {
-                    currentRawCode = "/"
-                    rimeBridge.clearComposition()
-                    syncState(nowMillis)
-                    EngineResult.Consumed
-                }
-                currentRawCode == "/" -> {
-                    clear()
-                    lastCommittedText = "/"
-                    EngineResult.Commit("/", remainComposing = false)
-                }
-                else -> {
-                    val pushed = flush()
-                    val out = pushed + '/'
-                    lastCommittedText = out
-                    EngineResult.Commit(out, remainComposing = false)
-                }
-            }
-        }
-
-        // 0b. Active `/xx` custom snippet mode
-        if (currentRawCode.startsWith("/")) {
-            if (ch in 'a'..'z' || ch in 'A'..'Z') {
-                currentRawCode += ch.lowercaseChar()
-                syncState(nowMillis)
-                return EngineResult.Consumed
-            }
-            if ((ch == ';' || ch == '；') && currentRawCode.length > 1) {
-                return when {
-                    _state.value.candidates.size >= 2 -> select(1)
-                    _state.value.candidates.size == 1 -> select(0)
-                    else -> {
-                        clear()
-                        EngineResult.Consumed
-                    }
-                }
-            }
-            if (currentRawCode == "/") {
-                clear()
-                val out = "/$ch"
-                lastCommittedText = out
-                return EngineResult.Commit(out, remainComposing = false)
-            }
-            val pushed = flush()
-            val out = pushed + ch
-            if (out.isNotBlank()) lastCommittedText = out
             return EngineResult.Commit(out, remainComposing = false)
         }
 
@@ -730,20 +700,19 @@ class RimeInputEngine(
             val nextCands = CandidateMerger.mergeCandidates(
                 rawCode = nextCode,
                 engineCandidates = emptyList(),
-                normalizedSnippets = normalizedSnippets,
+                normalizedSnippets = emptyList(),
                 lastCommittedText = lastCommittedText,
                 nowMillis = nowMillis,
                 includeBuiltInQuickSymbols = true
             )
-            val hasMoreSnippet = CandidateMerger.hasCustomSnippetContinuation(nextCode, normalizedSnippets)
             return when {
-                nextCands.size == 1 && !hasMoreSnippet -> {
+                nextCands.size == 1 -> {
                     val committed = nextCands[0].text
                     clear()
                     lastCommittedText = committed
                     EngineResult.Commit(committed, remainComposing = false)
                 }
-                nextCands.isEmpty() && !hasMoreSnippet -> {
+                nextCands.isEmpty() -> {
                     if (currentRawCode == ";") {
                         clear()
                         EngineResult.Consumed
@@ -792,7 +761,7 @@ class RimeInputEngine(
 
     private fun onBackspace(nowMillis: Long): EngineResult {
         if (currentRawCode.isEmpty() && t9PendingCommittedPrefix.isEmpty()) return EngineResult.PassThrough
-        if (currentRawCode.startsWith(";") || currentRawCode.startsWith("/")) {
+        if (currentRawCode.startsWith(";")) {
             currentRawCode = currentRawCode.dropLast(1)
             if (currentRawCode.isEmpty()) {
                 clear()
@@ -898,11 +867,7 @@ class RimeInputEngine(
 
     private fun onSpace(): EngineResult {
         if (currentRawCode.isEmpty() && t9PendingCommittedPrefix.isEmpty()) return EngineResult.PassThrough
-        if (currentRawCode == "/") {
-            clear()
-            lastCommittedText = "/"
-            return EngineResult.Commit("/", remainComposing = false)
-        }
+        awaitPendingNeuralIfMatching()
         val cands = _state.value.candidates
         return if (cands.isNotEmpty()) {
             select(0)
@@ -975,7 +940,42 @@ class RimeInputEngine(
         }
     }
 
+    private fun scheduleLatestNeuralRefinement(
+        gen: Long,
+        compute: () -> Pair<List<FlypyCandidate>, IntArray>?,
+        applyIndexMap: (IntArray) -> Unit
+    ) {
+        val dispatcher = neuralAsyncDispatcher ?: return
+        val future = CompletableFuture<Unit>()
+        pendingNeuralGen = gen
+        pendingNeuralFuture = future
+        dispatcher.invoke(
+            Runnable {
+                try {
+                    if (neuralGeneration.get() != gen) return@Runnable
+                    val updated = compute() ?: return@Runnable
+                    var published = false
+                    synchronized(statePublishLock) {
+                        if (neuralGeneration.get() == gen) {
+                            applyIndexMap(updated.second)
+                            _state.value = _state.value.copy(candidates = updated.first)
+                            published = true
+                        }
+                    }
+                    if (published) {
+                        onAsyncCandidatesUpdated?.invoke()
+                    }
+                } finally {
+                    future.complete(Unit)
+                }
+            }
+        )
+    }
+
     fun syncState(nowMillis: Long = System.currentTimeMillis()) {
+        val gen = neuralGeneration.incrementAndGet()
+        pendingNeuralGen = -1L
+        pendingNeuralFuture = null
         if (currentRawCode.isEmpty() && t9PendingCommittedPrefix.isEmpty()) {
             _state.value = EngineState()
             return
@@ -997,6 +997,16 @@ class RimeInputEngine(
                 FlypyCandidate(text = rc.text, codeHint = "")
             }
             val (prevPrevWord, prevWord) = resolveContextPrevWords()
+            val canRunT9Neural = inCompPrefix.isEmpty() &&
+                t9PendingCommittedPrefix.isEmpty() &&
+                contextReranker.isNeuralRefinementEligible(
+                    rimeCandidateMeta = rimeCtx.candidates,
+                    isFixedCandidateOrder = isFixedCandidateOrder,
+                    hasBeamSlots = false,
+                    hasNeuralScorer = neuralSentenceScorer != null,
+                    hasNeuralBeamDecoder = false
+                )
+            val deferNeural = neuralAsyncDispatcher != null && canRunT9Neural
             val rerankedT9 = if (inCompPrefix.isEmpty() && t9PendingCommittedPrefix.isEmpty()) {
                 contextReranker.rerank(
                     rimeCandidates = rawRimeCands,
@@ -1005,7 +1015,7 @@ class RimeInputEngine(
                     isFixedCandidateOrder = isFixedCandidateOrder,
                     contextScorer = contextMatchScorer,
                     rimeCandidateMeta = rimeCtx.candidates,
-                    neuralScorer = neuralSentenceScorer
+                    neuralScorer = if (deferNeural) null else neuralSentenceScorer
                 )
             } else {
                 rawRimeCands.mapIndexed { idx, c -> CandidateContextReranker.IndexedCandidate(c, idx) }
@@ -1027,32 +1037,37 @@ class RimeInputEngine(
                 emptyList()
             }
 
-            val combined = ArrayList<FlypyCandidate>(rerankedT9.size + mixedCands.size + 1)
-            val indexMap = ArrayList<Int>(rerankedT9.size + mixedCands.size + 1)
-            if (rerankedT9.isEmpty()) {
-                for (mc in mixedCands) {
-                    combined.add(mc)
-                    indexMap.add(-1)
+            fun assembleT9(ranked: List<CandidateContextReranker.IndexedCandidate>): Pair<List<FlypyCandidate>, IntArray> {
+                val combined = ArrayList<FlypyCandidate>(ranked.size + mixedCands.size + 1)
+                val indexMap = ArrayList<Int>(ranked.size + mixedCands.size + 1)
+                if (ranked.isEmpty()) {
+                    for (mc in mixedCands) {
+                        combined.add(mc)
+                        indexMap.add(-1)
+                    }
+                    if (combined.isEmpty() && t9PendingCommittedPrefix.isNotEmpty()) {
+                        combined.add(FlypyCandidate(text = t9PendingCommittedPrefix, codeHint = ""))
+                        indexMap.add(-1)
+                    }
+                } else {
+                    combined.add(ranked[0].candidate)
+                    indexMap.add(ranked[0].originalRimeIndex)
+                    for (mc in mixedCands) {
+                        combined.add(mc)
+                        indexMap.add(-1)
+                    }
+                    for (i in 1 until ranked.size) {
+                        combined.add(ranked[i].candidate)
+                        indexMap.add(ranked[i].originalRimeIndex)
+                    }
                 }
-                if (combined.isEmpty() && t9PendingCommittedPrefix.isNotEmpty()) {
-                    combined.add(FlypyCandidate(text = t9PendingCommittedPrefix, codeHint = ""))
-                    indexMap.add(-1)
-                }
-            } else {
-                // Anchor top Chinese candidate at slot 0 so Space-commit is uninterrupted,
-                // and surface top T9 English / CN-EN matches right after it for 1-tap selection.
-                combined.add(rerankedT9[0].candidate)
-                indexMap.add(rerankedT9[0].originalRimeIndex)
-                for (mc in mixedCands) {
-                    combined.add(mc)
-                    indexMap.add(-1)
-                }
-                for (i in 1 until rerankedT9.size) {
-                    combined.add(rerankedT9[i].candidate)
-                    indexMap.add(rerankedT9[i].originalRimeIndex)
-                }
+                return combined to indexMap.toIntArray()
             }
-            t9CandidateRimeIndexMap = indexMap.toIntArray()
+
+            val (combined, indexArr) = assembleT9(rerankedT9)
+            synchronized(statePublishLock) {
+                t9CandidateRimeIndexMap = indexArr
+            }
 
             val preeditStr = T9PinyinHelper.formatT9Preedit(
                 rimePreedit = rimeCtx.preedit.ifEmpty { currentRawCode },
@@ -1093,17 +1108,40 @@ class RimeInputEngine(
                 isComposing = true,
                 t9Syllables = syllables
             )
+            if (deferNeural) {
+                val scorer = neuralSentenceScorer
+                val ctxScorer = contextMatchScorer
+                val fixed = isFixedCandidateOrder
+                scheduleLatestNeuralRefinement(
+                    gen = gen,
+                    compute = {
+                        val refined = contextReranker.rerank(
+                            rimeCandidates = rawRimeCands,
+                            prevPrevWord = prevPrevWord,
+                            prevWord = prevWord,
+                            isFixedCandidateOrder = fixed,
+                            contextScorer = ctxScorer,
+                            rimeCandidateMeta = rimeCtx.candidates,
+                            neuralScorer = scorer
+                        )
+                        assembleT9(refined)
+                    },
+                    applyIndexMap = { t9CandidateRimeIndexMap = it }
+                )
+            }
             return
         }
         if (isFlypy14Mode) {
-            if (currentRawCode.startsWith(";") || currentRawCode.startsWith("/")) {
+            if (currentRawCode.startsWith(";")) {
                 val merged = flypy14MixedMatcher.matchPrefixedSnippets(
                     prefixedCode = currentRawCode,
-                    normalizedSnippets = normalizedSnippets,
+                    normalizedSnippets = emptyList(),
                     lastCommittedText = lastCommittedText,
                     nowMillis = nowMillis
                 )
-                flypy14CandidateRimeIndexMap = IntArray(merged.size) { -1 }
+                synchronized(statePublishLock) {
+                    flypy14CandidateRimeIndexMap = IntArray(merged.size) { -1 }
+                }
                 _state.value = EngineState(
                     preedit = currentRawCode,
                     rawCode = currentRawCode,
@@ -1139,6 +1177,16 @@ class RimeInputEngine(
             } else {
                 null
             }
+            val canRunFlypy14Neural = inCompPrefix.isEmpty() &&
+                t9PendingCommittedPrefix.isEmpty() &&
+                contextReranker.isNeuralRefinementEligible(
+                    rimeCandidateMeta = rimeCtx.candidates,
+                    isFixedCandidateOrder = isFixedCandidateOrder,
+                    hasBeamSlots = !beamSlots.isNullOrEmpty(),
+                    hasNeuralScorer = neuralSentenceScorer != null,
+                    hasNeuralBeamDecoder = neuralBeamDecoder != null
+                )
+            val deferNeural = neuralAsyncDispatcher != null && canRunFlypy14Neural
             val rerankedFlypy14 = if (inCompPrefix.isEmpty() && t9PendingCommittedPrefix.isEmpty()) {
                 contextReranker.rerank(
                     rimeCandidates = rawRimeCands,
@@ -1147,9 +1195,9 @@ class RimeInputEngine(
                     isFixedCandidateOrder = isFixedCandidateOrder,
                     contextScorer = contextMatchScorer,
                     rimeCandidateMeta = rimeCtx.candidates,
-                    neuralScorer = neuralSentenceScorer,
-                    beamSlotCharLists = beamSlots,
-                    neuralBeamDecoder = neuralBeamDecoder
+                    neuralScorer = if (deferNeural) null else neuralSentenceScorer,
+                    beamSlotCharLists = if (deferNeural) null else beamSlots,
+                    neuralBeamDecoder = if (deferNeural) null else neuralBeamDecoder
                 )
             } else {
                 rawRimeCands.mapIndexed { idx, c -> CandidateContextReranker.IndexedCandidate(c, idx) }
@@ -1173,39 +1221,41 @@ class RimeInputEngine(
                 emptyList()
             }
 
-            // Build unified candidate list + exact index map into native Rime candidates (-1 = Kotlin mixed/dynamic)
-            val combined = ArrayList<FlypyCandidate>(rerankedFlypy14.size + dynamicCands.size + mixedCands.size + 1)
-            val indexMap = ArrayList<Int>(rerankedFlypy14.size + dynamicCands.size + mixedCands.size + 1)
-
-            for (dc in dynamicCands) {
-                combined.add(dc)
-                indexMap.add(-1)
+            fun assembleFlypy14(ranked: List<CandidateContextReranker.IndexedCandidate>): Pair<List<FlypyCandidate>, IntArray> {
+                val combined = ArrayList<FlypyCandidate>(ranked.size + dynamicCands.size + mixedCands.size + 1)
+                val indexMap = ArrayList<Int>(ranked.size + dynamicCands.size + mixedCands.size + 1)
+                for (dc in dynamicCands) {
+                    combined.add(dc)
+                    indexMap.add(-1)
+                }
+                if (ranked.isEmpty()) {
+                    for (mc in mixedCands) {
+                        combined.add(mc)
+                        indexMap.add(-1)
+                    }
+                    if (combined.isEmpty() && t9PendingCommittedPrefix.isNotEmpty()) {
+                        combined.add(FlypyCandidate(text = t9PendingCommittedPrefix, codeHint = ""))
+                        indexMap.add(-1)
+                    }
+                } else {
+                    combined.add(ranked[0].candidate)
+                    indexMap.add(ranked[0].originalRimeIndex)
+                    for (mc in mixedCands) {
+                        combined.add(mc)
+                        indexMap.add(-1)
+                    }
+                    for (i in 1 until ranked.size) {
+                        combined.add(ranked[i].candidate)
+                        indexMap.add(ranked[i].originalRimeIndex)
+                    }
+                }
+                return combined to indexMap.toIntArray()
             }
 
-            if (rerankedFlypy14.isEmpty()) {
-                for (mc in mixedCands) {
-                    combined.add(mc)
-                    indexMap.add(-1)
-                }
-                if (combined.isEmpty() && t9PendingCommittedPrefix.isNotEmpty()) {
-                    combined.add(FlypyCandidate(text = t9PendingCommittedPrefix, codeHint = ""))
-                    indexMap.add(-1)
-                }
-            } else {
-                // Keep top Chinese candidate anchored at slot 0 so Space-commit is never disrupted,
-                // and surface top mixed CN-EN / English matches right at slot 1..N for one-tap access.
-                combined.add(rerankedFlypy14[0].candidate)
-                indexMap.add(rerankedFlypy14[0].originalRimeIndex)
-                for (mc in mixedCands) {
-                    combined.add(mc)
-                    indexMap.add(-1)
-                }
-                for (i in 1 until rerankedFlypy14.size) {
-                    combined.add(rerankedFlypy14[i].candidate)
-                    indexMap.add(rerankedFlypy14[i].originalRimeIndex)
-                }
+            val (combined, indexArr) = assembleFlypy14(rerankedFlypy14)
+            synchronized(statePublishLock) {
+                flypy14CandidateRimeIndexMap = indexArr
             }
-            flypy14CandidateRimeIndexMap = indexMap.toIntArray()
 
             val preeditStr = Flypy14KeyHelper.formatFlypy14Preedit(
                 rimePreedit = rimeCtx.preedit.ifEmpty { currentRawCode },
@@ -1239,16 +1289,40 @@ class RimeInputEngine(
                 t9Syllables = syllables,
                 lockedSyllables = lockedSylList
             )
+            if (deferNeural) {
+                val scorer = neuralSentenceScorer
+                val beamDec = neuralBeamDecoder
+                val ctxScorer = contextMatchScorer
+                val fixed = isFixedCandidateOrder
+                scheduleLatestNeuralRefinement(
+                    gen = gen,
+                    compute = {
+                        val refined = contextReranker.rerank(
+                            rimeCandidates = rawRimeCands,
+                            prevPrevWord = prevPrevWord,
+                            prevWord = prevWord,
+                            isFixedCandidateOrder = fixed,
+                            contextScorer = ctxScorer,
+                            rimeCandidateMeta = rimeCtx.candidates,
+                            neuralScorer = scorer,
+                            beamSlotCharLists = beamSlots,
+                            neuralBeamDecoder = beamDec
+                        )
+                        assembleFlypy14(refined)
+                    },
+                    applyIndexMap = { flypy14CandidateRimeIndexMap = it }
+                )
+            }
             return
         }
-        if (currentRawCode.startsWith(";") || currentRawCode.startsWith("/")) {
+        if (currentRawCode.startsWith(";")) {
             val merged = CandidateMerger.mergeCandidates(
                 rawCode = currentRawCode,
                 engineCandidates = emptyList(),
-                normalizedSnippets = normalizedSnippets,
+                normalizedSnippets = emptyList(),
                 lastCommittedText = lastCommittedText,
                 nowMillis = nowMillis,
-                includeBuiltInQuickSymbols = currentRawCode.startsWith(";")
+                includeBuiltInQuickSymbols = true
             )
             _state.value = EngineState(
                 preedit = currentRawCode,
@@ -1266,6 +1340,15 @@ class RimeInputEngine(
         }
         val (inCompPrefix, _) = T9PinyinHelper.splitRimePreedit(rimeCtx.preedit.ifEmpty { currentRawCode })
         val (prevPrevWord, prevWord) = resolveContextPrevWords()
+        val canRunStdNeural = inCompPrefix.isEmpty() &&
+            contextReranker.isNeuralRefinementEligible(
+                rimeCandidateMeta = rimeCtx.candidates,
+                isFixedCandidateOrder = isFixedCandidateOrder,
+                hasBeamSlots = false,
+                hasNeuralScorer = neuralSentenceScorer != null,
+                hasNeuralBeamDecoder = false
+            )
+        val deferNeural = neuralAsyncDispatcher != null && canRunStdNeural
         val rerankedStd = if (inCompPrefix.isEmpty()) {
             contextReranker.rerank(
                 rimeCandidates = rawEngineCands,
@@ -1274,33 +1357,41 @@ class RimeInputEngine(
                 isFixedCandidateOrder = isFixedCandidateOrder,
                 contextScorer = contextMatchScorer,
                 rimeCandidateMeta = rimeCtx.candidates,
-                neuralScorer = neuralSentenceScorer
+                neuralScorer = if (deferNeural) null else neuralSentenceScorer
             )
         } else {
             rawEngineCands.mapIndexed { idx, c -> CandidateContextReranker.IndexedCandidate(c, idx) }
         }
-        val rerankedCands = rerankedStd.map { it.candidate }
-        val exactSnippets = CandidateMerger.exactSnippetsForCode(currentRawCode, normalizedSnippets)
-        val dynamic = CandidateMerger.dynamicCommandCandidates(currentRawCode, nowMillis)
-        val merged = CandidateMerger.mergeCandidates(
-            rawCode = currentRawCode,
-            engineCandidates = rerankedCands,
-            normalizedSnippets = normalizedSnippets,
-            lastCommittedText = lastCommittedText,
-            nowMillis = nowMillis,
-            includeBuiltInQuickSymbols = true
-        )
-        val stdIndexMap = IntArray(merged.size) { -1 }
-        val baseOffset = exactSnippets.size + dynamic.size
-        if (rerankedStd.isNotEmpty()) {
-            for (i in rerankedStd.indices) {
-                val targetSlot = baseOffset + i
-                if (targetSlot < stdIndexMap.size) {
-                    stdIndexMap[targetSlot] = rerankedStd[i].originalRimeIndex
+        val rawCodeSnapshot = currentRawCode
+        val lastCommitSnapshot = lastCommittedText
+        val dynamic = CandidateMerger.dynamicCommandCandidates(rawCodeSnapshot, nowMillis)
+
+        fun assembleStd(ranked: List<CandidateContextReranker.IndexedCandidate>): Pair<List<FlypyCandidate>, IntArray> {
+            val merged = CandidateMerger.mergeCandidates(
+                rawCode = rawCodeSnapshot,
+                engineCandidates = ranked.map { it.candidate },
+                normalizedSnippets = emptyList(),
+                lastCommittedText = lastCommitSnapshot,
+                nowMillis = nowMillis,
+                includeBuiltInQuickSymbols = true
+            )
+            val stdIndexMap = IntArray(merged.size) { -1 }
+            val baseOffset = dynamic.size
+            if (ranked.isNotEmpty()) {
+                for (i in ranked.indices) {
+                    val targetSlot = baseOffset + i
+                    if (targetSlot < stdIndexMap.size) {
+                        stdIndexMap[targetSlot] = ranked[i].originalRimeIndex
+                    }
                 }
             }
+            return merged to stdIndexMap
         }
-        standardCandidateRimeIndexMap = stdIndexMap
+
+        val (merged, stdIndexMap) = assembleStd(rerankedStd)
+        synchronized(statePublishLock) {
+            standardCandidateRimeIndexMap = stdIndexMap
+        }
         val preeditStr = rimeCtx.preedit.ifEmpty { currentRawCode }
         _state.value = EngineState(
             preedit = preeditStr,
@@ -1309,6 +1400,27 @@ class RimeInputEngine(
             hasMore = rimeCtx.hasMore,
             isComposing = true
         )
+        if (deferNeural) {
+            val scorer = neuralSentenceScorer
+            val ctxScorer = contextMatchScorer
+            val fixed = isFixedCandidateOrder
+            scheduleLatestNeuralRefinement(
+                gen = gen,
+                compute = {
+                    val refined = contextReranker.rerank(
+                        rimeCandidates = rawEngineCands,
+                        prevPrevWord = prevPrevWord,
+                        prevWord = prevWord,
+                        isFixedCandidateOrder = fixed,
+                        contextScorer = ctxScorer,
+                        rimeCandidateMeta = rimeCtx.candidates,
+                        neuralScorer = scorer
+                    )
+                    assembleStd(refined)
+                },
+                applyIndexMap = { standardCandidateRimeIndexMap = it }
+            )
+        }
     }
 
     private fun resolveContextPrevWords(): Pair<String?, String?> {
@@ -1320,5 +1432,20 @@ class RimeInputEngine(
     companion object {
         const val DEFAULT_PAGE_SIZE = 24
         const val MAX_RIME_INPUT_LENGTH = 64
+        const val NEURAL_SPACE_SYNC_TIMEOUT_MS = 45L
+
+        /**
+         * Single-thread daemon executor dedicated to background neural beam decoding & reranking,
+         * preventing any main-thread stutter during fast 14-key / T9 typing.
+         */
+        fun createDefaultNeuralAsyncDispatcher(): (Runnable) -> Unit {
+            val executor = Executors.newSingleThreadExecutor { r ->
+                Thread(r, "TypeNeo-NeuralBeam").apply {
+                    isDaemon = true
+                    priority = Thread.NORM_PRIORITY + 1
+                }
+            }
+            return { task -> executor.execute(task) }
+        }
     }
 }

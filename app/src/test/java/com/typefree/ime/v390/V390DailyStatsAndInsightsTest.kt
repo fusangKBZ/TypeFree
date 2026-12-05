@@ -757,21 +757,13 @@ class V390DailyStatsAndInsightsTest {
             val controller = TypingController(host = host)
             controller.updateSnippets(repo.settings.value.snippets)
 
-            // 1. Trigger slash snippet `/yx` + Space
-            controller.commitQwertyChar("/")
-            controller.commitQwertyChar("y")
-            controller.commitQwertyChar("x")
-            controller.insertSpace()
-
-            // 2. Tap L2 prediction candidate (re-seed after key presses cleared previous predictions)
+            // 1. Tap L2 prediction candidate -> records prediction hit & saved keys
             state.update {
                 it.copy(predictionCandidates = listOf(FlypyCandidate(text = "方案评审")))
             }
             controller.selectPredictionCandidate(0)
 
             val day = repo.dailyStatsStore.listAllRecords().single()
-            assertEquals(1, day.snippetHits)
-            assertEquals("hello.typefree@example.com".length - "/yx".length, day.snippetSavedChars)
             assertEquals(1, day.predictionHits)
             assertEquals(4, day.predictionSavedKeys)
 

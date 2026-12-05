@@ -180,7 +180,7 @@ fun KeyboardStudioScreen(
             SpringSegmentedControl(
                 options = listOf(
                     tr("方案与布局", "Layouts & English", "方案與佈局"),
-                    tr("手势与短语", "Gestures & Snippets", "手勢與短語"),
+                    tr("手势", "Gestures", "手勢"),
                     tr("词库管理", "Dictionaries", "詞庫管理")
                 ),
                 selectedIndex = activeSubTab,
@@ -630,7 +630,6 @@ private fun KeyboardSchemeAndLayoutPane(
             "整句连打：连续输入全拼、九键 T9 或小鹤双拼（26 键 / 14 键），空格上屏首选",
             "14 键精准输入：点按双键由引擎整句消歧，左滑/右滑直接输入左/右精确字母",
             "空格滑移与中英：长按空格切中/英，左右滑动空格移动光标",
-            "编码短语：空闲态上滑句号（.）出 / 触发自定义编码短语（如 /sd、/yx）",
             "26 键上滑 / 长按：上滑字母键出快捷符号，长按 Q–P 出数字 1–0",
             "编辑与撤回：长按 A/X/C/V 全选/剪切/复制/粘贴；上滑 I 撤回上屏"
         )
@@ -674,16 +673,10 @@ private fun KeyboardGestureAndSnippetsPane(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 区块 1：26 键上滑 / 长按自定义
+        // 26 键上滑 / 长按自定义
         KeyGestureCustomizerCard(
             repository = repository,
             settings = settings
-        )
-
-        // 区块 2：`/` 编码短语管理
-        SlashSnippetsManagementSection(
-            repository = repository,
-            snippets = settings.snippets
         )
 
         Spacer(modifier = Modifier.height(10.dp))

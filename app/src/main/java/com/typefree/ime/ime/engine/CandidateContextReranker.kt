@@ -287,10 +287,11 @@ class CandidateContextReranker(
             }
         }
 
-        val missingRimeTexts = ArrayList<String>(sentenceTexts.size)
+        val missingRimeTexts = ArrayList<String>(MAX_FUSED_MISSING_RIME_SENTENCES)
         for (rt in sentenceTexts) {
             if (!scoreByText.containsKey(rt)) {
                 missingRimeTexts.add(rt)
+                if (missingRimeTexts.size >= MAX_FUSED_MISSING_RIME_SENTENCES) break
             }
         }
         if (missingRimeTexts.isNotEmpty() && neuralScorer != null) {
@@ -348,9 +349,39 @@ class CandidateContextReranker(
         return out
     }
 
+    /**
+     * Fast O(1) eligibility check telling [RimeInputEngine] whether the current Rime snapshot
+     * can benefit from an asynchronous neural rerank / beam pass (avoids scheduling background
+     * work on exact dictionary hits, single characters, or fixed-order mode).
+     */
+    fun isNeuralRefinementEligible(
+        rimeCandidateMeta: List<RimeCandidate>,
+        isFixedCandidateOrder: Boolean,
+        hasBeamSlots: Boolean,
+        hasNeuralScorer: Boolean,
+        hasNeuralBeamDecoder: Boolean
+    ): Boolean {
+        if (isFixedCandidateOrder || rimeCandidateMeta.isEmpty()) return false
+        val lead = rimeCandidateMeta[0]
+        if (!lead.isSentence || !lead.isFullCoverage) return false
+        if (hasBeamSlots && hasNeuralBeamDecoder) return true
+        if (!hasNeuralScorer) return false
+        var fullSentenceCount = 0
+        val limit = minOf(MAX_NEURAL_SCAN_WINDOW, rimeCandidateMeta.size)
+        for (i in 0 until limit) {
+            val meta = rimeCandidateMeta[i]
+            if (meta.isSentence && meta.isFullCoverage && meta.text.length >= 2) {
+                fullSentenceCount++
+                if (fullSentenceCount >= 2) return true
+            }
+        }
+        return false
+    }
+
     companion object {
         const val WINDOW_SIZE: Int = 12
         const val MAX_NEURAL_CANDIDATES: Int = 6
+        const val MAX_FUSED_MISSING_RIME_SENTENCES: Int = 2
         const val MAX_MERGED_SENTENCES: Int = 8
         const val MAX_NEURAL_SCAN_WINDOW: Int = 10
         const val BASE_RANK_SCORE: Int = 100

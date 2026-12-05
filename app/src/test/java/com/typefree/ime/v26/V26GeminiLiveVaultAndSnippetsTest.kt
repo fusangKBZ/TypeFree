@@ -421,9 +421,9 @@ class V26GeminiLiveVaultAndSnippetsTest {
         assertNotNull(SnippetMatcher.matchVoiceTranscript("请帮我输入我的收货地址。", snippets))
         assertNull(SnippetMatcher.matchVoiceTranscript("请问我的收货地址改成功了吗？", snippets))
 
-        // 3. RimeInputEngine `/sd` slash snippet vs built-in 2-char `;s` (`……`) & `;q` (`：“`)
+        // 3. RimeInputEngine built-in 2-char `;s` (`……`) & `;q` (`：“`) stay intact; idle `/` commits literally
         val engine = RimeInputEngine()
-        engine.updateSnippets(snippets) // legacy `;sd` auto-normalized to `/sd`
+        engine.updateSnippets(snippets)
 
         // `;q` and `;s` stay 100% pure 2-key quick symbols with zero snippet interference!
         assertEquals(EngineResult.Consumed, engine.onKey(KeyInput.CharKey(';')))
@@ -431,18 +431,7 @@ class V26GeminiLiveVaultAndSnippetsTest {
         assertEquals(EngineResult.Consumed, engine.onKey(KeyInput.CharKey(';')))
         assertEquals(EngineResult.Commit("……", remainComposing = false), engine.onKey(KeyInput.CharKey('s')))
 
-        // `/sd` expands normalized snippet cleanly via `/` prefix
-        assertEquals(EngineResult.Consumed, engine.onKey(KeyInput.CharKey('/')))
-        assertTrue(engine.state.value.candidates.any { it.text == "上海市浦东新区张江高科技园区88号" })
-        assertEquals(EngineResult.Consumed, engine.onKey(KeyInput.CharKey('s')))
-        assertEquals(EngineResult.Consumed, engine.onKey(KeyInput.CharKey('d')))
-        assertEquals(
-            EngineResult.Commit("上海市浦东新区张江高科技园区88号", remainComposing = false),
-            engine.onKey(KeyInput.Space)
-        )
-
-        // `//` commits literal `/`
-        assertEquals(EngineResult.Consumed, engine.onKey(KeyInput.CharKey('/')))
+        // Idle `/` commits literal `/` directly (coding-snippet mode removed)
         assertEquals(EngineResult.Commit("/", remainComposing = false), engine.onKey(KeyInput.CharKey('/')))
     }
 

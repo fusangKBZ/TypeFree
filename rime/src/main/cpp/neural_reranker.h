@@ -161,11 +161,17 @@ class NeuralReranker {
   void StepTokenLocked(int32_t token_id, int pos, float* out_ln_f_hidden);
   void MaterializeBeamLevelLocked(int level_idx, int prefix_len);
   void StepBeamNodeLocked(int level_idx, int node_idx, int prefix_len);
+  void StepBeamBatchLocked(int level_idx, const int* node_indices, int count, int prefix_len);
   float ScoreTargetTokenLocked(const float* ln_f_hidden, int32_t target_id);
   float ComputeVocabLogZLocked(const float* ln_f_hidden) const;
   float RawTokenLogitLocked(const float* ln_f_hidden, int32_t safe_id) const;
   void DequantTokenRow(int32_t token_id, float* out_vec) const;
   void ApplyLinear(const LinearLayer& layer, const float* input, float* output) const;
+  void ApplyLinearBatch(
+      const LinearLayer& layer,
+      const float* const* inputs,
+      float* const* outputs,
+      int batch) const;
 
   mutable std::mutex mutex_;
   bool loaded_ = false;
@@ -215,6 +221,13 @@ class NeuralReranker {
   std::vector<float> scratch_att_scores_;
   std::vector<float> scratch_ffn_;
   std::vector<float> scratch_tok_row_;
+
+  // Reusable 4-way batch scratch buffers for memory-bandwidth-optimal beam materialization
+  std::vector<float> batch_x_[4];
+  std::vector<float> batch_y_[4];
+  std::vector<float> batch_qkv_[4];
+  std::vector<float> batch_attn_[4];
+  std::vector<float> batch_ffn_[4];
 };
 
 }  // namespace typeneo

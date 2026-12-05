@@ -68,7 +68,8 @@ class TypeFreeApp : Application() {
         rimeDataManager = RimeDataManager(this)
         rimeInputEngine = RimeInputEngine(
             rimeBridge = rimeDataManager.rimeBridge,
-            initialScheme = repository.settings.value.inputScheme
+            initialScheme = repository.settings.value.inputScheme,
+            neuralAsyncDispatcher = RimeInputEngine.createDefaultNeuralAsyncDispatcher()
         )
         rimeInputEngine.setFixedCandidateOrder(repository.settings.value.fixedCandidateOrder)
         appScope.launch {

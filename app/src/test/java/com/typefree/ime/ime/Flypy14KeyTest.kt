@@ -489,14 +489,14 @@ class Flypy14KeyTest {
         )
         engine.clear()
 
-        // 6. ;xx snippet mode works in 14-key via both exact lowercase ";yx" and ambiguous ";TZ"
-        for (ch in ";TZ") {
-            engine.onKey(KeyInput.CharKey(ch))
-        }
-        assertEquals("demo@typeneo.dev", engine.state.value.candidates.firstOrNull()?.text)
-        val pickSnippet = engine.select(0) as? EngineResult.Commit
-        assertEquals("demo@typeneo.dev", pickSnippet?.text)
+        // 6. Idle `/` commits literal `/` directly without entering snippet mode; `;q` quick symbol still works
+        val slashRes = engine.onKey(KeyInput.CharKey('/')) as? EngineResult.Commit
+        assertEquals("/", slashRes?.text)
         assertFalse(engine.state.value.isComposing)
+        assertEquals(EngineResult.Consumed, engine.onKey(KeyInput.CharKey(';')))
+        assertEquals(EngineResult.Consumed, engine.onKey(KeyInput.CharKey('q')))
+        assertTrue(engine.state.value.candidates.any { it.text == "：“" })
+        engine.clear()
     }
 
     @Test

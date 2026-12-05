@@ -496,4 +496,112 @@ class NeuralRerankerPipelineTest {
         assertFalse("Beam decoder must skip when fixed candidate order is enabled", beamCalled.get())
         assertEquals("不住的也太远了", fixedOut[0].candidate.text)
     }
+
+    @Test
+    fun fuseBeamAndRimeSentences_capsMissingRimeScoringToTop2() {
+        val scoredMissingCounts = mutableListOf<Int>()
+        val reranker = CandidateContextReranker()
+        val rimeCands = listOf("句甲", "句乙", "句丙", "句丁", "句戊", "句己").map { FlypyCandidate(it) }
+        val rimeMeta = rimeCands.map { RimeCandidate(it.text, isSentence = true, isFullCoverage = true) }
+
+        val out = reranker.rerank(
+            rimeCandidates = rimeCands,
+            rimeCandidateMeta = rimeMeta,
+            beamSlotCharLists = listOf("大", "头", "儿", "子", "小", "头", "爸", "爸"),
+            neuralBeamDecoder = NeuralBeamDecoder { _, _ ->
+                listOf(NeuralBeamCandidate("大头儿子心头那那", -3.9f))
+            },
+            neuralScorer = NeuralSentenceScorer { _, missing ->
+                scoredMissingCounts.add(missing.size)
+                FloatArray(missing.size) { i -> if (i == 0) -3.1f else -4.5f }
+            }
+        )
+        assertEquals(listOf(CandidateContextReranker.MAX_FUSED_MISSING_RIME_SENTENCES), scoredMissingCounts)
+        // Top Rime sentence ("句甲" scored -3.1f) still beats beam (-3.9f) and preserves originalRimeIndex 0
+        assertEquals("句甲", out[0].candidate.text)
+        assertEquals(0, out[0].originalRimeIndex)
+    }
+
+    @Test
+    fun asyncNeuralDispatch_returnsImmediatelySupersedesStaleAndSpaceCommitsNeuralTop1() {
+        val snapshot = RimeContextSnapshot(
+            preedit = "BU CU DE TE TD TE lE",
+            rawInput = "BUCUDETETDTElE",
+            candidates = listOf(
+                RimeCandidate("不住的也太远了", "bu zhu de ye tai yuan le", isSentence = true, isFullCoverage = true),
+                RimeCandidate("不知的也太远了", "bu zhi de ye tai yuan le", isSentence = true, isFullCoverage = true)
+            )
+        )
+        val fakeClient = FakeRimeClient { snapshot }
+        val index = Flypy14SlotCharIndex()
+        index.loadFromLines(
+            sequenceOf(
+                "---", "name: test", "...",
+                "你\tni\t1422192", "不\tbu\t2985809",
+                "住\tzhu\t2114870", "知\tzhi\t4397165",
+                "的\tde\t76938354", "得\tde\t7186260",
+                "也\tye\t9508702", "太\ttai\t1962845",
+                "远\tyuan\t1319096", "了\tle\t3481243"
+            )
+        )
+
+        val pendingQueue = java.util.concurrent.LinkedBlockingQueue<Runnable>()
+        val asyncCallbacks = AtomicInteger(0)
+        val beamCalls = AtomicInteger(0)
+        val engine = RimeInputEngine(
+            rimeBridge = fakeClient,
+            initialScheme = InputScheme.RIME_DOUBLE_PINYIN_FLYPY_14,
+            neuralSentenceScorer = NeuralSentenceScorer { _, sents -> FloatArray(sents.size) { -4.5f } },
+            neuralBeamDecoder = NeuralBeamDecoder { _, slots ->
+                beamCalls.incrementAndGet()
+                if (slots.size == 7) {
+                    listOf(NeuralBeamCandidate("你住的也太远了", -3.31f))
+                } else {
+                    emptyList()
+                }
+            },
+            flypy14SlotCharIndex = index,
+            neuralAsyncDispatcher = { task -> pendingQueue.add(task) }
+        )
+        engine.onAsyncCandidatesUpdated = { asyncCallbacks.incrementAndGet() }
+
+        for (ch in "BUCUDETETDTElE") {
+            engine.onKey(KeyInput.CharKey(ch))
+        }
+        // Immediately after typing (before background worker runs), UI already shows Rime's immediate candidate with 0 neural calls!
+        assertEquals(0, beamCalls.get())
+        assertEquals("不住的也太远了", engine.state.value.candidates[0].text)
+
+        // Drain all queued tasks in a worker thread while Space waits safely on the latest generation
+        val worker = Thread {
+            while (true) {
+                val r = pendingQueue.poll() ?: break
+                r.run()
+            }
+        }
+        worker.start()
+
+        val spaceRes = engine.onKey(KeyInput.Space)
+        worker.join(2_000)
+
+        assertTrue(spaceRes is EngineResult.Commit)
+        assertEquals("你住的也太远了", (spaceRes as EngineResult.Commit).text)
+        // Stale intermediate tasks (len 3..6) were skipped; only latest len=7 ran!
+        assertEquals(1, beamCalls.get())
+        assertTrue(asyncCallbacks.get() >= 1)
+    }
+
+    @Test
+    fun slashKeyWhenIdle_commitsLiteralSlashDirectlyInFlypy14AndFullPinyin() {
+        for (scheme in listOf(InputScheme.RIME_DOUBLE_PINYIN_FLYPY_14, InputScheme.RIME_PINYIN)) {
+            val engine = RimeInputEngine(
+                rimeBridge = FakeRimeClient(),
+                initialScheme = scheme
+            )
+            val res = engine.onKey(KeyInput.CharKey('/'))
+            assertTrue("Expected literal '/' commit for $scheme", res is EngineResult.Commit)
+            assertEquals("/", (res as EngineResult.Commit).text)
+            assertFalse("Idle '/' must not enter snippet composing mode", engine.isComposing)
+        }
+    }
 }

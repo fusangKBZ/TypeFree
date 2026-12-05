@@ -25,7 +25,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -54,14 +53,12 @@ import androidx.compose.ui.unit.sp
 import com.typefree.core.ime.lexicon.CuratedLexiconCatalog
 import com.typefree.core.ime.lexicon.ExternalLexiconParseResult
 import com.typefree.core.ime.lexicon.RemoteLexiconCatalog
-import com.typefree.core.ime.lexicon.ShortcutPhraseCandidate
 import com.typefree.core.ime.lexicon.UserLexiconDescriptor
 import com.typefree.core.ime.lexicon.UserLexiconSource
 import com.typefree.core.ime.lexicon.UserRimeLexiconManager
 import com.typefree.ime.TypeFreeApp
 import com.typefree.ime.data.AppRepository
 import com.typefree.ime.data.LocalContactsReader
-import com.typefree.ime.data.SnippetEntry
 import com.typefree.ime.ime.engine.LiveLexiconSyncResult
 import com.typefree.ime.ime.engine.RimeDeploymentState
 import com.typefree.ime.ui.theme.TypeFreeEmerald
@@ -168,7 +165,7 @@ fun UserLexiconManagementCard(
                         rimeDataManager.previewExternalLexicon(displayName, stream)
                     } ?: throw IllegalArgumentException("无法打开所选词库文件")
                 }
-                if (parsed.rimeEntries.isEmpty() && parsed.shortcutCandidates.isEmpty()) {
+                if (parsed.rimeEntries.isEmpty()) {
                     Toast.makeText(
                         context,
                         "未解析到可导入词条（共检查 ${parsed.totalRawEntries} 条，拦截隐私 ${parsed.privacyFiltered.size} 条）",
@@ -986,7 +983,7 @@ fun UserLexiconManagementCard(
         ExternalLexiconPreviewDialog(
             preview = preview,
             onDismiss = { pendingPreview = null },
-            onConfirm = { customName, importShortcuts ->
+            onConfirm = { customName ->
                 pendingPreview = null
                 scope.launch {
                     isBusy = true
@@ -1001,23 +998,9 @@ fun UserLexiconManagementCard(
                             rimeImportedCount = desc.wordCount
                         }
 
-                        var snippetAddedCount = 0
-                        if (importShortcuts && preview.shortcutCandidates.isNotEmpty()) {
-                            snippetAddedCount = withContext(Dispatchers.IO) {
-                                appendShortcutCandidatesToSnippets(
-                                    repository = repository,
-                                    candidates = preview.shortcutCandidates
-                                )
-                            }
-                        }
-
-                        val summaryParts = buildList {
-                            if (rimeImportedCount > 0) add("主词库 +$rimeImportedCount 词")
-                            if (snippetAddedCount > 0) add("编码短语 ;xx +$snippetAddedCount 条")
-                        }.joinToString("，")
                         Toast.makeText(
                             context,
-                            "✓ 导入完成：$summaryParts",
+                            "✓ 导入完成：主词库 +$rimeImportedCount 词",
                             Toast.LENGTH_LONG
                         ).show()
                     } catch (e: Exception) {
@@ -1076,13 +1059,10 @@ fun UserLexiconManagementCard(
 private fun ExternalLexiconPreviewDialog(
     preview: ExternalLexiconParseResult,
     onDismiss: () -> Unit,
-    onConfirm: (displayName: String, importShortcuts: Boolean) -> Unit
+    onConfirm: (displayName: String) -> Unit
 ) {
     var displayName by remember(preview) { mutableStateOf(preview.suggestedName) }
-    var importShortcuts by remember(preview) {
-        mutableStateOf(preview.shortcutCandidates.size in 1..30)
-    }
-    val canConfirm = preview.rimeEntries.isNotEmpty() || (importShortcuts && preview.shortcutCandidates.isNotEmpty())
+    val canConfirm = preview.rimeEntries.isNotEmpty()
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1134,43 +1114,11 @@ private fun ExternalLexiconPreviewDialog(
                         )
                     }
                 }
-
-                if (preview.shortcutCandidates.isNotEmpty()) {
-                    val sampleShortcuts = preview.shortcutCandidates
-                        .take(3)
-                        .joinToString("、") { ";${it.shortcut}→${it.word}" }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        Checkbox(
-                            checked = importShortcuts,
-                            onCheckedChange = { importShortcuts = it }
-                        )
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(top = 6.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text(
-                                text = "将 ${preview.shortcutCandidates.size} 条中英/英文快捷码追加到「编码短语 ;xx」",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = "示例：$sampleShortcuts（自动跳过已存在快捷码，不污染双拼候选）",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
             }
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(displayName, importShortcuts) },
+                onClick = { onConfirm(displayName) },
                 enabled = canConfirm
             ) {
                 Text("确认导入")
@@ -1182,45 +1130,6 @@ private fun ExternalLexiconPreviewDialog(
             }
         }
     )
-}
-
-internal fun appendShortcutCandidatesToSnippets(
-    repository: AppRepository,
-    candidates: List<ShortcutPhraseCandidate>
-): Int {
-    var addedCount = 0
-    repository.updateSettings { curr ->
-        val existingCodes = curr.snippets
-            .map { it.flypyCode.trim().lowercase() }
-            .filter { it.isNotEmpty() }
-            .toHashSet()
-        val existingPairs = curr.snippets
-            .map { it.flypyCode.trim().lowercase() to it.content.trim() }
-            .toHashSet()
-
-        val additions = ArrayList<SnippetEntry>()
-        for (cand in candidates) {
-            val code = ";${cand.shortcut.trim().lowercase()}"
-            val content = cand.word.trim()
-            if (content.isEmpty() || code in existingCodes || (code to content) in existingPairs) {
-                continue
-            }
-            existingCodes.add(code)
-            existingPairs.add(code to content)
-            additions.add(
-                SnippetEntry(
-                    title = content,
-                    voiceTriggers = "",
-                    flypyCode = code,
-                    content = content,
-                    enabled = true
-                )
-            )
-        }
-        addedCount = additions.size
-        if (additions.isEmpty()) curr else curr.copy(snippets = curr.snippets + additions)
-    }
-    return addedCount
 }
 
 private fun queryFileName(context: Context, uri: Uri): String? {
