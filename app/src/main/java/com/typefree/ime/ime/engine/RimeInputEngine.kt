@@ -26,7 +26,8 @@ class RimeInputEngine(
     var customSchemaIdProvider: () -> String = { "rime_ice" },
     val flypy14MixedMatcher: Flypy14MixedInputMatcher = Flypy14MixedInputMatcher(),
     val t9MixedMatcher: T9MixedInputMatcher = T9MixedInputMatcher(),
-    val contextReranker: CandidateContextReranker = CandidateContextReranker()
+    val contextReranker: CandidateContextReranker = CandidateContextReranker(),
+    var neuralSentenceScorer: NeuralSentenceScorer? = CandidateContextReranker.defaultNeuralScorer()
 ) : InputEngine {
 
     var inputScheme: InputScheme = initialScheme
@@ -1000,7 +1001,9 @@ class RimeInputEngine(
                     prevPrevWord = prevPrevWord,
                     prevWord = prevWord,
                     isFixedCandidateOrder = isFixedCandidateOrder,
-                    contextScorer = contextMatchScorer
+                    contextScorer = contextMatchScorer,
+                    rimeCandidateMeta = rimeCtx.candidates,
+                    neuralScorer = neuralSentenceScorer
                 )
             } else {
                 rawRimeCands.mapIndexed { idx, c -> CandidateContextReranker.IndexedCandidate(c, idx) }
@@ -1130,7 +1133,9 @@ class RimeInputEngine(
                     prevPrevWord = prevPrevWord,
                     prevWord = prevWord,
                     isFixedCandidateOrder = isFixedCandidateOrder,
-                    contextScorer = contextMatchScorer
+                    contextScorer = contextMatchScorer,
+                    rimeCandidateMeta = rimeCtx.candidates,
+                    neuralScorer = neuralSentenceScorer
                 )
             } else {
                 rawRimeCands.mapIndexed { idx, c -> CandidateContextReranker.IndexedCandidate(c, idx) }
@@ -1253,7 +1258,9 @@ class RimeInputEngine(
                 prevPrevWord = prevPrevWord,
                 prevWord = prevWord,
                 isFixedCandidateOrder = isFixedCandidateOrder,
-                contextScorer = contextMatchScorer
+                contextScorer = contextMatchScorer,
+                rimeCandidateMeta = rimeCtx.candidates,
+                neuralScorer = neuralSentenceScorer
             )
         } else {
             rawEngineCands.mapIndexed { idx, c -> CandidateContextReranker.IndexedCandidate(c, idx) }

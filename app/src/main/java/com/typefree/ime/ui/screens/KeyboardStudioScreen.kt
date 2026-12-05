@@ -67,6 +67,7 @@ import com.typefree.ime.i18n.AppStrings
 import com.typefree.ime.i18n.LocalAppLanguage
 import com.typefree.ime.i18n.tr
 import com.typefree.ime.ime.KeyboardMetrics
+import com.typefree.ime.ime.engine.NeuralRerankerPolicy
 import com.typefree.ime.ime.engine.RimeDataManager
 import com.typefree.ime.ime.engine.RimeDeploymentState
 import com.typefree.ime.ui.AppDestinations
@@ -719,6 +720,7 @@ private fun KeyboardDictionaryPane(
     val hasExtIce = readyRimeState?.hasExtRimeIce ?: rimeDataManager.hasExtRimeIceDictionary()
     val hasTencentIce = readyRimeState?.hasTencentRimeIce ?: rimeDataManager.hasTencentRimeIceDictionary()
     val activeGrammarId = readyRimeState?.activeGrammarModelId ?: rimeDataManager.installedGrammarModelId()
+    val activeNeuralId = readyRimeState?.activeNeuralModelId ?: rimeDataManager.installedNeuralModelId()
 
     Column(
         modifier = Modifier
@@ -1048,6 +1050,276 @@ private fun KeyboardDictionaryPane(
                         }
                     }
                 }
+            }
+        }
+
+        // 端侧神经整句重排模型 (chinese-ime-lm · Apache-2.0 · 纯 C++17 ARM64 NEON)
+        val recommendedNeural = RimeDataManager.NEURAL_MODEL_PRESETS.first()
+        val recommendedNeuralPartial = remember(metadataVersion, rimeDeployState, recommendedNeural.id) {
+            rimeDataManager.neuralPartialProgress(recommendedNeural)
+        }
+        val neuralDeployingState = (rimeDeployState as? RimeDeploymentState.Deploying)?.takeIf {
+            it.message.contains("神经重排模型")
+        }
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(
+                1.dp,
+                if (!activeNeuralId.isNullOrBlank()) {
+                    TypeFreeEmerald.copy(alpha = 0.45f)
+                } else {
+                    MaterialTheme.colorScheme.outline.copy(alpha = 0.52f)
+                }
+            )
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "端侧神经整句重排模型 (Apache-2.0)",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (!activeNeuralId.isNullOrBlank()) {
+                                "已启用 ARM64 NEON 整句语义重排 · 仅重排整句候选，100% 保护词典专名与热词"
+                            } else {
+                                "仅 8 MB 即可专治 14 键/T9 长句语义不通（搭配 10 MB 八股文，无需 365 MB 万象），纯离线零上传"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (!activeNeuralId.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = TypeFreeEmerald.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = "已启用",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = TypeFreeEmerald,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (neuralDeployingState != null) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                Text(
+                                    text = neuralDeployingState.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { neuralDeployingState.progress.coerceIn(0.02f, 1f) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+
+                if (activeNeuralId.isNullOrBlank()) {
+                    Button(
+                        onClick = {
+                            scope.launch {
+                                try {
+                                    rimeDataManager.downloadNeuralModel(recommendedNeural)
+                                    Toast.makeText(
+                                        context,
+                                        "✓ 已启用「${recommendedNeural.displayName}」",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                } catch (e: Exception) {
+                                    Toast.makeText(
+                                        context,
+                                        "神经重排模型下载失败: ${e.message ?: "请检查网络"}",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            }
+                        },
+                        enabled = !isDeployingRime,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        val quickLabel = if (recommendedNeuralPartial != null) {
+                            "继续启用推荐神经重排 (${recommendedNeural.sizeLabel} · ${(recommendedNeuralPartial * 100).toInt()}%)"
+                        } else {
+                            "一键启用推荐神经重排 (${recommendedNeural.sizeLabel} · 秒装免重编译)"
+                        }
+                        Text(
+                            text = quickLabel,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+
+                RimeDataManager.NEURAL_MODEL_PRESETS.forEach { preset ->
+                    val isInstalled = activeNeuralId == preset.id
+                    val partialProgress = remember(metadataVersion, rimeDeployState, preset.id) {
+                        if (isInstalled) null else rimeDataManager.neuralPartialProgress(preset)
+                    }
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isInstalled) {
+                            TypeFreeEmerald.copy(alpha = 0.08f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f)
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (isInstalled) TypeFreeEmerald.copy(alpha = 0.45f)
+                            else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = preset.displayName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = preset.sizeLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    if (preset.badge.isNotBlank()) {
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                        ) {
+                                            Text(
+                                                text = preset.badge,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 10.sp,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = preset.subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    lineHeight = 16.sp
+                                )
+                            }
+                            if (isInstalled) {
+                                OutlinedButton(
+                                    onClick = {
+                                        scope.launch {
+                                            runCatching { rimeDataManager.removeNeuralModel() }
+                                                .onSuccess {
+                                                    Toast.makeText(context, "已停用并删除神经重排模型", Toast.LENGTH_SHORT).show()
+                                                }
+                                                .onFailure {
+                                                    Toast.makeText(context, "停用失败: ${it.message}", Toast.LENGTH_SHORT).show()
+                                                }
+                                        }
+                                    },
+                                    enabled = !isDeployingRime,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text("卸载", fontSize = 12.sp)
+                                }
+                            } else {
+                                FilledTonalButton(
+                                    onClick = {
+                                        scope.launch {
+                                            try {
+                                                rimeDataManager.downloadNeuralModel(preset)
+                                                Toast.makeText(
+                                                    context,
+                                                    "✓ 已启用「${preset.displayName}」",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                            } catch (e: Exception) {
+                                                Toast.makeText(
+                                                    context,
+                                                    "神经重排模型下载失败: ${e.message ?: "请检查网络"}",
+                                                    Toast.LENGTH_LONG
+                                                ).show()
+                                            }
+                                        }
+                                    },
+                                    enabled = !isDeployingRime,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    val actionLabel = if (partialProgress != null) {
+                                        "继续 ${(partialProgress * 100).toInt()}%"
+                                    } else {
+                                        "安装"
+                                    }
+                                    Text(actionLabel, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = NeuralRerankerPolicy.DEFAULT_ATTRIBUTION,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                    fontSize = 10.sp,
+                    lineHeight = 14.sp
+                )
             }
         }
 

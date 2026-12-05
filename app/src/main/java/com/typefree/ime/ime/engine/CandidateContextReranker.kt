@@ -5,6 +5,8 @@ import com.typefree.core.ime.lexicon.LocalHanziPinyinConverter
 import com.typefree.ime.ime.flypy.FlypyCandidate
 import com.typefree.ime.ime.predict.PredictionStore
 import com.typefree.ime.ime.predict.StaticPredictor
+import com.typefree.rime.NeuralRerankerBridge
+import com.typefree.rime.RimeCandidate
 import kotlin.math.ln
 
 /**
@@ -17,6 +19,17 @@ fun interface ContextMatchScorer {
         prevWord: String,
         candidates: List<String>
     ): Map<String, Int>
+}
+
+/**
+ * On-device character-level neural sentence scorer (e.g. 8 MB `rerank-6x256.safetensors`).
+ * Returns mean per-character log-probability per candidate, or an empty array when unavailable.
+ */
+fun interface NeuralSentenceScorer {
+    fun scoreSentences(
+        precedingContext: String,
+        sentences: List<String>
+    ): FloatArray
 }
 
 /**
@@ -46,11 +59,28 @@ class CandidateContextReranker(
         prevPrevWord: String? = null,
         prevWord: String? = null,
         isFixedCandidateOrder: Boolean = false,
-        contextScorer: ContextMatchScorer? = null
+        contextScorer: ContextMatchScorer? = null,
+        rimeCandidateMeta: List<RimeCandidate>? = null,
+        neuralScorer: NeuralSentenceScorer? = null
     ): List<IndexedCandidate> {
         if (rimeCandidates.isEmpty()) return emptyList()
         if (isFixedCandidateOrder || rimeCandidates.size == 1) {
             return rimeCandidates.mapIndexed { idx, c -> IndexedCandidate(c, idx) }
+        }
+
+        // Stage 1: On-device neural sentence reranker with strict dictionary-hit protection gate.
+        // Only triggers when Rime's rank-0 candidate is an assembled full-coverage sentence
+        // (NEVER overrides exact dictionary `phrase`/`user_phrase` hits) AND >= 2 full-coverage
+        // sentence candidates exist in the top window.
+        val neuralReranked = tryNeuralSentenceRerank(
+            rimeCandidates = rimeCandidates,
+            rimeCandidateMeta = rimeCandidateMeta,
+            prevPrevWord = prevPrevWord,
+            prevWord = prevWord,
+            neuralScorer = neuralScorer
+        )
+        if (neuralReranked != null) {
+            return neuralReranked
         }
 
         val cleanPrev = prevWord?.trim().orEmpty()
@@ -132,13 +162,75 @@ class CandidateContextReranker(
         return out
     }
 
+    private fun tryNeuralSentenceRerank(
+        rimeCandidates: List<FlypyCandidate>,
+        rimeCandidateMeta: List<RimeCandidate>?,
+        prevPrevWord: String?,
+        prevWord: String?,
+        neuralScorer: NeuralSentenceScorer?
+    ): List<IndexedCandidate>? {
+        if (neuralScorer == null || rimeCandidateMeta == null || rimeCandidateMeta.size != rimeCandidates.size) {
+            return null
+        }
+        val leadMeta = rimeCandidateMeta[0]
+        // Strict anti-regression gate: never override trusted dictionary hits or partial prefixes.
+        if (!leadMeta.isSentence || !leadMeta.isFullCoverage) {
+            return null
+        }
+
+        val scanLimit = minOf(MAX_NEURAL_SCAN_WINDOW, rimeCandidates.size)
+        val sentenceIndices = ArrayList<Int>(MAX_NEURAL_CANDIDATES)
+        val sentenceTexts = ArrayList<String>(MAX_NEURAL_CANDIDATES)
+        for (i in 0 until scanLimit) {
+            val meta = rimeCandidateMeta[i]
+            val text = rimeCandidates[i].text
+            if (meta.isSentence && meta.isFullCoverage && text.length >= 2) {
+                sentenceIndices.add(i)
+                sentenceTexts.add(text)
+                if (sentenceIndices.size >= MAX_NEURAL_CANDIDATES) break
+            }
+        }
+        if (sentenceIndices.size < 2) return null
+
+        val precedingContext = buildString {
+            val p2 = prevPrevWord?.trim().orEmpty()
+            val p1 = prevWord?.trim().orEmpty()
+            if (p2.isNotEmpty()) append(p2)
+            if (p1.isNotEmpty()) append(p1)
+        }
+        val scores = neuralScorer.scoreSentences(precedingContext, sentenceTexts)
+        if (scores.size != sentenceIndices.size) return null
+        for (s in scores) {
+            if (!s.isFinite()) return null
+        }
+
+        val rankedOrder = sentenceIndices.indices.sortedWith(
+            compareByDescending<Int> { scores[it] }.thenBy { it }
+        )
+        // Reorder ONLY the full-coverage sentence slots in-place; preserve non-sentence slots & exact Rime indices.
+        val result = rimeCandidates.mapIndexed { idx, c -> IndexedCandidate(c, idx) }.toMutableList()
+        for (slotPos in sentenceIndices.indices) {
+            val targetSlot = sentenceIndices[slotPos]
+            val chosenRimeIdx = sentenceIndices[rankedOrder[slotPos]]
+            result[targetSlot] = IndexedCandidate(rimeCandidates[chosenRimeIdx], chosenRimeIdx)
+        }
+        return result
+    }
+
     companion object {
         const val WINDOW_SIZE: Int = 12
+        const val MAX_NEURAL_CANDIDATES: Int = 6
+        const val MAX_NEURAL_SCAN_WINDOW: Int = 10
         const val BASE_RANK_SCORE: Int = 100
         const val RANK_STEP_PENALTY: Int = 12
         const val MAX_CONTEXT_BOOST: Int = 42
 
         fun baseScore(rank: Int): Int = BASE_RANK_SCORE - rank * RANK_STEP_PENALTY
+
+        fun defaultNeuralScorer(): NeuralSentenceScorer = NeuralSentenceScorer { ctx, sentences ->
+            if (!NeuralRerankerBridge.isLoaded()) FloatArray(0)
+            else NeuralRerankerBridge.scoreCandidates(ctx, sentences)
+        }
 
         /**
          * Creates the default production [ContextMatchScorer] combining personal L2 [PredictionStore]

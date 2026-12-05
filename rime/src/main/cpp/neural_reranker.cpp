@@ -1,0 +1,1115 @@
+// SPDX-FileCopyrightText: 2026 TypeNeo / TypeFree
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "neural_reranker.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <fstream>
+#include <limits>
+#include <map>
+
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
+
+#if !defined(_WIN32)
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
+namespace typeneo {
+
+namespace {
+
+// ============================================================================
+// IEEE-754 FP16 -> FP32 helper
+// ============================================================================
+inline float fp16ToFp32(uint16_t h) {
+  uint32_t sign = static_cast<uint32_t>(h & 0x8000u) << 16;
+  uint32_t exp = (h >> 10) & 0x1Fu;
+  uint32_t mant = h & 0x03FFu;
+  uint32_t bits = 0;
+  if (exp == 0) {
+    if (mant == 0) {
+      bits = sign;
+    } else {
+      exp = 1;
+      while ((mant & 0x0400u) == 0) {
+        mant <<= 1;
+        --exp;
+      }
+      mant &= 0x03FFu;
+      bits = sign | ((exp + (127 - 15)) << 23) | (mant << 13);
+    }
+  } else if (exp == 31) {
+    bits = sign | 0x7F800000u | (mant << 13);
+  } else {
+    bits = sign | ((exp + (127 - 15)) << 23) | (mant << 13);
+  }
+  float out = 0.0f;
+  std::memcpy(&out, &bits, sizeof(out));
+  return out;
+}
+
+// ============================================================================
+// UTF-8 decoding & encoding utilities
+// ============================================================================
+void appendUtf8Codepoint(uint32_t cp, std::string& out) {
+  if (cp <= 0x7Fu) {
+    out.push_back(static_cast<char>(cp));
+  } else if (cp <= 0x7FFu) {
+    out.push_back(static_cast<char>(0xC0u | (cp >> 6)));
+    out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+  } else if (cp <= 0xFFFFu) {
+    out.push_back(static_cast<char>(0xE0u | (cp >> 12)));
+    out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+    out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+  } else if (cp <= 0x10FFFFu) {
+    out.push_back(static_cast<char>(0xF0u | (cp >> 18)));
+    out.push_back(static_cast<char>(0x80u | ((cp >> 12) & 0x3Fu)));
+    out.push_back(static_cast<char>(0x80u | ((cp >> 6) & 0x3Fu)));
+    out.push_back(static_cast<char>(0x80u | (cp & 0x3Fu)));
+  }
+}
+
+bool decodeSingleUtf8Codepoint(const std::string& s, uint32_t* out_cp) {
+  if (s.empty()) return false;
+  const auto* p = reinterpret_cast<const uint8_t*>(s.data());
+  size_t len = s.size();
+  uint32_t cp = 0;
+  size_t consumed = 0;
+  if (p[0] < 0x80u) {
+    cp = p[0];
+    consumed = 1;
+  } else if ((p[0] & 0xE0u) == 0xC0u && len >= 2) {
+    cp = ((p[0] & 0x1Fu) << 6) | (p[1] & 0x3Fu);
+    consumed = 2;
+  } else if ((p[0] & 0xF0u) == 0xE0u && len >= 3) {
+    cp = ((p[0] & 0x0Fu) << 12) | ((p[1] & 0x3Fu) << 6) | (p[2] & 0x3Fu);
+    consumed = 3;
+  } else if ((p[0] & 0xF8u) == 0xF0u && len >= 4) {
+    cp = ((p[0] & 0x07u) << 18) | ((p[1] & 0x3Fu) << 12) |
+         ((p[2] & 0x3Fu) << 6) | (p[3] & 0x3Fu);
+    consumed = 4;
+  } else {
+    return false;
+  }
+  if (consumed != len) return false;
+  *out_cp = cp;
+  return true;
+}
+
+// ============================================================================
+// Minimal zero-dependency RFC-8259 JSON parser (sufficient for safetensors)
+// ============================================================================
+struct JsonValue {
+  enum class Type { kNull, kBool, kNumber, kString, kArray, kObject };
+  Type type = Type::kNull;
+  bool bool_val = false;
+  double num_val = 0.0;
+  int64_t int_val = 0;
+  std::string str_val;
+  std::vector<JsonValue> arr_val;
+  std::map<std::string, JsonValue> obj_val;
+
+  const JsonValue* get(const std::string& key) const {
+    if (type != Type::kObject) return nullptr;
+    auto it = obj_val.find(key);
+    return it == obj_val.end() ? nullptr : &it->second;
+  }
+};
+
+class JsonParser {
+ public:
+  JsonParser(const char* data, size_t size) : data_(data), size_(size) {}
+
+  bool parse(JsonValue& out) {
+    skipWs();
+    if (!parseValue(out, 0)) return false;
+    skipWs();
+    return pos_ == size_;
+  }
+
+ private:
+  static constexpr int kMaxDepth = 32;
+
+  void skipWs() {
+    while (pos_ < size_) {
+      char c = data_[pos_];
+      if (c == ' ' || c == '\t' || c == '\r' || c == '\n') {
+        ++pos_;
+      } else {
+        break;
+      }
+    }
+  }
+
+  bool parseHex4(uint32_t& out) {
+    if (pos_ + 4 > size_) return false;
+    uint32_t v = 0;
+    for (int i = 0; i < 4; ++i) {
+      char c = data_[pos_++];
+      v <<= 4;
+      if (c >= '0' && c <= '9') v |= static_cast<uint32_t>(c - '0');
+      else if (c >= 'a' && c <= 'f') v |= static_cast<uint32_t>(10 + c - 'a');
+      else if (c >= 'A' && c <= 'F') v |= static_cast<uint32_t>(10 + c - 'A');
+      else return false;
+    }
+    out = v;
+    return true;
+  }
+
+  bool parseString(std::string& out) {
+    if (pos_ >= size_ || data_[pos_] != '"') return false;
+    ++pos_;
+    out.clear();
+    while (pos_ < size_) {
+      char c = data_[pos_++];
+      if (c == '"') return true;
+      if (c == '\\') {
+        if (pos_ >= size_) return false;
+        char esc = data_[pos_++];
+        switch (esc) {
+          case '"': out.push_back('"'); break;
+          case '\\': out.push_back('\\'); break;
+          case '/': out.push_back('/'); break;
+          case 'b': out.push_back('\b'); break;
+          case 'f': out.push_back('\f'); break;
+          case 'n': out.push_back('\n'); break;
+          case 'r': out.push_back('\r'); break;
+          case 't': out.push_back('\t'); break;
+          case 'u': {
+            uint32_t u1 = 0;
+            if (!parseHex4(u1)) return false;
+            if (u1 >= 0xD800u && u1 <= 0xDBFFu && pos_ + 6 <= size_ &&
+                data_[pos_] == '\\' && data_[pos_ + 1] == 'u') {
+              pos_ += 2;
+              uint32_t u2 = 0;
+              if (!parseHex4(u2)) return false;
+              if (u2 >= 0xDC00u && u2 <= 0xDFFFu) {
+                uint32_t cp = 0x10000u + (((u1 - 0xD800u) << 10) | (u2 - 0xDC00u));
+                appendUtf8Codepoint(cp, out);
+              } else {
+                appendUtf8Codepoint(u1, out);
+                appendUtf8Codepoint(u2, out);
+              }
+            } else {
+              appendUtf8Codepoint(u1, out);
+            }
+            break;
+          }
+          default:
+            return false;
+        }
+      } else {
+        out.push_back(c);
+      }
+    }
+    return false;
+  }
+
+  bool parseNumber(JsonValue& out) {
+    size_t start = pos_;
+    if (pos_ < size_ && data_[pos_] == '-') ++pos_;
+    if (pos_ >= size_) return false;
+    bool is_float = false;
+    while (pos_ < size_) {
+      char c = data_[pos_];
+      if (c >= '0' && c <= '9') {
+        ++pos_;
+      } else if (c == '.' || c == 'e' || c == 'E' || c == '+' || c == '-') {
+        is_float = true;
+        ++pos_;
+      } else {
+        break;
+      }
+    }
+    if (pos_ == start) return false;
+    std::string token(data_ + start, pos_ - start);
+    out.type = JsonValue::Type::kNumber;
+    try {
+      out.num_val = std::stod(token);
+      out.int_val = is_float ? static_cast<int64_t>(out.num_val) : std::stoll(token);
+    } catch (...) {
+      return false;
+    }
+    return true;
+  }
+
+  bool parseValue(JsonValue& out, int depth) {
+    if (depth > kMaxDepth) return false;
+    skipWs();
+    if (pos_ >= size_) return false;
+    char c = data_[pos_];
+    if (c == '"') {
+      out.type = JsonValue::Type::kString;
+      return parseString(out.str_val);
+    }
+    if (c == '{') {
+      ++pos_;
+      out.type = JsonValue::Type::kObject;
+      out.obj_val.clear();
+      skipWs();
+      if (pos_ < size_ && data_[pos_] == '}') {
+        ++pos_;
+        return true;
+      }
+      while (pos_ < size_) {
+        skipWs();
+        std::string key;
+        if (!parseString(key)) return false;
+        skipWs();
+        if (pos_ >= size_ || data_[pos_] != ':') return false;
+        ++pos_;
+        JsonValue val;
+        if (!parseValue(val, depth + 1)) return false;
+        out.obj_val.emplace(std::move(key), std::move(val));
+        skipWs();
+        if (pos_ < size_ && data_[pos_] == ',') {
+          ++pos_;
+          continue;
+        }
+        if (pos_ < size_ && data_[pos_] == '}') {
+          ++pos_;
+          return true;
+        }
+        return false;
+      }
+      return false;
+    }
+    if (c == '[') {
+      ++pos_;
+      out.type = JsonValue::Type::kArray;
+      out.arr_val.clear();
+      skipWs();
+      if (pos_ < size_ && data_[pos_] == ']') {
+        ++pos_;
+        return true;
+      }
+      while (pos_ < size_) {
+        JsonValue elem;
+        if (!parseValue(elem, depth + 1)) return false;
+        out.arr_val.push_back(std::move(elem));
+        skipWs();
+        if (pos_ < size_ && data_[pos_] == ',') {
+          ++pos_;
+          continue;
+        }
+        if (pos_ < size_ && data_[pos_] == ']') {
+          ++pos_;
+          return true;
+        }
+        return false;
+      }
+      return false;
+    }
+    if (c == 't' && pos_ + 4 <= size_ && std::memcmp(data_ + pos_, "true", 4) == 0) {
+      pos_ += 4;
+      out.type = JsonValue::Type::kBool;
+      out.bool_val = true;
+      return true;
+    }
+    if (c == 'f' && pos_ + 5 <= size_ && std::memcmp(data_ + pos_, "false", 5) == 0) {
+      pos_ += 5;
+      out.type = JsonValue::Type::kBool;
+      out.bool_val = false;
+      return true;
+    }
+    if (c == 'n' && pos_ + 4 <= size_ && std::memcmp(data_ + pos_, "null", 4) == 0) {
+      pos_ += 4;
+      out.type = JsonValue::Type::kNull;
+      return true;
+    }
+    return parseNumber(out);
+  }
+
+  const char* data_;
+  size_t size_;
+  size_t pos_ = 0;
+};
+
+// ============================================================================
+// Fast SIMD / multi-accumulator dot product kernels
+// ============================================================================
+inline float dotI8F32(const int8_t* w, const float* x, size_t n) {
+  size_t i = 0;
+#if defined(__aarch64__)
+  float32x4_t acc0 = vdupq_n_f32(0.0f);
+  float32x4_t acc1 = vdupq_n_f32(0.0f);
+  float32x4_t acc2 = vdupq_n_f32(0.0f);
+  float32x4_t acc3 = vdupq_n_f32(0.0f);
+  for (; i + 16 <= n; i += 16) {
+    int8x16_t w8 = vld1q_s8(w + i);
+    int16x8_t w16_lo = vmovl_s8(vget_low_s8(w8));
+    int16x8_t w16_hi = vmovl_s8(vget_high_s8(w8));
+    float32x4_t wf0 = vcvtq_f32_s32(vmovl_s16(vget_low_s16(w16_lo)));
+    float32x4_t wf1 = vcvtq_f32_s32(vmovl_s16(vget_high_s16(w16_lo)));
+    float32x4_t wf2 = vcvtq_f32_s32(vmovl_s16(vget_low_s16(w16_hi)));
+    float32x4_t wf3 = vcvtq_f32_s32(vmovl_s16(vget_high_s16(w16_hi)));
+    acc0 = vfmaq_f32(acc0, wf0, vld1q_f32(x + i));
+    acc1 = vfmaq_f32(acc1, wf1, vld1q_f32(x + i + 4));
+    acc2 = vfmaq_f32(acc2, wf2, vld1q_f32(x + i + 8));
+    acc3 = vfmaq_f32(acc3, wf3, vld1q_f32(x + i + 12));
+  }
+  float32x4_t sum4 = vaddq_f32(vaddq_f32(acc0, acc1), vaddq_f32(acc2, acc3));
+  float sum = vaddvq_f32(sum4);
+  for (; i < n; ++i) {
+    sum += static_cast<float>(w[i]) * x[i];
+  }
+  return sum;
+#else
+  float s0 = 0.0f, s1 = 0.0f, s2 = 0.0f, s3 = 0.0f;
+  float s4 = 0.0f, s5 = 0.0f, s6 = 0.0f, s7 = 0.0f;
+  for (; i + 8 <= n; i += 8) {
+    s0 += static_cast<float>(w[i + 0]) * x[i + 0];
+    s1 += static_cast<float>(w[i + 1]) * x[i + 1];
+    s2 += static_cast<float>(w[i + 2]) * x[i + 2];
+    s3 += static_cast<float>(w[i + 3]) * x[i + 3];
+    s4 += static_cast<float>(w[i + 4]) * x[i + 4];
+    s5 += static_cast<float>(w[i + 5]) * x[i + 5];
+    s6 += static_cast<float>(w[i + 6]) * x[i + 6];
+    s7 += static_cast<float>(w[i + 7]) * x[i + 7];
+  }
+  float sum = ((s0 + s1) + (s2 + s3)) + ((s4 + s5) + (s6 + s7));
+  for (; i < n; ++i) {
+    sum += static_cast<float>(w[i]) * x[i];
+  }
+  return sum;
+#endif
+}
+
+inline float dotF32(const float* a, const float* b, size_t n) {
+  size_t i = 0;
+#if defined(__aarch64__)
+  float32x4_t acc0 = vdupq_n_f32(0.0f);
+  float32x4_t acc1 = vdupq_n_f32(0.0f);
+  for (; i + 8 <= n; i += 8) {
+    acc0 = vfmaq_f32(acc0, vld1q_f32(a + i), vld1q_f32(b + i));
+    acc1 = vfmaq_f32(acc1, vld1q_f32(a + i + 4), vld1q_f32(b + i + 4));
+  }
+  float sum = vaddvq_f32(vaddq_f32(acc0, acc1));
+  for (; i < n; ++i) sum += a[i] * b[i];
+  return sum;
+#else
+  float s0 = 0.0f, s1 = 0.0f, s2 = 0.0f, s3 = 0.0f;
+  for (; i + 4 <= n; i += 4) {
+    s0 += a[i + 0] * b[i + 0];
+    s1 += a[i + 1] * b[i + 1];
+    s2 += a[i + 2] * b[i + 2];
+    s3 += a[i + 3] * b[i + 3];
+  }
+  float sum = (s0 + s1) + (s2 + s3);
+  for (; i < n; ++i) sum += a[i] * b[i];
+  return sum;
+#endif
+}
+
+inline float dotF16F32(const uint16_t* w, const float* x, size_t n) {
+  float s0 = 0.0f, s1 = 0.0f, s2 = 0.0f, s3 = 0.0f;
+  size_t i = 0;
+  for (; i + 4 <= n; i += 4) {
+    s0 += fp16ToFp32(w[i + 0]) * x[i + 0];
+    s1 += fp16ToFp32(w[i + 1]) * x[i + 1];
+    s2 += fp16ToFp32(w[i + 2]) * x[i + 2];
+    s3 += fp16ToFp32(w[i + 3]) * x[i + 3];
+  }
+  float sum = (s0 + s1) + (s2 + s3);
+  for (; i < n; ++i) sum += fp16ToFp32(w[i]) * x[i];
+  return sum;
+}
+
+inline void layerNorm(const float* x, const float* w, const float* b, float* out, int n) {
+  double sum = 0.0;
+  for (int i = 0; i < n; ++i) sum += static_cast<double>(x[i]);
+  float mean = static_cast<float>(sum / static_cast<double>(n));
+  double var_sum = 0.0;
+  for (int i = 0; i < n; ++i) {
+    float d = x[i] - mean;
+    var_sum += static_cast<double>(d) * static_cast<double>(d);
+  }
+  float inv_std = 1.0f / std::sqrt(static_cast<float>(var_sum / static_cast<double>(n)) + 1e-5f);
+  for (int i = 0; i < n; ++i) {
+    out[i] = (x[i] - mean) * inv_std * w[i] + b[i];
+  }
+}
+
+inline float geluScalar(float x, bool use_tanh) {
+  if (use_tanh) {
+    constexpr float kSqrt2OverPi = 0.7978845608028654f;
+    float inner = kSqrt2OverPi * (x + 0.044715f * x * x * x);
+    return 0.5f * x * (1.0f + std::tanh(inner));
+  }
+  constexpr float kInvSqrt2 = 0.7071067811865475f;
+  return 0.5f * x * (1.0f + std::erff(x * kInvSqrt2));
+}
+
+bool parseTensorView(
+    const JsonValue& hdr,
+    const std::string& name,
+    const uint8_t* data_base,
+    size_t data_region_size,
+    TensorView& out) {
+  const JsonValue* entry = hdr.get(name);
+  if (!entry || entry->type != JsonValue::Type::kObject) return false;
+  const JsonValue* dtype_v = entry->get("dtype");
+  const JsonValue* shape_v = entry->get("shape");
+  const JsonValue* offsets_v = entry->get("data_offsets");
+  if (!dtype_v || dtype_v->type != JsonValue::Type::kString ||
+      !shape_v || shape_v->type != JsonValue::Type::kArray ||
+      !offsets_v || offsets_v->type != JsonValue::Type::kArray ||
+      offsets_v->arr_val.size() != 2) {
+    return false;
+  }
+
+  size_t elem_bytes = 0;
+  if (dtype_v->str_val == "F32") {
+    out.dtype = TensorDType::kF32;
+    elem_bytes = 4;
+  } else if (dtype_v->str_val == "F16") {
+    out.dtype = TensorDType::kF16;
+    elem_bytes = 2;
+  } else if (dtype_v->str_val == "I8") {
+    out.dtype = TensorDType::kI8;
+    elem_bytes = 1;
+  } else {
+    return false;
+  }
+
+  size_t rows = 1;
+  size_t cols = 1;
+  if (shape_v->arr_val.size() == 1) {
+    rows = static_cast<size_t>(std::max<int64_t>(0, shape_v->arr_val[0].int_val));
+    cols = 1;
+  } else if (shape_v->arr_val.size() == 2) {
+    rows = static_cast<size_t>(std::max<int64_t>(0, shape_v->arr_val[0].int_val));
+    cols = static_cast<size_t>(std::max<int64_t>(0, shape_v->arr_val[1].int_val));
+  } else {
+    return false;
+  }
+
+  int64_t start_i = offsets_v->arr_val[0].int_val;
+  int64_t end_i = offsets_v->arr_val[1].int_val;
+  if (start_i < 0 || end_i < start_i) return false;
+  size_t start = static_cast<size_t>(start_i);
+  size_t end = static_cast<size_t>(end_i);
+  if (end > data_region_size) return false;
+  size_t expected_bytes = rows * cols * elem_bytes;
+  if (end - start != expected_bytes) return false;
+
+  out.data = data_base + start;
+  out.rows = rows;
+  out.cols = cols;
+  out.byte_size = expected_bytes;
+  return true;
+}
+
+bool parseF32Vector(
+    const JsonValue& hdr,
+    const std::string& name,
+    const uint8_t* data_base,
+    size_t data_region_size,
+    size_t expected_len,
+    const float*& out_ptr) {
+  TensorView tv;
+  if (!parseTensorView(hdr, name, data_base, data_region_size, tv)) return false;
+  if (tv.dtype != TensorDType::kF32 || tv.rows * tv.cols != expected_len) return false;
+  out_ptr = reinterpret_cast<const float*>(tv.data);
+  return true;
+}
+
+bool parseLinearLayer(
+    const JsonValue& hdr,
+    const std::string& prefix,
+    const uint8_t* data_base,
+    size_t data_region_size,
+    size_t expected_rows,
+    size_t expected_cols,
+    LinearLayer& out) {
+  if (!parseTensorView(hdr, prefix + ".weight", data_base, data_region_size, out.weight)) {
+    return false;
+  }
+  if (out.weight.rows != expected_rows || out.weight.cols != expected_cols) {
+    return false;
+  }
+  out.scale = nullptr;
+  if (out.weight.dtype == TensorDType::kI8) {
+    if (!parseF32Vector(hdr, prefix + ".weight.scale", data_base, data_region_size,
+                        expected_rows, out.scale)) {
+      return false;
+    }
+  }
+  out.bias = nullptr;
+  if (hdr.get(prefix + ".bias") != nullptr) {
+    if (!parseF32Vector(hdr, prefix + ".bias", data_base, data_region_size,
+                        expected_rows, out.bias)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+}  // namespace
+
+NeuralReranker::~NeuralReranker() {
+  Unload();
+}
+
+bool NeuralReranker::IsLoaded() const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  return loaded_;
+}
+
+void NeuralReranker::Unload() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  UnloadLocked();
+}
+
+void NeuralReranker::UnloadLocked() {
+  loaded_ = false;
+  loaded_path_.clear();
+  cp_to_id_.clear();
+  blocks_.clear();
+  k_cache_.clear();
+  v_cache_.clear();
+  cached_prefix_ids_.clear();
+  cached_prefix_hidden_.clear();
+  active_cand_ids_.clear();
+  cand_step_hidden_.clear();
+  tok_w_ = TensorView{};
+  tok_scale_ = nullptr;
+  pos_w_ = TensorView{};
+  ln_f_w_ = nullptr;
+  ln_f_b_ = nullptr;
+
+#if !defined(_WIN32)
+  if (mapped_ptr_ != nullptr && mapped_size_ > 0) {
+    munmap(const_cast<uint8_t*>(mapped_ptr_), mapped_size_);
+  }
+  if (mapped_fd_ >= 0) {
+    close(mapped_fd_);
+  }
+#endif
+  mapped_ptr_ = nullptr;
+  mapped_size_ = 0;
+  mapped_fd_ = -1;
+  fallback_buf_.clear();
+  fallback_buf_.shrink_to_fit();
+}
+
+bool NeuralReranker::Load(const std::string& file_path, std::string* error_out) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (loaded_ && loaded_path_ == file_path) {
+    return true;
+  }
+  UnloadLocked();
+
+  auto fail = [&](const std::string& msg) {
+    UnloadLocked();
+    if (error_out) *error_out = msg;
+    return false;
+  };
+
+#if !defined(_WIN32)
+  int fd = open(file_path.c_str(), O_RDONLY);
+  if (fd < 0) return fail("Cannot open model file: " + file_path);
+  struct stat st{};
+  if (fstat(fd, &st) != 0 || st.st_size < 16) {
+    close(fd);
+    return fail("Invalid model file size");
+  }
+  size_t file_size = static_cast<size_t>(st.st_size);
+  void* ptr = mmap(nullptr, file_size, PROT_READ, MAP_PRIVATE, fd, 0);
+  if (ptr == MAP_FAILED) {
+    close(fd);
+    return fail("mmap failed for model file");
+  }
+  mapped_fd_ = fd;
+  mapped_ptr_ = static_cast<const uint8_t*>(ptr);
+  mapped_size_ = file_size;
+#else
+  std::ifstream ifs(file_path, std::ios::binary | std::ios::ate);
+  if (!ifs.is_open()) return fail("Cannot open model file: " + file_path);
+  std::streamsize sz = ifs.tellg();
+  if (sz < 16) return fail("Invalid model file size");
+  ifs.seekg(0, std::ios::beg);
+  fallback_buf_.resize(static_cast<size_t>(sz));
+  if (!ifs.read(reinterpret_cast<char*>(fallback_buf_.data()), sz)) {
+    return fail("Failed reading model file");
+  }
+  mapped_ptr_ = fallback_buf_.data();
+  mapped_size_ = fallback_buf_.size();
+#endif
+
+  uint64_t hdr_len = 0;
+  std::memcpy(&hdr_len, mapped_ptr_, sizeof(hdr_len));
+  if (hdr_len < 2 || hdr_len > 32ULL * 1024ULL * 1024ULL || 8ULL + hdr_len >= mapped_size_) {
+    return fail("Corrupt safetensors header length");
+  }
+
+  JsonValue hdr;
+  {
+    JsonParser parser(reinterpret_cast<const char*>(mapped_ptr_ + 8), static_cast<size_t>(hdr_len));
+    if (!parser.parse(hdr) || hdr.type != JsonValue::Type::kObject) {
+      return fail("Failed to parse safetensors header JSON");
+    }
+  }
+
+  const JsonValue* meta = hdr.get("__metadata__");
+  if (!meta || meta->type != JsonValue::Type::kObject) {
+    return fail("Missing safetensors __metadata__");
+  }
+  const JsonValue* format_v = meta->get("format");
+  if (!format_v || format_v->type != JsonValue::Type::kString ||
+      format_v->str_val != "chinese-ime-lm") {
+    return fail("Unsupported safetensors format (expected chinese-ime-lm)");
+  }
+
+  const JsonValue* config_str = meta->get("config");
+  const JsonValue* vocab_str = meta->get("vocab");
+  if (!config_str || config_str->type != JsonValue::Type::kString ||
+      !vocab_str || vocab_str->type != JsonValue::Type::kString) {
+    return fail("Missing config or vocab in __metadata__");
+  }
+
+  JsonValue cfg_json;
+  {
+    JsonParser p(config_str->str_val.data(), config_str->str_val.size());
+    if (!p.parse(cfg_json) || cfg_json.type != JsonValue::Type::kObject) {
+      return fail("Invalid config JSON in __metadata__");
+    }
+  }
+  auto readInt = [&](const char* k, int def_val) -> int {
+    const JsonValue* v = cfg_json.get(k);
+    return (v && v->type == JsonValue::Type::kNumber) ? static_cast<int>(v->int_val) : def_val;
+  };
+  auto readBool = [&](const char* k, bool def_val) -> bool {
+    const JsonValue* v = cfg_json.get(k);
+    return (v && v->type == JsonValue::Type::kBool) ? v->bool_val : def_val;
+  };
+
+  cfg_.vocab = readInt("vocab", 0);
+  cfg_.n_layer = readInt("n_layer", 0);
+  cfg_.n_head = readInt("n_head", 0);
+  cfg_.n_embd = readInt("n_embd", 0);
+  cfg_.context = readInt("context", 256);
+  cfg_.context_chars = readInt("context_chars", 64);
+  cfg_.gelu_tanh = readBool("gelu_tanh", false);
+  cfg_.self_normalized = readBool("self_normalized", false);
+
+  if (cfg_.vocab <= 4 || cfg_.n_layer <= 0 || cfg_.n_layer > 32 ||
+      cfg_.n_head <= 0 || cfg_.n_embd <= 0 || (cfg_.n_embd % cfg_.n_head) != 0 ||
+      cfg_.context <= 8 || cfg_.context > 1024) {
+    return fail("Unsupported model architecture hyperparameters");
+  }
+  head_dim_ = cfg_.n_embd / cfg_.n_head;
+  ffn_dim_ = cfg_.n_embd * 4;
+
+  // Parse vocab array
+  JsonValue vocab_json;
+  {
+    JsonParser p(vocab_str->str_val.data(), vocab_str->str_val.size());
+    if (!p.parse(vocab_json) || vocab_json.type != JsonValue::Type::kArray ||
+        static_cast<int>(vocab_json.arr_val.size()) != cfg_.vocab) {
+      return fail("Invalid vocab JSON in __metadata__");
+    }
+  }
+  cp_to_id_.reserve(static_cast<size_t>(cfg_.vocab) * 2);
+  bos_id_ = 2;
+  unk_id_ = 1;
+  for (int i = 0; i < cfg_.vocab; ++i) {
+    const auto& elem = vocab_json.arr_val[i];
+    if (elem.type != JsonValue::Type::kString) continue;
+    const std::string& tok = elem.str_val;
+    if (tok == "<bos>") {
+      bos_id_ = i;
+    } else if (tok == "<unk>") {
+      unk_id_ = i;
+    } else {
+      uint32_t cp = 0;
+      if (decodeSingleUtf8Codepoint(tok, &cp)) {
+        cp_to_id_.emplace(cp, i);
+      }
+    }
+  }
+
+  const uint8_t* data_base = mapped_ptr_ + 8 + static_cast<size_t>(hdr_len);
+  const size_t data_region = mapped_size_ - (8 + static_cast<size_t>(hdr_len));
+
+  // Resolve top-level tensors
+  if (!parseTensorView(hdr, "tok.weight", data_base, data_region, tok_w_) ||
+      tok_w_.rows != static_cast<size_t>(cfg_.vocab) ||
+      tok_w_.cols != static_cast<size_t>(cfg_.n_embd)) {
+    return fail("Invalid tok.weight tensor");
+  }
+  if (tok_w_.dtype == TensorDType::kI8) {
+    if (!parseF32Vector(hdr, "tok.weight.scale", data_base, data_region,
+                        static_cast<size_t>(cfg_.vocab), tok_scale_)) {
+      return fail("Missing tok.weight.scale for int8 tok.weight");
+    }
+  }
+  if (!parseTensorView(hdr, "pos.weight", data_base, data_region, pos_w_) ||
+      pos_w_.rows != static_cast<size_t>(cfg_.context) ||
+      pos_w_.cols != static_cast<size_t>(cfg_.n_embd)) {
+    return fail("Invalid pos.weight tensor");
+  }
+  if (!parseF32Vector(hdr, "ln_f.weight", data_base, data_region,
+                      static_cast<size_t>(cfg_.n_embd), ln_f_w_) ||
+      !parseF32Vector(hdr, "ln_f.bias", data_base, data_region,
+                      static_cast<size_t>(cfg_.n_embd), ln_f_b_)) {
+    return fail("Invalid ln_f tensors");
+  }
+
+  // Resolve transformer blocks
+  blocks_.resize(static_cast<size_t>(cfg_.n_layer));
+  for (int l = 0; l < cfg_.n_layer; ++l) {
+    std::string prefix = "blocks." + std::to_string(l);
+    auto& blk = blocks_[static_cast<size_t>(l)];
+    if (!parseF32Vector(hdr, prefix + ".ln1.weight", data_base, data_region,
+                        static_cast<size_t>(cfg_.n_embd), blk.ln1_w) ||
+        !parseF32Vector(hdr, prefix + ".ln1.bias", data_base, data_region,
+                        static_cast<size_t>(cfg_.n_embd), blk.ln1_b) ||
+        !parseLinearLayer(hdr, prefix + ".qkv", data_base, data_region,
+                          static_cast<size_t>(cfg_.n_embd * 3), static_cast<size_t>(cfg_.n_embd), blk.qkv) ||
+        !parseLinearLayer(hdr, prefix + ".proj", data_base, data_region,
+                          static_cast<size_t>(cfg_.n_embd), static_cast<size_t>(cfg_.n_embd), blk.proj) ||
+        !parseF32Vector(hdr, prefix + ".ln2.weight", data_base, data_region,
+                        static_cast<size_t>(cfg_.n_embd), blk.ln2_w) ||
+        !parseF32Vector(hdr, prefix + ".ln2.bias", data_base, data_region,
+                        static_cast<size_t>(cfg_.n_embd), blk.ln2_b) ||
+        !parseLinearLayer(hdr, prefix + ".fc", data_base, data_region,
+                          static_cast<size_t>(ffn_dim_), static_cast<size_t>(cfg_.n_embd), blk.fc) ||
+        !parseLinearLayer(hdr, prefix + ".out", data_base, data_region,
+                          static_cast<size_t>(cfg_.n_embd), static_cast<size_t>(ffn_dim_), blk.out)) {
+      return fail("Invalid tensor layout in " + prefix);
+    }
+  }
+
+  // Pre-allocate KV-cache and scratch buffers
+  k_cache_.assign(static_cast<size_t>(cfg_.n_layer),
+                  std::vector<float>(static_cast<size_t>(cfg_.context) * cfg_.n_embd, 0.0f));
+  v_cache_.assign(static_cast<size_t>(cfg_.n_layer),
+                  std::vector<float>(static_cast<size_t>(cfg_.context) * cfg_.n_embd, 0.0f));
+  cached_prefix_ids_.clear();
+  cached_prefix_hidden_.assign(static_cast<size_t>(cfg_.n_embd), 0.0f);
+  active_cand_ids_.clear();
+  cand_step_hidden_.clear();
+
+  scratch_x_.assign(static_cast<size_t>(cfg_.n_embd), 0.0f);
+  scratch_y_.assign(static_cast<size_t>(cfg_.n_embd), 0.0f);
+  scratch_qkv_.assign(static_cast<size_t>(cfg_.n_embd * 3), 0.0f);
+  scratch_attn_.assign(static_cast<size_t>(cfg_.n_embd), 0.0f);
+  scratch_att_scores_.assign(static_cast<size_t>(cfg_.context), 0.0f);
+  scratch_ffn_.assign(static_cast<size_t>(ffn_dim_), 0.0f);
+  scratch_tok_row_.assign(static_cast<size_t>(cfg_.n_embd), 0.0f);
+
+  loaded_path_ = file_path;
+  loaded_ = true;
+  return true;
+}
+
+void NeuralReranker::EncodeUtf8ToIds(const std::string& text, std::vector<int32_t>& out_ids) const {
+  out_ids.clear();
+  const auto* p = reinterpret_cast<const uint8_t*>(text.data());
+  size_t len = text.size();
+  size_t i = 0;
+  while (i < len) {
+    uint32_t cp = 0;
+    if (p[i] < 0x80u) {
+      cp = p[i];
+      i += 1;
+    } else if ((p[i] & 0xE0u) == 0xC0u && i + 1 < len) {
+      cp = ((p[i] & 0x1Fu) << 6) | (p[i + 1] & 0x3Fu);
+      i += 2;
+    } else if ((p[i] & 0xF0u) == 0xE0u && i + 2 < len) {
+      cp = ((p[i] & 0x0Fu) << 12) | ((p[i + 1] & 0x3Fu) << 6) | (p[i + 2] & 0x3Fu);
+      i += 3;
+    } else if ((p[i] & 0xF8u) == 0xF0u && i + 3 < len) {
+      cp = ((p[i] & 0x07u) << 18) | ((p[i + 1] & 0x3Fu) << 12) |
+           ((p[i + 2] & 0x3Fu) << 6) | (p[i + 3] & 0x3Fu);
+      i += 4;
+    } else {
+      i += 1;
+      out_ids.push_back(unk_id_);
+      continue;
+    }
+    auto it = cp_to_id_.find(cp);
+    out_ids.push_back(it != cp_to_id_.end() ? it->second : unk_id_);
+  }
+}
+
+void NeuralReranker::DequantTokenRow(int32_t token_id, float* out_vec) const {
+  int32_t safe_id = (token_id >= 0 && token_id < cfg_.vocab) ? token_id : unk_id_;
+  const size_t embd = static_cast<size_t>(cfg_.n_embd);
+  if (tok_w_.dtype == TensorDType::kI8) {
+    const int8_t* row = reinterpret_cast<const int8_t*>(tok_w_.data) + static_cast<size_t>(safe_id) * embd;
+    float sc = tok_scale_[safe_id];
+    for (size_t i = 0; i < embd; ++i) {
+      out_vec[i] = static_cast<float>(row[i]) * sc;
+    }
+  } else if (tok_w_.dtype == TensorDType::kF16) {
+    const uint16_t* row = reinterpret_cast<const uint16_t*>(tok_w_.data) + static_cast<size_t>(safe_id) * embd;
+    for (size_t i = 0; i < embd; ++i) {
+      out_vec[i] = fp16ToFp32(row[i]);
+    }
+  } else {
+    const float* row = reinterpret_cast<const float*>(tok_w_.data) + static_cast<size_t>(safe_id) * embd;
+    std::memcpy(out_vec, row, embd * sizeof(float));
+  }
+}
+
+void NeuralReranker::ApplyLinear(const LinearLayer& layer, const float* input, float* output) const {
+  const size_t rows = layer.weight.rows;
+  const size_t cols = layer.weight.cols;
+  if (layer.weight.dtype == TensorDType::kI8) {
+    const int8_t* w_base = reinterpret_cast<const int8_t*>(layer.weight.data);
+    for (size_t r = 0; r < rows; ++r) {
+      float val = dotI8F32(w_base + r * cols, input, cols) * layer.scale[r];
+      if (layer.bias) val += layer.bias[r];
+      output[r] = val;
+    }
+  } else if (layer.weight.dtype == TensorDType::kF16) {
+    const uint16_t* w_base = reinterpret_cast<const uint16_t*>(layer.weight.data);
+    for (size_t r = 0; r < rows; ++r) {
+      float val = dotF16F32(w_base + r * cols, input, cols);
+      if (layer.bias) val += layer.bias[r];
+      output[r] = val;
+    }
+  } else {
+    const float* w_base = reinterpret_cast<const float*>(layer.weight.data);
+    for (size_t r = 0; r < rows; ++r) {
+      float val = dotF32(w_base + r * cols, input, cols);
+      if (layer.bias) val += layer.bias[r];
+      output[r] = val;
+    }
+  }
+}
+
+void NeuralReranker::StepTokenLocked(int32_t token_id, int pos, float* out_ln_f_hidden) {
+  const int embd = cfg_.n_embd;
+  DequantTokenRow(token_id, scratch_x_.data());
+
+  // Add positional embedding pos_w_[pos]
+  if (pos_w_.dtype == TensorDType::kF32) {
+    const float* p_row = reinterpret_cast<const float*>(pos_w_.data) + static_cast<size_t>(pos) * embd;
+    for (int i = 0; i < embd; ++i) scratch_x_[i] += p_row[i];
+  } else if (pos_w_.dtype == TensorDType::kF16) {
+    const uint16_t* p_row = reinterpret_cast<const uint16_t*>(pos_w_.data) + static_cast<size_t>(pos) * embd;
+    for (int i = 0; i < embd; ++i) scratch_x_[i] += fp16ToFp32(p_row[i]);
+  }
+
+  const float attn_scale = 1.0f / std::sqrt(static_cast<float>(head_dim_));
+  const int seq_len = pos + 1;
+
+  for (int l = 0; l < cfg_.n_layer; ++l) {
+    const auto& blk = blocks_[static_cast<size_t>(l)];
+
+    // 1. Pre-LN + QKV projection
+    layerNorm(scratch_x_.data(), blk.ln1_w, blk.ln1_b, scratch_y_.data(), embd);
+    ApplyLinear(blk.qkv, scratch_y_.data(), scratch_qkv_.data());
+
+    const float* q_all = scratch_qkv_.data();
+    const float* k_cur = scratch_qkv_.data() + embd;
+    const float* v_cur = scratch_qkv_.data() + embd * 2;
+
+    float* k_layer = k_cache_[static_cast<size_t>(l)].data();
+    float* v_layer = v_cache_[static_cast<size_t>(l)].data();
+    std::memcpy(k_layer + static_cast<size_t>(pos) * embd, k_cur, static_cast<size_t>(embd) * sizeof(float));
+    std::memcpy(v_layer + static_cast<size_t>(pos) * embd, v_cur, static_cast<size_t>(embd) * sizeof(float));
+
+    // 2. Causal Multi-Head Self-Attention
+    for (int h = 0; h < cfg_.n_head; ++h) {
+      const int h_off = h * head_dim_;
+      const float* q_h = q_all + h_off;
+      float max_score = -std::numeric_limits<float>::infinity();
+      for (int t = 0; t < seq_len; ++t) {
+        const float* k_t = k_layer + static_cast<size_t>(t) * embd + h_off;
+        float s = dotF32(q_h, k_t, static_cast<size_t>(head_dim_)) * attn_scale;
+        scratch_att_scores_[static_cast<size_t>(t)] = s;
+        if (s > max_score) max_score = s;
+      }
+      float sum_exp = 0.0f;
+      for (int t = 0; t < seq_len; ++t) {
+        float e = std::exp(scratch_att_scores_[static_cast<size_t>(t)] - max_score);
+        scratch_att_scores_[static_cast<size_t>(t)] = e;
+        sum_exp += e;
+      }
+      float inv_sum = 1.0f / sum_exp;
+      float* out_h = scratch_attn_.data() + h_off;
+      std::memset(out_h, 0, static_cast<size_t>(head_dim_) * sizeof(float));
+      for (int t = 0; t < seq_len; ++t) {
+        float w_t = scratch_att_scores_[static_cast<size_t>(t)] * inv_sum;
+        const float* v_t = v_layer + static_cast<size_t>(t) * embd + h_off;
+        for (int d = 0; d < head_dim_; ++d) {
+          out_h[d] += w_t * v_t[d];
+        }
+      }
+    }
+
+    // 3. Attention output projection + residual
+    ApplyLinear(blk.proj, scratch_attn_.data(), scratch_y_.data());
+    for (int i = 0; i < embd; ++i) scratch_x_[i] += scratch_y_[i];
+
+    // 4. Pre-LN + FFN (GELU) + residual
+    layerNorm(scratch_x_.data(), blk.ln2_w, blk.ln2_b, scratch_y_.data(), embd);
+    ApplyLinear(blk.fc, scratch_y_.data(), scratch_ffn_.data());
+    for (int i = 0; i < ffn_dim_; ++i) {
+      scratch_ffn_[static_cast<size_t>(i)] = geluScalar(scratch_ffn_[static_cast<size_t>(i)], cfg_.gelu_tanh);
+    }
+    ApplyLinear(blk.out, scratch_ffn_.data(), scratch_y_.data());
+    for (int i = 0; i < embd; ++i) scratch_x_[i] += scratch_y_[i];
+  }
+
+  // Final LayerNorm (used directly for tied output dot product)
+  layerNorm(scratch_x_.data(), ln_f_w_, ln_f_b_, out_ln_f_hidden, embd);
+}
+
+float NeuralReranker::ScoreTargetTokenLocked(const float* ln_f_hidden, int32_t target_id) {
+  int32_t safe_id = (target_id >= 0 && target_id < cfg_.vocab) ? target_id : unk_id_;
+  const size_t embd = static_cast<size_t>(cfg_.n_embd);
+
+  if (cfg_.self_normalized) {
+    // O(n_embd) single dot product shortcut for self-normalized models!
+    if (tok_w_.dtype == TensorDType::kI8) {
+      const int8_t* row = reinterpret_cast<const int8_t*>(tok_w_.data) + static_cast<size_t>(safe_id) * embd;
+      return dotI8F32(row, ln_f_hidden, embd) * tok_scale_[safe_id];
+    }
+    if (tok_w_.dtype == TensorDType::kF16) {
+      const uint16_t* row = reinterpret_cast<const uint16_t*>(tok_w_.data) + static_cast<size_t>(safe_id) * embd;
+      return dotF16F32(row, ln_f_hidden, embd);
+    }
+    const float* row = reinterpret_cast<const float*>(tok_w_.data) + static_cast<size_t>(safe_id) * embd;
+    return dotF32(row, ln_f_hidden, embd);
+  }
+
+  // Exact log-softmax fallback for non-self-normalized models
+  float max_logit = -std::numeric_limits<float>::infinity();
+  float target_logit = 0.0f;
+  std::vector<float> logits(static_cast<size_t>(cfg_.vocab));
+  for (int v = 0; v < cfg_.vocab; ++v) {
+    float l = 0.0f;
+    if (tok_w_.dtype == TensorDType::kI8) {
+      const int8_t* row = reinterpret_cast<const int8_t*>(tok_w_.data) + static_cast<size_t>(v) * embd;
+      l = dotI8F32(row, ln_f_hidden, embd) * tok_scale_[v];
+    } else if (tok_w_.dtype == TensorDType::kF16) {
+      const uint16_t* row = reinterpret_cast<const uint16_t*>(tok_w_.data) + static_cast<size_t>(v) * embd;
+      l = dotF16F32(row, ln_f_hidden, embd);
+    } else {
+      const float* row = reinterpret_cast<const float*>(tok_w_.data) + static_cast<size_t>(v) * embd;
+      l = dotF32(row, ln_f_hidden, embd);
+    }
+    logits[static_cast<size_t>(v)] = l;
+    if (l > max_logit) max_logit = l;
+    if (v == safe_id) target_logit = l;
+  }
+  double sum_exp = 0.0;
+  for (int v = 0; v < cfg_.vocab; ++v) {
+    sum_exp += std::exp(static_cast<double>(logits[static_cast<size_t>(v)] - max_logit));
+  }
+  return target_logit - (max_logit + static_cast<float>(std::log(sum_exp)));
+}
+
+void NeuralReranker::EnsurePrefixCachedLocked(const std::vector<int32_t>& prefix_ids) {
+  if (prefix_ids == cached_prefix_ids_ && !cached_prefix_ids_.empty()) {
+    return;
+  }
+  // Prefix changed -> invalidate candidate suffix cache and recompute prefix KV-cache
+  active_cand_ids_.clear();
+  cached_prefix_ids_ = prefix_ids;
+  for (size_t pos = 0; pos < prefix_ids.size(); ++pos) {
+    StepTokenLocked(prefix_ids[pos], static_cast<int>(pos), cached_prefix_hidden_.data());
+  }
+}
+
+std::vector<float> NeuralReranker::ScoreCandidatesTryLock(
+    const std::string& preceding_context,
+    const std::vector<std::string>& candidates) {
+  std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
+  if (!lock.owns_lock() || !loaded_ || candidates.empty()) {
+    return {};
+  }
+  return ScoreCandidatesLocked(preceding_context, candidates);
+}
+
+std::vector<float> NeuralReranker::ScoreCandidates(
+    const std::string& preceding_context,
+    const std::vector<std::string>& candidates) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (!loaded_ || candidates.empty()) {
+    return {};
+  }
+  return ScoreCandidatesLocked(preceding_context, candidates);
+}
+
+std::vector<float> NeuralReranker::ScoreCandidatesLocked(
+    const std::string& preceding_context,
+    const std::vector<std::string>& candidates) {
+  // Build prefix = [<bos>] + trailing context chars (leaving room for candidates)
+  std::vector<int32_t> ctx_ids;
+  if (!preceding_context.empty()) {
+    EncodeUtf8ToIds(preceding_context, ctx_ids);
+  }
+  const int max_ctx_chars = std::min(cfg_.context_chars, std::max(0, cfg_.context - 40));
+  std::vector<int32_t> prefix_ids;
+  prefix_ids.reserve(static_cast<size_t>(max_ctx_chars + 1));
+  prefix_ids.push_back(bos_id_);
+  if (!ctx_ids.empty() && max_ctx_chars > 0) {
+    size_t start = ctx_ids.size() > static_cast<size_t>(max_ctx_chars)
+                       ? ctx_ids.size() - static_cast<size_t>(max_ctx_chars)
+                       : 0;
+    prefix_ids.insert(prefix_ids.end(), ctx_ids.begin() + static_cast<ptrdiff_t>(start), ctx_ids.end());
+  }
+  EnsurePrefixCachedLocked(prefix_ids);
+  const int prefix_len = static_cast<int>(prefix_ids.size());
+
+  std::vector<float> scores(candidates.size(), -1e6f);
+  std::vector<int32_t> cand_ids;
+  for (size_t c_idx = 0; c_idx < candidates.size(); ++c_idx) {
+    EncodeUtf8ToIds(candidates[c_idx], cand_ids);
+    if (cand_ids.empty()) {
+      scores[c_idx] = -1e6f;
+      continue;
+    }
+
+    // Clamp candidate length if it would exceed model context window
+    const int max_cand_len = std::max(1, cfg_.context - prefix_len);
+    if (static_cast<int>(cand_ids.size()) > max_cand_len) {
+      cand_ids.resize(static_cast<size_t>(max_cand_len));
+    }
+
+    // 1. Score cand_ids[0] from cached prefix's last hidden state
+    double total_lp = static_cast<double>(
+        ScoreTargetTokenLocked(cached_prefix_hidden_.data(), cand_ids[0]));
+
+    // 2. Reuse common prefix KV-cache with previously scored candidate
+    const size_t feed_len = cand_ids.size() - 1;  // tokens fed into transformer: cand_ids[0..n-2]
+    size_t lcp = 0;
+    const size_t max_lcp = std::min(feed_len, active_cand_ids_.size());
+    while (lcp < max_lcp && cand_ids[lcp] == active_cand_ids_[lcp]) {
+      ++lcp;
+    }
+    if (cand_step_hidden_.size() < feed_len) {
+      cand_step_hidden_.resize(feed_len, std::vector<float>(static_cast<size_t>(cfg_.n_embd), 0.0f));
+    }
+
+    for (size_t step = 0; step < feed_len; ++step) {
+      if (step >= lcp) {
+        StepTokenLocked(cand_ids[step], prefix_len + static_cast<int>(step),
+                        cand_step_hidden_[step].data());
+      }
+      total_lp += static_cast<double>(
+          ScoreTargetTokenLocked(cand_step_hidden_[step].data(), cand_ids[step + 1]));
+    }
+
+    // Update active candidate prefix cache
+    active_cand_ids_.assign(cand_ids.begin(), cand_ids.begin() + static_cast<ptrdiff_t>(feed_len));
+    scores[c_idx] = static_cast<float>(total_lp / static_cast<double>(cand_ids.size()));
+  }
+
+  return scores;
+}
+
+}  // namespace typeneo

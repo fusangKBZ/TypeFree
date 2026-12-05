@@ -1,0 +1,190 @@
+# Rime dictionary - TypeNeo High-Frequency Colloquial Guard
+# encoding: utf-8
+#
+# Prevents high-frequency spoken pronoun+verb & adverb+complement pairs
+# from losing to rare 2-char nouns under 14-key / T9 multi-pinyin collisions
+# (e.g. "他挑" vs "牙龈", "开心地" vs "开心的", "笑了" vs "小了").
+---
+name: oral_guard
+version: "2026-12-05"
+sort: by_weight
+...
+他挑	ta tiao	5000
+她挑	ta tiao	4500
+我挑	wo tiao	5000
+你挑	ni tiao	5000
+他选	ta xuan	5000
+她选	ta xuan	4500
+我选	wo xuan	5000
+你选	ni xuan	5000
+他买	ta mai	5000
+她买	ta mai	4500
+我买	wo mai	5000
+你买	ni mai	5000
+他拿	ta na	5000
+她拿	ta na	4500
+我拿	wo na	5000
+你拿	ni na	5000
+他看	ta kan	5000
+她看	ta kan	4500
+我看	wo kan	5000
+你看	ni kan	5000
+他发	ta fa	5000
+她发	ta fa	4500
+我发	wo fa	5000
+你发	ni fa	5000
+他给	ta gei	5000
+她给	ta gei	4500
+我给	wo gei	5000
+你给	ni gei	5000
+他找	ta zhao	5000
+她找	ta zhao	4500
+我找	wo zhao	5000
+你找	ni zhao	5000
+他写	ta xie	5000
+她写	ta xie	4500
+我写	wo xie	5000
+你写	ni xie	5000
+他做	ta zuo	5000
+她做	ta zuo	4500
+我做	wo zuo	5000
+你做	ni zuo	5000
+他说	ta shuo	6000
+她说	ta shuo	5500
+我说	wo shuo	6000
+你说	ni shuo	6000
+他问	ta wen	5000
+她问	ta wen	4500
+我问	wo wen	5000
+你问	ni wen	5000
+他去	ta qu	5000
+她去	ta qu	4500
+我去	wo qu	5000
+你去	ni qu	5000
+他来	ta lai	5000
+她来	ta lai	4500
+我来	wo lai	5000
+你来	ni lai	5000
+他走	ta zou	4500
+她走	ta zou	4000
+我走	wo zou	4500
+你走	ni zou	4500
+他吃	ta chi	4500
+她吃	ta chi	4000
+我吃	wo chi	4500
+你吃	ni chi	4500
+他喝	ta he	4500
+她喝	ta he	4000
+我喝	wo he	4500
+你喝	ni he	4500
+他用	ta yong	4500
+她用	ta yong	4000
+我用	wo yong	4500
+你用	ni yong	4500
+他穿	ta chuan	4500
+她穿	ta chuan	4000
+我穿	wo chuan	4500
+你穿	ni chuan	4500
+他带	ta dai	4500
+她带	ta dai	4000
+我带	wo dai	4500
+你带	ni dai	4500
+他送	ta song	4500
+她送	ta song	4000
+我送	wo song	4500
+你送	ni song	4500
+他拍	ta pai	4500
+她拍	ta pai	4000
+我拍	wo pai	4500
+你拍	ni pai	4500
+他画	ta hua	4500
+她画	ta hua	4000
+我画	wo hua	4500
+你画	ni hua	4500
+他唱	ta chang	4500
+她唱	ta chang	4000
+我唱	wo chang	4500
+你唱	ni chang	4500
+他玩	ta wan	4500
+她玩	ta wan	4000
+我玩	wo wan	4500
+你玩	ni wan	4500
+他叫	ta jiao	4500
+她叫	ta jiao	4000
+我叫	wo jiao	4500
+你叫	ni jiao	4500
+他换	ta huan	4500
+她换	ta huan	4000
+我换	wo huan	4500
+你换	ni huan	4500
+他改	ta gai	4500
+她改	ta gai	4000
+我改	wo gai	4500
+你改	ni gai	4500
+他点	ta dian	4500
+她点	ta dian	4000
+我点	wo dian	4500
+你点	ni dian	4500
+他要	ta yao	5500
+她要	ta yao	5000
+我要	wo yao	5500
+你要	ni yao	5500
+他想	ta xiang	5500
+她想	ta xiang	5000
+我想	wo xiang	5500
+你想	ni xiang	5500
+开心地	kai xin de	28000
+开心得	kai xin de	12000
+高兴地	gao xing de	22000
+认真地	ren zhen de	18000
+慢慢地	man man de	22000
+轻轻地	qing qing de	18000
+静静地	jing jing de	18000
+笑了	xiao le	15000
+哭了	ku le	12000
+跑了	pao le	12000
+走了	zou le	14000
+来了	lai le	16000
+去了	qu le	15000
+买了	mai le	14000
+选了	xuan le	10000
+挑了	tiao le	10000
+拿了	na le	10000
+看了	kan le	14000
+吃了	chi le	14000
+喝了	he le	12000
+发了	fa le	14000
+写了	xie le	12000
+做了	zuo le	14000
+说了	shuo le	15000
+太好了	tai hao le	22000
+太贵了	tai gui le	16000
+太慢了	tai man le	12000
+太快了	tai kuai le	14000
+太大了	tai da le	14000
+太小了	tai xiao le	12000
+太多了	tai duo le	15000
+太少了	tai shao le	12000
+太棒了	tai bang le	18000
+太累了	tai lei le	15000
+太难了	tai nan le	16000
+太远了	tai yuan le	12000
+太近了	tai jin le	10000
+太晚了	tai wan le	14000
+太早了	tai zao le	12000
+也太	ye tai	10000
+真好	zhen hao	12000
+真棒	zhen bang	10000
+真快	zhen kuai	10000
+真香	zhen xiang	10000
+真贵	zhen gui	8000
+跑通了	pao tong le	10000
+搞定了	gao ding le	16000
+弄好了	nong hao le	12000
+做好了	zuo hao le	14000
+写完了	xie wan le	14000
+吃完了	chi wan le	14000
+看完了	kan wan le	14000
+买好了	mai hao le	10000
+挑好了	tiao hao le	10000
+选好了	xuan hao le	12000

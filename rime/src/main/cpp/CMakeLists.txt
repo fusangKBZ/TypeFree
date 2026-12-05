@@ -82,8 +82,8 @@ else()
   find_package(JNI COMPONENTS JVM REQUIRED)
 endif()
 
-# Build thin JNI bridge (librime_jni.so / librime_jni.dylib) over librime C API (rime_get_api())
-add_library(rime_jni SHARED rime_jni.cpp)
+# Build thin JNI bridge (librime_jni.so / librime_jni.dylib) over librime C API + C++17 NEON neural reranker
+add_library(rime_jni SHARED rime_jni.cpp neural_reranker.cpp)
 target_include_directories(rime_jni PRIVATE
   "${CMAKE_BINARY_DIR}/librime/src"
   "${CMAKE_SOURCE_DIR}/librime/src"

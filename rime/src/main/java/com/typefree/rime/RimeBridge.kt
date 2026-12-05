@@ -7,7 +7,9 @@ import java.util.concurrent.locks.ReentrantLock
 
 data class RimeCandidate(
     val text: String,
-    val comment: String = ""
+    val comment: String = "",
+    val isSentence: Boolean = false,
+    val isFullCoverage: Boolean = false
 )
 
 data class RimeContextSnapshot(
@@ -288,13 +290,26 @@ class RimeBridge : RimeSessionClient {
 
         val hasMore = rawCandidateItems.size > limit
         val parsed = rawCandidateItems.take(limit).mapNotNull { item ->
-            val tabIdx = item.indexOf('\t')
-            if (tabIdx < 0) {
+            val tab1 = item.indexOf('\t')
+            if (tab1 < 0) {
                 if (item.isNotEmpty()) RimeCandidate(item) else null
             } else {
-                val text = item.substring(0, tabIdx)
-                val comment = item.substring(tabIdx + 1)
-                if (text.isNotEmpty()) RimeCandidate(text, comment) else null
+                val text = item.substring(0, tab1)
+                if (text.isEmpty()) return@mapNotNull null
+                val tab2 = item.indexOf('\t', tab1 + 1)
+                if (tab2 < 0) {
+                    val comment = item.substring(tab1 + 1)
+                    RimeCandidate(text, comment)
+                } else {
+                    val comment = item.substring(tab1 + 1, tab2)
+                    val flag = item.substring(tab2 + 1)
+                    RimeCandidate(
+                        text = text,
+                        comment = comment,
+                        isSentence = flag == "S",
+                        isFullCoverage = flag == "S" || flag == "F"
+                    )
+                }
             }
         }
         return RimeContextSnapshot(
@@ -512,6 +527,9 @@ class RimeBridge : RimeSessionClient {
 
         @Volatile
         private var nativeLibraryLoaded: Boolean = false
+
+        internal val isNativeLibraryReady: Boolean
+            get() = nativeLibraryLoaded
 
         init {
             nativeLibraryLoaded = try {

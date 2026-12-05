@@ -3,6 +3,13 @@
 
 #include <jni.h>
 #include <rime_api.h>
+#include <rime/candidate.h>
+#include <rime/composition.h>
+#include <rime/context.h>
+#include <rime/menu.h>
+#include <rime/service.h>
+
+#include "neural_reranker.h"
 
 #include <cstdint>
 #include <cstring>
@@ -390,18 +397,55 @@ std::vector<std::string> collectCandidateItemsLocked(RimeApi* api, RimeSessionId
   std::vector<std::string> items;
   if (!api || !sid || maxCount <= 0) return items;
   items.reserve(static_cast<size_t>(maxCount));
+
+  rime::Context* rime_ctx = nullptr;
+  size_t seg_len = 0;
+  if (auto session = rime::Service::instance().GetSession(sid)) {
+    rime_ctx = session->context();
+    if (rime_ctx && !rime_ctx->composition().empty()) {
+      const auto& seg = rime_ctx->composition().back();
+      if (seg.end > seg.start) {
+        seg_len = seg.end - seg.start;
+      }
+    }
+  }
+
   RimeCandidateListIterator iter{};
   if (api->candidate_list_from_index(sid, &iter, 0)) {
     int count = 0;
     while (count < maxCount && api->candidate_list_next(&iter)) {
       std::string text = iter.candidate.text ? iter.candidate.text : "";
       std::string comment = iter.candidate.comment ? iter.candidate.comment : "";
-      items.push_back(text + "\t" + comment);
+      char flag = 'P';
+      if (rime_ctx && !rime_ctx->composition().empty() && seg_len > 0) {
+        const auto& seg = rime_ctx->composition().back();
+        if (auto raw_cand = seg.GetCandidateAt(static_cast<size_t>(count))) {
+          auto genuine = rime::Candidate::GetGenuineCandidate(raw_cand);
+          if (genuine) {
+            const size_t cov = (genuine->end() > genuine->start())
+                                   ? (genuine->end() - genuine->start())
+                                   : 0;
+            const bool full = (cov >= seg_len);
+            const bool is_sentence = (genuine->type() == "sentence");
+            if (full && is_sentence) {
+              flag = 'S';
+            } else if (full) {
+              flag = 'F';
+            }
+          }
+        }
+      }
+      items.push_back(text + "\t" + comment + "\t" + flag);
       ++count;
     }
     api->candidate_list_end(&iter);
   }
   return items;
+}
+
+typeneo::NeuralReranker& globalNeuralReranker() {
+  static typeneo::NeuralReranker instance;
+  return instance;
 }
 
 }  // namespace
@@ -1057,4 +1101,73 @@ Java_com_typefree_rime_RimeBridge_nativeGetVersion(
   RimeApi* api = rime_get_api();
   const char* ver = (api && api->get_version) ? api->get_version() : "unknown";
   return stdStringToJstring(env, ver ? ver : "unknown");
+}
+
+// ============================================================================
+// On-Device Character-Level Neural Sentence Reranker JNI (dedicated lock)
+// ============================================================================
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_typefree_rime_NeuralRerankerBridge_nativeLoadModel(
+    JNIEnv* env,
+    jobject /* thiz */,
+    jbyteArray pathUtf8) {
+  std::string path = jbyteArrayToStdString(env, pathUtf8);
+  if (path.empty()) return JNI_FALSE;
+  std::string err;
+  bool ok = globalNeuralReranker().Load(path, &err);
+  if (!ok) {
+    LOGW("NeuralReranker load failed (%s): %s", path.c_str(), err.c_str());
+  } else {
+    LOGI("NeuralReranker loaded: %s", path.c_str());
+  }
+  return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_typefree_rime_NeuralRerankerBridge_nativeUnloadModel(
+    JNIEnv* /* env */,
+    jobject /* thiz */) {
+  globalNeuralReranker().Unload();
+  LOGI("NeuralReranker unloaded");
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_typefree_rime_NeuralRerankerBridge_nativeIsLoaded(
+    JNIEnv* /* env */,
+    jobject /* thiz */) {
+  return globalNeuralReranker().IsLoaded() ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jfloatArray JNICALL
+Java_com_typefree_rime_NeuralRerankerBridge_nativeScoreCandidatesUtf8(
+    JNIEnv* env,
+    jobject /* thiz */,
+    jbyteArray contextUtf8,
+    jobjectArray candidatesUtf8) {
+  if (!candidatesUtf8) {
+    return env->NewFloatArray(0);
+  }
+  jsize count = env->GetArrayLength(candidatesUtf8);
+  if (count <= 0) {
+    return env->NewFloatArray(0);
+  }
+  std::string ctx = jbyteArrayToStdString(env, contextUtf8);
+  std::vector<std::string> cands;
+  cands.reserve(static_cast<size_t>(count));
+  for (jsize i = 0; i < count; ++i) {
+    auto arr = static_cast<jbyteArray>(env->GetObjectArrayElement(candidatesUtf8, i));
+    cands.push_back(jbyteArrayToStdString(env, arr));
+    if (arr) env->DeleteLocalRef(arr);
+  }
+
+  std::vector<float> scores = globalNeuralReranker().ScoreCandidatesTryLock(ctx, cands);
+  if (scores.size() != static_cast<size_t>(count)) {
+    return env->NewFloatArray(0);
+  }
+  jfloatArray out = env->NewFloatArray(count);
+  if (out) {
+    env->SetFloatArrayRegion(out, 0, count, scores.data());
+  }
+  return out;
 }

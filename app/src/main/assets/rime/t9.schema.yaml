@@ -59,9 +59,9 @@ translator:
   enable_completion: true
   enable_sentence: true
   max_sentences: 6
-  sentence_cutoff_threshold: 0.25
-  max_homophones: 10
-  max_homographs: 10
+  sentence_cutoff_threshold: 0.28
+  max_homophones: 14
+  max_homographs: 14
   initial_quality: 1.2
   spelling_hints: 8
   preedit_format:

@@ -76,6 +76,9 @@ class TypeFreeApp : Application() {
                 rimeInputEngine.flypy14MixedMatcher.loadFromContextAssets(this@TypeFreeApp, sharedEnglish)
                 rimeInputEngine.t9MixedMatcher.loadFromContextAssets(this@TypeFreeApp, sharedEnglish)
             }
+            runCatching {
+                rimeDataManager.syncNeuralRerankerRuntime()
+            }
         }
         TypeFreeBubbleController.syncBubbleService(this)
         ensureRimeDeployed()

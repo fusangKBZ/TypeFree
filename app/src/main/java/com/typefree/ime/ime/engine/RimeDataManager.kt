@@ -29,6 +29,7 @@ import com.typefree.core.ime.profile.SchemaProfile
 import com.typefree.core.ime.profile.TypeFreeTomlParser
 import com.typefree.ime.BuildConfig
 import com.typefree.ime.data.InputScheme
+import com.typefree.rime.NeuralRerankerBridge
 import com.typefree.rime.RimeBridge
 import com.typefree.rime.RimeSessionClient
 import kotlinx.coroutines.CoroutineScope
@@ -74,7 +75,8 @@ sealed interface RimeDeploymentState {
         val deployDurationMs: Long = 0L,
         val hasExtRimeIce: Boolean = false,
         val hasTencentRimeIce: Boolean = false,
-        val activeGrammarModelId: String? = null
+        val activeGrammarModelId: String? = null,
+        val activeNeuralModelId: String? = null
     ) : RimeDeploymentState
 
     data class Error(
@@ -273,6 +275,69 @@ class RimeDataManager(
         }
     }
 
+    fun installedNeuralModelFile(): File? {
+        if (!sharedDir.isDirectory) return null
+        return sharedDir.listFiles().orEmpty()
+            .filter {
+                it.isFile &&
+                    it.name.endsWith(".safetensors") &&
+                    NeuralRerankerPolicy.hasValidSafetensorsHeader(it)
+            }
+            .sortedByDescending { it.lastModified() }
+            .firstOrNull()
+    }
+
+    fun installedNeuralModelId(): String? =
+        installedNeuralModelFile()?.name?.removeSuffix(".safetensors")
+
+    /**
+     * Synchronizes the native C++17 ARM64 NEON `NeuralRerankerBridge` with the active
+     * `.safetensors` file in [sharedDir] (mmap load on presence, unload on absence).
+     */
+    fun syncNeuralRerankerRuntime(): Boolean {
+        val file = installedNeuralModelFile()
+        return if (file != null) {
+            NeuralRerankerBridge.loadModel(file.absolutePath)
+        } else {
+            NeuralRerankerBridge.unloadModel()
+            false
+        }
+    }
+
+    fun neuralPartialProgress(preset: NeuralModelPreset): Float? {
+        if (!sharedDir.isDirectory) return null
+        val cleanId = sanitizeNeuralModelId(preset.id)
+        val partFile = File(sharedDir, "$cleanId.safetensors.part")
+        if (!partFile.isFile || partFile.length() <= 0L) return null
+        val metaTotal = readGrammarPartMeta(File(sharedDir, "$cleanId.safetensors.part.meta"))?.first
+        val total = metaTotal?.takeIf { it > 0L } ?: preset.expectedBytes
+        if (total <= 0L || partFile.length() >= total) return null
+        return (partFile.length().toFloat() / total.toFloat()).coerceIn(0.01f, 0.99f)
+    }
+
+    private fun sanitizeNeuralModelId(modelId: String): String {
+        val cleanId = modelId.trim().removeSuffix(".safetensors")
+        require(cleanId.isNotEmpty() && !cleanId.contains("/") && !cleanId.contains("..")) {
+            "非法神经模型名称: $modelId"
+        }
+        return cleanId
+    }
+
+    private fun cleanupNeuralPartFiles(excludeCleanId: String? = null) {
+        if (!sharedDir.isDirectory) return
+        sharedDir.listFiles().orEmpty().forEach { f ->
+            if (!f.isFile) return@forEach
+            val isPart = f.name.endsWith(".safetensors.part") ||
+                f.name.endsWith(".safetensors.part.meta") ||
+                f.name.endsWith(".safetensors.tmp")
+            if (isPart) {
+                val keep = excludeCleanId != null &&
+                    (f.name == "$excludeCleanId.safetensors.part" || f.name == "$excludeCleanId.safetensors.part.meta")
+                if (!keep) runCatching { f.delete() }
+            }
+        }
+    }
+
     private fun buildReadyState(
         wordCount: Int,
         deployDurationMs: Long,
@@ -286,7 +351,8 @@ class RimeDataManager(
             deployDurationMs = deployDurationMs,
             hasExtRimeIce = hasExtRimeIceDictionary(),
             hasTencentRimeIce = hasTencentRimeIceDictionary(),
-            activeGrammarModelId = installedGrammarModelId()
+            activeGrammarModelId = installedGrammarModelId(),
+            activeNeuralModelId = installedNeuralModelId()
         )
     }
 
@@ -1234,14 +1300,362 @@ class RimeDataManager(
     }
 
     /**
+     * Installs an Apache-2.0 `chinese-ime-lm` `.safetensors` neural reranker from a stream,
+     * verifies byte size, safetensors header, and SHA-256, removes any older `.safetensors`
+     * file, and hot-loads it into [NeuralRerankerBridge] without requiring a Rime recompile.
+     */
+    fun installNeuralModelFromStreamSync(
+        modelId: String,
+        inputStream: InputStream,
+        expectedBytes: Long = -1L,
+        expectedSha256: String? = null,
+        label: String = modelId
+    ): RimeDeploymentState = synchronized(deployLock) {
+        val cleanId = sanitizeNeuralModelId(modelId)
+        val t0 = System.currentTimeMillis()
+        try {
+            sharedDir.mkdirs()
+            val tmpFile = File(sharedDir, "$cleanId.safetensors.tmp")
+            val digest = MessageDigest.getInstance("SHA-256")
+            var totalBytes = 0L
+            var lastReportMs = 0L
+
+            try {
+                inputStream.use { input ->
+                    FileOutputStream(tmpFile).use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        var read = input.read(buffer)
+                        while (read > 0) {
+                            output.write(buffer, 0, read)
+                            digest.update(buffer, 0, read)
+                            totalBytes += read
+                            val now = System.currentTimeMillis()
+                            if (now - lastReportMs >= 200L) {
+                                lastReportMs = now
+                                reportNeuralDownloadProgress(label, totalBytes, expectedBytes, resumed = false)
+                            }
+                            read = input.read(buffer)
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                tmpFile.delete()
+                throw e
+            }
+
+            val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+            activateStagedNeuralModelLocked(
+                cleanId = cleanId,
+                stagedFile = tmpFile,
+                actualBytes = totalBytes,
+                actualSha256 = actualSha,
+                expectedBytes = expectedBytes,
+                expectedSha256 = expectedSha256,
+                label = label,
+                startTimeMs = t0
+            )
+        } catch (e: Exception) {
+            val err = RimeDeploymentState.Error("神经重排模型安装失败: ${e.message ?: "网络异常"}")
+            _deploymentState.value = err
+            throw e
+        }
+    }
+
+    private fun reportNeuralDownloadProgress(
+        label: String,
+        downloadedBytes: Long,
+        totalBytes: Long,
+        resumed: Boolean
+    ) {
+        val frac = if (totalBytes > 0L) {
+            (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+        } else {
+            0.5f
+        }
+        val pct = (frac * 100).toInt()
+        val mbDone = "%.1f".format(downloadedBytes / (1024.0 * 1024.0))
+        val verb = if (resumed) "正在续传神经重排模型" else "正在下载神经重排模型"
+        val msg = if (totalBytes > 0L) {
+            val mbTotal = "%.1f".format(totalBytes / (1024.0 * 1024.0))
+            "$verb $label ($mbDone / $mbTotal MB · $pct%)…"
+        } else {
+            "正在安装神经重排模型 $label ($mbDone MB)…"
+        }
+        _deploymentState.value = RimeDeploymentState.Deploying(
+            progress = 0.05f + 0.85f * frac,
+            message = msg
+        )
+    }
+
+    private fun activateStagedNeuralModelLocked(
+        cleanId: String,
+        stagedFile: File,
+        actualBytes: Long,
+        actualSha256: String,
+        expectedBytes: Long,
+        expectedSha256: String?,
+        label: String,
+        startTimeMs: Long
+    ): RimeDeploymentState {
+        try {
+            NeuralRerankerPolicy.verifyStagedNeuralModelFile(
+                file = stagedFile,
+                actualBytes = actualBytes,
+                actualSha256 = actualSha256,
+                expectedBytes = expectedBytes,
+                expectedSha256 = expectedSha256
+            )
+        } catch (e: Exception) {
+            runCatching { stagedFile.delete() }
+            runCatching { File(sharedDir, "$cleanId.safetensors.part.meta").delete() }
+            throw e
+        }
+
+        // Unload existing mmap handle before replacing/deleting `.safetensors` files
+        NeuralRerankerBridge.unloadModel()
+        val targetFile = File(sharedDir, "$cleanId.safetensors")
+        sharedDir.listFiles().orEmpty().forEach { f ->
+            if (f.isFile && f.name.endsWith(".safetensors") && f.name != targetFile.name) {
+                runCatching { f.delete() }
+            }
+        }
+        if (stagedFile != targetFile) {
+            if (targetFile.exists()) runCatching { targetFile.delete() }
+            if (!stagedFile.renameTo(targetFile)) {
+                stagedFile.copyTo(targetFile, overwrite = true)
+                stagedFile.delete()
+            }
+        }
+        cleanupNeuralPartFiles(excludeCleanId = null)
+
+        _deploymentState.value = RimeDeploymentState.Deploying(0.94f, "正在内存映射加载神经重排模型 ($label)…")
+        syncNeuralRerankerRuntime()
+
+        val elapsed = (System.currentTimeMillis() - startTimeMs).coerceAtLeast(1L)
+        val ready = buildReadyState(
+            wordCount = rimeBridge.wordCount,
+            deployDurationMs = elapsed
+        )
+        _deploymentState.value = ready
+        _metadataVersion.value++
+        return ready
+    }
+
+    suspend fun downloadNeuralModel(
+        preset: NeuralModelPreset,
+        httpClient: OkHttpClient? = null
+    ): RimeDeploymentState = withContext(Dispatchers.IO) {
+        val cleanId = sanitizeNeuralModelId(preset.id)
+        val t0 = System.currentTimeMillis()
+        try {
+            sharedDir.mkdirs()
+            cleanupNeuralPartFiles(excludeCleanId = cleanId)
+
+            val partFile = File(sharedDir, "$cleanId.safetensors.part")
+            val metaFile = File(sharedDir, "$cleanId.safetensors.part.meta")
+
+            val savedMeta = readGrammarPartMeta(metaFile)
+            val savedTotal = savedMeta?.first?.takeIf { it > 0L } ?: preset.expectedBytes
+            if (partFile.isFile && savedTotal > 0L && partFile.length() == savedTotal &&
+                NeuralRerankerPolicy.hasValidSafetensorsHeader(partFile)
+            ) {
+                val cachedSha = computeFileSha256(partFile)
+                val activated = runCatching {
+                    synchronized(deployLock) {
+                        activateStagedNeuralModelLocked(
+                            cleanId = cleanId,
+                            stagedFile = partFile,
+                            actualBytes = partFile.length(),
+                            actualSha256 = cachedSha,
+                            expectedBytes = preset.expectedBytes,
+                            expectedSha256 = preset.expectedSha256,
+                            label = preset.displayName,
+                            startTimeMs = t0
+                        )
+                    }
+                }.getOrNull()
+                if (activated != null) return@withContext activated
+                runCatching { partFile.delete() }
+                runCatching { metaFile.delete() }
+            }
+
+            val client = httpClient ?: OkHttpClient.Builder()
+                .connectTimeout(25, TimeUnit.SECONDS)
+                .readTimeout(180, TimeUnit.SECONDS)
+                .followRedirects(true)
+                .build()
+
+            var attempt = 0
+            while (attempt < 2) {
+                attempt++
+                val existingMeta = readGrammarPartMeta(metaFile)
+                var resumeOffset = if (partFile.isFile) partFile.length() else 0L
+                val knownTotal = existingMeta?.first?.takeIf { it > 0L } ?: preset.expectedBytes
+                if (resumeOffset > 0L && knownTotal > 0L && resumeOffset >= knownTotal) {
+                    runCatching { partFile.delete() }
+                    runCatching { metaFile.delete() }
+                    resumeOffset = 0L
+                }
+
+                val isResumeAttempt = resumeOffset > 0L
+                _deploymentState.value = RimeDeploymentState.Deploying(
+                    progress = if (isResumeAttempt && knownTotal > 0L) {
+                        (0.05f + 0.85f * (resumeOffset.toFloat() / knownTotal.toFloat())).coerceIn(0.05f, 0.88f)
+                    } else {
+                        0.03f
+                    },
+                    message = if (isResumeAttempt) {
+                        val mbDone = "%.1f".format(resumeOffset / (1024.0 * 1024.0))
+                        "正在断点续传神经重排模型 ${preset.displayName} (已下载 $mbDone MB)…"
+                    } else {
+                        "正在连接下载神经重排模型 ${preset.displayName} (${preset.sizeLabel})…"
+                    }
+                )
+
+                val reqBuilder = Request.Builder().url(preset.url).get()
+                if (isResumeAttempt) {
+                    reqBuilder.header("Range", "bytes=$resumeOffset-")
+                    existingMeta?.second?.takeIf { it.isNotBlank() }?.let { etag ->
+                        reqBuilder.header("If-Range", etag)
+                    }
+                }
+
+                var retryFromZero = false
+                var finalBytes = 0L
+                var incrementalSha: String? = null
+
+                client.newCall(reqBuilder.build()).execute().use { resp ->
+                    val code = resp.code
+                    if (code == 416 && isResumeAttempt && attempt == 1) {
+                        runCatching { partFile.delete() }
+                        runCatching { metaFile.delete() }
+                        retryFromZero = true
+                        return@use
+                    }
+                    if (!resp.isSuccessful) {
+                        throw IllegalStateException("HTTP $code")
+                    }
+                    val body = resp.body ?: throw IllegalStateException("空响应体")
+                    val etag = resp.header("ETag")
+
+                    val appendMode: Boolean
+                    val startOffset: Long
+                    val remoteTotalBytes: Long
+                    if (code == 206 && isResumeAttempt) {
+                        val parsedTotal = GrammarModelPolicy.parseContentRangeTotalBytes(
+                            resp.header("Content-Range"),
+                            expectedStart = resumeOffset
+                        )
+                        if (parsedTotal == null) {
+                            if (attempt == 1) {
+                                runCatching { partFile.delete() }
+                                runCatching { metaFile.delete() }
+                                retryFromZero = true
+                                return@use
+                            }
+                            throw IllegalStateException("服务端返回异常断点范围 (Content-Range)")
+                        }
+                        appendMode = true
+                        startOffset = resumeOffset
+                        remoteTotalBytes = parsedTotal
+                    } else {
+                        appendMode = false
+                        startOffset = 0L
+                        remoteTotalBytes = body.contentLength()
+                        if (partFile.exists()) runCatching { partFile.delete() }
+                    }
+
+                    writeGrammarPartMeta(metaFile, remoteTotalBytes, etag)
+                    val digest = if (!appendMode) MessageDigest.getInstance("SHA-256") else null
+                    var written = startOffset
+                    var lastReportMs = 0L
+                    val progressTarget = remoteTotalBytes.takeIf { it > 0L } ?: preset.expectedBytes
+
+                    body.byteStream().use { input ->
+                        FileOutputStream(partFile, appendMode).use { output ->
+                            val buffer = ByteArray(64 * 1024)
+                            var read = input.read(buffer)
+                            while (read > 0) {
+                                output.write(buffer, 0, read)
+                                digest?.update(buffer, 0, read)
+                                written += read
+                                val now = System.currentTimeMillis()
+                                if (now - lastReportMs >= 200L) {
+                                    lastReportMs = now
+                                    reportNeuralDownloadProgress(preset.displayName, written, progressTarget, appendMode)
+                                }
+                                read = input.read(buffer)
+                            }
+                        }
+                    }
+
+                    finalBytes = written
+                    incrementalSha = digest?.digest()?.joinToString("") { "%02x".format(it) }
+                }
+
+                if (retryFromZero) continue
+
+                _deploymentState.value = RimeDeploymentState.Deploying(
+                    progress = 0.91f,
+                    message = "正在校验神经重排模型完整性 (${preset.displayName})…"
+                )
+                val fullSha = incrementalSha ?: computeFileSha256(partFile)
+                return@withContext synchronized(deployLock) {
+                    activateStagedNeuralModelLocked(
+                        cleanId = cleanId,
+                        stagedFile = partFile,
+                        actualBytes = finalBytes,
+                        actualSha256 = fullSha,
+                        expectedBytes = preset.expectedBytes,
+                        expectedSha256 = preset.expectedSha256,
+                        label = preset.displayName,
+                        startTimeMs = t0
+                    )
+                }
+            }
+            throw IllegalStateException("神经重排模型断点续传重试超限")
+        } catch (e: Exception) {
+            val err = RimeDeploymentState.Error("神经重排模型下载失败: ${e.message ?: "网络异常"}")
+            _deploymentState.value = err
+            throw e
+        }
+    }
+
+    fun removeNeuralModelSync(): RimeDeploymentState = synchronized(deployLock) {
+        val t0 = System.currentTimeMillis()
+        NeuralRerankerBridge.unloadModel()
+        sharedDir.listFiles().orEmpty().forEach { f ->
+            if (f.isFile && (f.name.endsWith(".safetensors") ||
+                    f.name.endsWith(".safetensors.tmp") ||
+                    f.name.endsWith(".safetensors.part") ||
+                    f.name.endsWith(".safetensors.part.meta"))
+            ) {
+                runCatching { f.delete() }
+            }
+        }
+        val ready = buildReadyState(
+            wordCount = rimeBridge.wordCount,
+            deployDurationMs = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
+        )
+        _deploymentState.value = ready
+        _metadataVersion.value++
+        ready
+    }
+
+    suspend fun removeNeuralModel(): RimeDeploymentState = withContext(Dispatchers.IO) {
+        removeNeuralModelSync()
+    }
+
+    /**
      * Dynamically writes `rime_ice.dict.yaml` based on which `.dict.yaml` sub-tables under
      * `cn_dicts/` exist in [sharedDir] (`8105`, `base`, plus optional `ext`, `tencent`, `others`).
      */
     fun syncRimeIceDictYaml() {
         val cnDicts = File(sharedDir, "cn_dicts")
-        val tables = ArrayList<String>(5)
+        val tables = ArrayList<String>(6)
         if (File(cnDicts, "8105.dict.yaml").isFile) tables.add("cn_dicts/8105")
         if (File(cnDicts, "base.dict.yaml").isFile) tables.add("cn_dicts/base")
+        if (File(cnDicts, "oral_guard.dict.yaml").isFile) tables.add("cn_dicts/oral_guard")
         if (File(cnDicts, "ext.dict.yaml").isFile) tables.add("cn_dicts/ext")
         if (File(cnDicts, "tencent.dict.yaml").isFile) tables.add("cn_dicts/tencent")
         if (File(cnDicts, "others.dict.yaml").isFile) tables.add("cn_dicts/others")
@@ -1302,6 +1716,7 @@ class RimeDataManager(
     }
 
     fun restoreDefaultRimeDataSync(scheme: InputScheme = InputScheme.RIME_PINYIN): RimeDeploymentState {
+        NeuralRerankerBridge.unloadModel()
         File(sharedDir, FULL_DICT_MARKER_FILENAME).delete()
         File(sharedDir, CUSTOM_SCHEMA_META_FILENAME).delete()
         File(sharedDir, CUSTOM_SCHEMA_ID_FILENAME).delete()
@@ -2487,6 +2902,7 @@ class RimeDataManager(
     companion object {
         const val BASE_DICT_RELATIVE_PATH = "cn_dicts/base.dict.yaml"
         const val CHAR_DICT_RELATIVE_PATH = "cn_dicts/8105.dict.yaml"
+        const val ORAL_GUARD_DICT_RELATIVE_PATH = "cn_dicts/oral_guard.dict.yaml"
         const val EXT_DICT_RELATIVE_PATH = "cn_dicts/ext.dict.yaml"
         const val OTHERS_DICT_RELATIVE_PATH = "cn_dicts/others.dict.yaml"
         const val TENCENT_DICT_RELATIVE_PATH = "cn_dicts/tencent.dict.yaml"
@@ -2494,7 +2910,7 @@ class RimeDataManager(
         const val CUSTOM_SCHEMA_META_FILENAME = ".custom_schema_name"
         const val CUSTOM_SCHEMA_ID_FILENAME = ".custom_schema_id"
         const val BUILTIN_ASSETS_VERSION_FILENAME = ".builtin_assets_version"
-        const val BUILTIN_ASSETS_VERSION = "3.9.3-flypy14-wide-beam"
+        const val BUILTIN_ASSETS_VERSION = "3.9.4-neural-reranker"
 
         val OPENCC_ASSET_FILES = listOf(
             "opencc/s2tw.json",
@@ -2536,7 +2952,8 @@ class RimeDataManager(
             "double_pinyin_flypy_14.schema.yaml",
             "rime_ice.dict.yaml",
             CHAR_DICT_RELATIVE_PATH,
-            BASE_DICT_RELATIVE_PATH
+            BASE_DICT_RELATIVE_PATH,
+            ORAL_GUARD_DICT_RELATIVE_PATH
         ) + ENGLISH_MIX_ASSET_FILES + OPENCC_ASSET_FILES
 
         val XIAOHE_FLAVOR_OPTIONAL_ASSETS = listOf(
@@ -2583,6 +3000,11 @@ class RimeDataManager(
          * Open-source `librime-octagram` language models for Chinese sentence prediction & disambiguation.
          */
         val GRAMMAR_MODEL_PRESETS: List<GrammarModelPreset> = GrammarModelPolicy.PRESETS
+
+        /**
+         * Open-source Apache-2.0 `chinese-ime-lm` safetensors on-device neural sentence rerankers.
+         */
+        val NEURAL_MODEL_PRESETS: List<NeuralModelPreset> = NeuralRerankerPolicy.PRESETS
 
         fun computeFileSha256(file: File): String {
             val digest = MessageDigest.getInstance("SHA-256")
