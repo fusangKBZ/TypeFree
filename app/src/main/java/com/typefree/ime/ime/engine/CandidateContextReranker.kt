@@ -5,6 +5,7 @@ import com.typefree.core.ime.lexicon.LocalHanziPinyinConverter
 import com.typefree.ime.ime.flypy.FlypyCandidate
 import com.typefree.ime.ime.predict.PredictionStore
 import com.typefree.ime.ime.predict.StaticPredictor
+import com.typefree.rime.NeuralBeamCandidate
 import com.typefree.rime.NeuralRerankerBridge
 import com.typefree.rime.RimeCandidate
 import kotlin.math.ln
@@ -30,6 +31,18 @@ fun interface NeuralSentenceScorer {
         precedingContext: String,
         sentences: List<String>
     ): FloatArray
+}
+
+/**
+ * On-device incremental character-level neural beam decoder for high-ambiguity layouts
+ * (e.g. 14-key Xiaohe Shuangpin). Takes per-syllable candidate char strings and returns
+ * top-K decoded sentences along with their mean per-character log-probabilities.
+ */
+fun interface NeuralBeamDecoder {
+    fun decodeSlots(
+        precedingContext: String,
+        slotCharLists: List<String>
+    ): List<NeuralBeamCandidate>
 }
 
 /**
@@ -61,26 +74,34 @@ class CandidateContextReranker(
         isFixedCandidateOrder: Boolean = false,
         contextScorer: ContextMatchScorer? = null,
         rimeCandidateMeta: List<RimeCandidate>? = null,
-        neuralScorer: NeuralSentenceScorer? = null
+        neuralScorer: NeuralSentenceScorer? = null,
+        beamSlotCharLists: List<String>? = null,
+        neuralBeamDecoder: NeuralBeamDecoder? = null
     ): List<IndexedCandidate> {
         if (rimeCandidates.isEmpty()) return emptyList()
-        if (isFixedCandidateOrder || rimeCandidates.size == 1) {
+        val hasBeamSlots = !beamSlotCharLists.isNullOrEmpty() && neuralBeamDecoder != null
+        if (isFixedCandidateOrder || (rimeCandidates.size == 1 && !hasBeamSlots)) {
             return rimeCandidates.mapIndexed { idx, c -> IndexedCandidate(c, idx) }
         }
 
-        // Stage 1: On-device neural sentence reranker with strict dictionary-hit protection gate.
+        // Stage 1: On-device neural sentence reranker (+ optional 14-key incremental beam fusion)
+        // with strict dictionary-hit protection gate.
         // Only triggers when Rime's rank-0 candidate is an assembled full-coverage sentence
-        // (NEVER overrides exact dictionary `phrase`/`user_phrase` hits) AND >= 2 full-coverage
-        // sentence candidates exist in the top window.
+        // (NEVER overrides exact dictionary `phrase`/`user_phrase` hits).
         val neuralReranked = tryNeuralSentenceRerank(
             rimeCandidates = rimeCandidates,
             rimeCandidateMeta = rimeCandidateMeta,
             prevPrevWord = prevPrevWord,
             prevWord = prevWord,
-            neuralScorer = neuralScorer
+            neuralScorer = neuralScorer,
+            beamSlotCharLists = beamSlotCharLists,
+            neuralBeamDecoder = neuralBeamDecoder
         )
         if (neuralReranked != null) {
             return neuralReranked
+        }
+        if (rimeCandidates.size == 1) {
+            return listOf(IndexedCandidate(rimeCandidates[0], 0))
         }
 
         val cleanPrev = prevWord?.trim().orEmpty()
@@ -167,9 +188,11 @@ class CandidateContextReranker(
         rimeCandidateMeta: List<RimeCandidate>?,
         prevPrevWord: String?,
         prevWord: String?,
-        neuralScorer: NeuralSentenceScorer?
+        neuralScorer: NeuralSentenceScorer?,
+        beamSlotCharLists: List<String>?,
+        neuralBeamDecoder: NeuralBeamDecoder?
     ): List<IndexedCandidate>? {
-        if (neuralScorer == null || rimeCandidateMeta == null || rimeCandidateMeta.size != rimeCandidates.size) {
+        if (rimeCandidateMeta == null || rimeCandidateMeta.size != rimeCandidates.size) {
             return null
         }
         val leadMeta = rimeCandidateMeta[0]
@@ -190,7 +213,6 @@ class CandidateContextReranker(
                 if (sentenceIndices.size >= MAX_NEURAL_CANDIDATES) break
             }
         }
-        if (sentenceIndices.size < 2) return null
 
         val precedingContext = buildString {
             val p2 = prevPrevWord?.trim().orEmpty()
@@ -198,6 +220,33 @@ class CandidateContextReranker(
             if (p2.isNotEmpty()) append(p2)
             if (p1.isNotEmpty()) append(p1)
         }
+
+        // Optional 14-key neural incremental beam fusion: rescues long sentences pruned by Rime Poet
+        // and merges them with Rime's full-coverage sentences on the exact same neural score scale.
+        val beamCandidates = if (
+            beamSlotCharLists != null &&
+            beamSlotCharLists.size >= Flypy14SlotCharIndex.MIN_BEAM_SYLLABLES &&
+            neuralBeamDecoder != null
+        ) {
+            neuralBeamDecoder.decodeSlots(precedingContext, beamSlotCharLists)
+                .filter { it.text.length >= 2 && it.meanScore.isFinite() }
+        } else {
+            emptyList()
+        }
+
+        if (beamCandidates.isNotEmpty()) {
+            return fuseBeamAndRimeSentences(
+                rimeCandidates = rimeCandidates,
+                sentenceIndices = sentenceIndices,
+                sentenceTexts = sentenceTexts,
+                beamCandidates = beamCandidates,
+                precedingContext = precedingContext,
+                neuralScorer = neuralScorer
+            )
+        }
+
+        if (neuralScorer == null || sentenceIndices.size < 2) return null
+
         val scores = neuralScorer.scoreSentences(precedingContext, sentenceTexts)
         if (scores.size != sentenceIndices.size) return null
         for (s in scores) {
@@ -217,9 +266,92 @@ class CandidateContextReranker(
         return result
     }
 
+    private fun fuseBeamAndRimeSentences(
+        rimeCandidates: List<FlypyCandidate>,
+        sentenceIndices: List<Int>,
+        sentenceTexts: List<String>,
+        beamCandidates: List<NeuralBeamCandidate>,
+        precedingContext: String,
+        neuralScorer: NeuralSentenceScorer?
+    ): List<IndexedCandidate> {
+        val rimeIndexByText = HashMap<String, Int>(rimeCandidates.size * 2)
+        for (i in rimeCandidates.indices) {
+            rimeIndexByText.putIfAbsent(rimeCandidates[i].text, i)
+        }
+
+        val scoreByText = LinkedHashMap<String, Float>(beamCandidates.size + sentenceTexts.size)
+        for (bc in beamCandidates) {
+            val prev = scoreByText[bc.text]
+            if (prev == null || bc.meanScore > prev) {
+                scoreByText[bc.text] = bc.meanScore
+            }
+        }
+
+        val missingRimeTexts = ArrayList<String>(sentenceTexts.size)
+        for (rt in sentenceTexts) {
+            if (!scoreByText.containsKey(rt)) {
+                missingRimeTexts.add(rt)
+            }
+        }
+        if (missingRimeTexts.isNotEmpty() && neuralScorer != null) {
+            val rimeScores = neuralScorer.scoreSentences(precedingContext, missingRimeTexts)
+            if (rimeScores.size == missingRimeTexts.size) {
+                for (i in missingRimeTexts.indices) {
+                    val s = rimeScores[i]
+                    if (s.isFinite()) {
+                        scoreByText[missingRimeTexts[i]] = s
+                    }
+                }
+            }
+        }
+
+        data class MergedSentence(
+            val text: String,
+            val score: Float,
+            val originalRimeIndex: Int,
+            val tieOrder: Int
+        )
+
+        val merged = ArrayList<MergedSentence>(scoreByText.size)
+        var order = 0
+        for ((text, score) in scoreByText) {
+            val rimeIdx = rimeIndexByText[text] ?: -1
+            merged.add(MergedSentence(text, score, rimeIdx, order++))
+        }
+        merged.sortWith(
+            compareByDescending<MergedSentence> { it.score }
+                .thenBy { if (it.originalRimeIndex >= 0) 0 else 1 }
+                .thenBy { it.tieOrder }
+        )
+
+        val emittedTexts = HashSet<String>(rimeCandidates.size + beamCandidates.size)
+        val out = ArrayList<IndexedCandidate>(rimeCandidates.size + beamCandidates.size)
+        val cap = minOf(MAX_MERGED_SENTENCES, merged.size)
+        for (i in 0 until cap) {
+            val m = merged[i]
+            if (!emittedTexts.add(m.text)) continue
+            val cand = if (m.originalRimeIndex >= 0) {
+                rimeCandidates[m.originalRimeIndex]
+            } else {
+                FlypyCandidate(text = m.text, codeHint = "")
+            }
+            out.add(IndexedCandidate(cand, m.originalRimeIndex))
+        }
+
+        // Preserve any remaining Rime candidates (e.g. partial prefixes & un-rescued sentences)
+        for (i in rimeCandidates.indices) {
+            val c = rimeCandidates[i]
+            if (emittedTexts.add(c.text)) {
+                out.add(IndexedCandidate(c, i))
+            }
+        }
+        return out
+    }
+
     companion object {
         const val WINDOW_SIZE: Int = 12
         const val MAX_NEURAL_CANDIDATES: Int = 6
+        const val MAX_MERGED_SENTENCES: Int = 8
         const val MAX_NEURAL_SCAN_WINDOW: Int = 10
         const val BASE_RANK_SCORE: Int = 100
         const val RANK_STEP_PENALTY: Int = 12
@@ -230,6 +362,11 @@ class CandidateContextReranker(
         fun defaultNeuralScorer(): NeuralSentenceScorer = NeuralSentenceScorer { ctx, sentences ->
             if (!NeuralRerankerBridge.isLoaded()) FloatArray(0)
             else NeuralRerankerBridge.scoreCandidates(ctx, sentences)
+        }
+
+        fun defaultNeuralBeamDecoder(): NeuralBeamDecoder = NeuralBeamDecoder { ctx, slots ->
+            if (!NeuralRerankerBridge.isLoaded()) emptyList()
+            else NeuralRerankerBridge.beamDecodeSlots(ctx, slots)
         }
 
         /**

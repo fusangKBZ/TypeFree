@@ -12,6 +12,7 @@
 #include "neural_reranker.h"
 
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -1170,4 +1171,63 @@ Java_com_typefree_rime_NeuralRerankerBridge_nativeScoreCandidatesUtf8(
     env->SetFloatArrayRegion(out, 0, count, scores.data());
   }
   return out;
+}
+
+extern "C" JNIEXPORT jobjectArray JNICALL
+Java_com_typefree_rime_NeuralRerankerBridge_nativeBeamDecodeSlotsUtf8(
+    JNIEnv* env,
+    jobject /* thiz */,
+    jbyteArray contextUtf8,
+    jobjectArray slotCharsUtf8,
+    jint earlyBeam,
+    jint lateBeam,
+    jint earlySteps,
+    jint topK) {
+  jclass byteArrCls = env->FindClass("[B");
+  if (!slotCharsUtf8) {
+    return env->NewObjectArray(0, byteArrCls, nullptr);
+  }
+  jsize count = env->GetArrayLength(slotCharsUtf8);
+  if (count <= 0) {
+    return env->NewObjectArray(0, byteArrCls, nullptr);
+  }
+  std::string ctx = jbyteArrayToStdString(env, contextUtf8);
+  std::vector<std::string> slots;
+  slots.reserve(static_cast<size_t>(count));
+  for (jsize i = 0; i < count; ++i) {
+    auto arr = static_cast<jbyteArray>(env->GetObjectArrayElement(slotCharsUtf8, i));
+    slots.push_back(jbyteArrayToStdString(env, arr));
+    if (arr) env->DeleteLocalRef(arr);
+  }
+
+  auto decoded = globalNeuralReranker().BeamDecodeSlotsTryLock(
+      ctx,
+      slots,
+      static_cast<int>(earlyBeam),
+      static_cast<int>(lateBeam),
+      static_cast<int>(earlySteps),
+      static_cast<int>(topK));
+
+  jobjectArray out = env->NewObjectArray(static_cast<jsize>(decoded.size()), byteArrCls, nullptr);
+  if (!out) return nullptr;
+  char scoreBuf[32];
+  for (size_t i = 0; i < decoded.size(); ++i) {
+    std::snprintf(scoreBuf, sizeof(scoreBuf), "%.6f", decoded[i].mean_score);
+    std::string packed;
+    packed.reserve(decoded[i].text.size() + 1 + std::strlen(scoreBuf));
+    packed.append(decoded[i].text);
+    packed.push_back('\t');
+    packed.append(scoreBuf);
+    jbyteArray jb = stdStringToJByteArray(env, packed);
+    env->SetObjectArrayElement(out, static_cast<jsize>(i), jb);
+    if (jb) env->DeleteLocalRef(jb);
+  }
+  return out;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_typefree_rime_NeuralRerankerBridge_nativeClearBeamCache(
+    JNIEnv* /* env */,
+    jobject /* thiz */) {
+  globalNeuralReranker().ClearBeamCache();
 }

@@ -572,6 +572,7 @@ void NeuralReranker::UnloadLocked() {
   loaded_ = false;
   loaded_path_.clear();
   cp_to_id_.clear();
+  id_to_utf8_.clear();
   blocks_.clear();
   k_cache_.clear();
   v_cache_.clear();
@@ -579,6 +580,8 @@ void NeuralReranker::UnloadLocked() {
   cached_prefix_hidden_.clear();
   active_cand_ids_.clear();
   cand_step_hidden_.clear();
+  beam_cache_prefix_ids_.clear();
+  beam_levels_.clear();
   tok_w_ = TensorView{};
   tok_scale_ = nullptr;
   pos_w_ = TensorView{};
@@ -718,12 +721,14 @@ bool NeuralReranker::Load(const std::string& file_path, std::string* error_out) 
     }
   }
   cp_to_id_.reserve(static_cast<size_t>(cfg_.vocab) * 2);
+  id_to_utf8_.assign(static_cast<size_t>(cfg_.vocab), "");
   bos_id_ = 2;
   unk_id_ = 1;
   for (int i = 0; i < cfg_.vocab; ++i) {
     const auto& elem = vocab_json.arr_val[i];
     if (elem.type != JsonValue::Type::kString) continue;
     const std::string& tok = elem.str_val;
+    id_to_utf8_[static_cast<size_t>(i)] = tok;
     if (tok == "<bos>") {
       bos_id_ = i;
     } else if (tok == "<unk>") {
@@ -967,49 +972,62 @@ void NeuralReranker::StepTokenLocked(int32_t token_id, int pos, float* out_ln_f_
   layerNorm(scratch_x_.data(), ln_f_w_, ln_f_b_, out_ln_f_hidden, embd);
 }
 
-float NeuralReranker::ScoreTargetTokenLocked(const float* ln_f_hidden, int32_t target_id) {
-  int32_t safe_id = (target_id >= 0 && target_id < cfg_.vocab) ? target_id : unk_id_;
+float NeuralReranker::RawTokenLogitLocked(const float* ln_f_hidden, int32_t safe_id) const {
   const size_t embd = static_cast<size_t>(cfg_.n_embd);
-
-  if (cfg_.self_normalized) {
-    // O(n_embd) single dot product shortcut for self-normalized models!
-    if (tok_w_.dtype == TensorDType::kI8) {
-      const int8_t* row = reinterpret_cast<const int8_t*>(tok_w_.data) + static_cast<size_t>(safe_id) * embd;
-      return dotI8F32(row, ln_f_hidden, embd) * tok_scale_[safe_id];
-    }
-    if (tok_w_.dtype == TensorDType::kF16) {
-      const uint16_t* row = reinterpret_cast<const uint16_t*>(tok_w_.data) + static_cast<size_t>(safe_id) * embd;
-      return dotF16F32(row, ln_f_hidden, embd);
-    }
-    const float* row = reinterpret_cast<const float*>(tok_w_.data) + static_cast<size_t>(safe_id) * embd;
-    return dotF32(row, ln_f_hidden, embd);
+  if (tok_w_.dtype == TensorDType::kI8) {
+    const int8_t* row = reinterpret_cast<const int8_t*>(tok_w_.data) + static_cast<size_t>(safe_id) * embd;
+    return dotI8F32(row, ln_f_hidden, embd) * tok_scale_[safe_id];
   }
+  if (tok_w_.dtype == TensorDType::kF16) {
+    const uint16_t* row = reinterpret_cast<const uint16_t*>(tok_w_.data) + static_cast<size_t>(safe_id) * embd;
+    return dotF16F32(row, ln_f_hidden, embd);
+  }
+  const float* row = reinterpret_cast<const float*>(tok_w_.data) + static_cast<size_t>(safe_id) * embd;
+  return dotF32(row, ln_f_hidden, embd);
+}
 
-  // Exact log-softmax fallback for non-self-normalized models
+float NeuralReranker::ComputeVocabLogZLocked(const float* ln_f_hidden) const {
   float max_logit = -std::numeric_limits<float>::infinity();
-  float target_logit = 0.0f;
   std::vector<float> logits(static_cast<size_t>(cfg_.vocab));
   for (int v = 0; v < cfg_.vocab; ++v) {
-    float l = 0.0f;
-    if (tok_w_.dtype == TensorDType::kI8) {
-      const int8_t* row = reinterpret_cast<const int8_t*>(tok_w_.data) + static_cast<size_t>(v) * embd;
-      l = dotI8F32(row, ln_f_hidden, embd) * tok_scale_[v];
-    } else if (tok_w_.dtype == TensorDType::kF16) {
-      const uint16_t* row = reinterpret_cast<const uint16_t*>(tok_w_.data) + static_cast<size_t>(v) * embd;
-      l = dotF16F32(row, ln_f_hidden, embd);
-    } else {
-      const float* row = reinterpret_cast<const float*>(tok_w_.data) + static_cast<size_t>(v) * embd;
-      l = dotF32(row, ln_f_hidden, embd);
-    }
+    float l = RawTokenLogitLocked(ln_f_hidden, v);
     logits[static_cast<size_t>(v)] = l;
     if (l > max_logit) max_logit = l;
-    if (v == safe_id) target_logit = l;
   }
   double sum_exp = 0.0;
   for (int v = 0; v < cfg_.vocab; ++v) {
     sum_exp += std::exp(static_cast<double>(logits[static_cast<size_t>(v)] - max_logit));
   }
-  return target_logit - (max_logit + static_cast<float>(std::log(sum_exp)));
+  return max_logit + static_cast<float>(std::log(sum_exp));
+}
+
+float NeuralReranker::ScoreTargetTokenLocked(const float* ln_f_hidden, int32_t target_id) {
+  int32_t safe_id = (target_id >= 0 && target_id < cfg_.vocab) ? target_id : unk_id_;
+  float raw_logit = RawTokenLogitLocked(ln_f_hidden, safe_id);
+  if (cfg_.self_normalized) {
+    // O(n_embd) single dot product shortcut for self-normalized models!
+    return raw_logit;
+  }
+  // Exact log-softmax fallback for non-self-normalized models
+  return raw_logit - ComputeVocabLogZLocked(ln_f_hidden);
+}
+
+std::vector<int32_t> NeuralReranker::BuildPrefixIdsLocked(const std::string& preceding_context) const {
+  std::vector<int32_t> ctx_ids;
+  if (!preceding_context.empty()) {
+    EncodeUtf8ToIds(preceding_context, ctx_ids);
+  }
+  const int max_ctx_chars = std::min(cfg_.context_chars, std::max(0, cfg_.context - 40));
+  std::vector<int32_t> prefix_ids;
+  prefix_ids.reserve(static_cast<size_t>(max_ctx_chars + 1));
+  prefix_ids.push_back(bos_id_);
+  if (!ctx_ids.empty() && max_ctx_chars > 0) {
+    size_t start = ctx_ids.size() > static_cast<size_t>(max_ctx_chars)
+                       ? ctx_ids.size() - static_cast<size_t>(max_ctx_chars)
+                       : 0;
+    prefix_ids.insert(prefix_ids.end(), ctx_ids.begin() + static_cast<ptrdiff_t>(start), ctx_ids.end());
+  }
+  return prefix_ids;
 }
 
 void NeuralReranker::EnsurePrefixCachedLocked(const std::vector<int32_t>& prefix_ids) {
@@ -1018,9 +1036,148 @@ void NeuralReranker::EnsurePrefixCachedLocked(const std::vector<int32_t>& prefix
   }
   // Prefix changed -> invalidate candidate suffix cache and recompute prefix KV-cache
   active_cand_ids_.clear();
+  beam_cache_prefix_ids_.clear();
+  beam_levels_.clear();
   cached_prefix_ids_ = prefix_ids;
   for (size_t pos = 0; pos < prefix_ids.size(); ++pos) {
     StepTokenLocked(prefix_ids[pos], static_cast<int>(pos), cached_prefix_hidden_.data());
+  }
+}
+
+void NeuralReranker::ClearBeamCache() {
+  std::lock_guard<std::mutex> lock(mutex_);
+  beam_cache_prefix_ids_.clear();
+  beam_levels_.clear();
+}
+
+void NeuralReranker::StepBeamNodeLocked(int level_idx, int node_idx, int prefix_len) {
+  BeamNode& node = beam_levels_[static_cast<size_t>(level_idx)].nodes[static_cast<size_t>(node_idx)];
+  if (node.kv_computed) return;
+
+  const int embd = cfg_.n_embd;
+  const int pos = prefix_len + level_idx;
+  const int seq_len = pos + 1;
+
+  // Collect ancestor node pointers along the parent chain (level 0 .. level_idx - 1)
+  std::vector<const BeamNode*> ancestors(static_cast<size_t>(level_idx), nullptr);
+  int cur_parent = node.parent_idx;
+  for (int lvl = level_idx - 1; lvl >= 0; --lvl) {
+    ancestors[static_cast<size_t>(lvl)] =
+        &beam_levels_[static_cast<size_t>(lvl)].nodes[static_cast<size_t>(cur_parent)];
+    cur_parent = ancestors[static_cast<size_t>(lvl)]->parent_idx;
+  }
+
+  DequantTokenRow(node.token_id, scratch_x_.data());
+  if (pos_w_.dtype == TensorDType::kF32) {
+    const float* p_row = reinterpret_cast<const float*>(pos_w_.data) + static_cast<size_t>(pos) * embd;
+    for (int i = 0; i < embd; ++i) scratch_x_[i] += p_row[i];
+  } else if (pos_w_.dtype == TensorDType::kF16) {
+    const uint16_t* p_row = reinterpret_cast<const uint16_t*>(pos_w_.data) + static_cast<size_t>(pos) * embd;
+    for (int i = 0; i < embd; ++i) scratch_x_[i] += fp16ToFp32(p_row[i]);
+  }
+
+  node.k_step.resize(static_cast<size_t>(cfg_.n_layer) * static_cast<size_t>(embd));
+  node.v_step.resize(static_cast<size_t>(cfg_.n_layer) * static_cast<size_t>(embd));
+  node.hidden.resize(static_cast<size_t>(embd));
+
+  const float attn_scale = 1.0f / std::sqrt(static_cast<float>(head_dim_));
+
+  for (int l = 0; l < cfg_.n_layer; ++l) {
+    const auto& blk = blocks_[static_cast<size_t>(l)];
+    const size_t layer_off = static_cast<size_t>(l) * static_cast<size_t>(embd);
+
+    // 1. Pre-LN + QKV projection
+    layerNorm(scratch_x_.data(), blk.ln1_w, blk.ln1_b, scratch_y_.data(), embd);
+    ApplyLinear(blk.qkv, scratch_y_.data(), scratch_qkv_.data());
+
+    const float* q_all = scratch_qkv_.data();
+    const float* k_cur = scratch_qkv_.data() + embd;
+    const float* v_cur = scratch_qkv_.data() + embd * 2;
+
+    std::memcpy(node.k_step.data() + layer_off, k_cur, static_cast<size_t>(embd) * sizeof(float));
+    std::memcpy(node.v_step.data() + layer_off, v_cur, static_cast<size_t>(embd) * sizeof(float));
+
+    const float* k_prefix = k_cache_[static_cast<size_t>(l)].data();
+    const float* v_prefix = v_cache_[static_cast<size_t>(l)].data();
+
+    // 2. Causal Multi-Head Self-Attention reading prefix KV + ancestor beam KV + current KV
+    for (int h = 0; h < cfg_.n_head; ++h) {
+      const int h_off = h * head_dim_;
+      const float* q_h = q_all + h_off;
+      float max_score = -std::numeric_limits<float>::infinity();
+
+      // (a) Prefix positions [0 .. prefix_len - 1]
+      for (int t = 0; t < prefix_len; ++t) {
+        const float* k_t = k_prefix + static_cast<size_t>(t) * embd + h_off;
+        float s = dotF32(q_h, k_t, static_cast<size_t>(head_dim_)) * attn_scale;
+        scratch_att_scores_[static_cast<size_t>(t)] = s;
+        if (s > max_score) max_score = s;
+      }
+      // (b) Ancestor beam positions [prefix_len .. prefix_len + level_idx - 1]
+      for (int j = 0; j < level_idx; ++j) {
+        const float* k_t = ancestors[static_cast<size_t>(j)]->k_step.data() + layer_off + h_off;
+        float s = dotF32(q_h, k_t, static_cast<size_t>(head_dim_)) * attn_scale;
+        scratch_att_scores_[static_cast<size_t>(prefix_len + j)] = s;
+        if (s > max_score) max_score = s;
+      }
+      // (c) Current position [prefix_len + level_idx]
+      {
+        float s = dotF32(q_h, k_cur + h_off, static_cast<size_t>(head_dim_)) * attn_scale;
+        scratch_att_scores_[static_cast<size_t>(pos)] = s;
+        if (s > max_score) max_score = s;
+      }
+
+      float sum_exp = 0.0f;
+      for (int t = 0; t < seq_len; ++t) {
+        float e = std::exp(scratch_att_scores_[static_cast<size_t>(t)] - max_score);
+        scratch_att_scores_[static_cast<size_t>(t)] = e;
+        sum_exp += e;
+      }
+      float inv_sum = 1.0f / sum_exp;
+      float* out_h = scratch_attn_.data() + h_off;
+      std::memset(out_h, 0, static_cast<size_t>(head_dim_) * sizeof(float));
+
+      for (int t = 0; t < prefix_len; ++t) {
+        float w_t = scratch_att_scores_[static_cast<size_t>(t)] * inv_sum;
+        const float* v_t = v_prefix + static_cast<size_t>(t) * embd + h_off;
+        for (int d = 0; d < head_dim_; ++d) out_h[d] += w_t * v_t[d];
+      }
+      for (int j = 0; j < level_idx; ++j) {
+        float w_t = scratch_att_scores_[static_cast<size_t>(prefix_len + j)] * inv_sum;
+        const float* v_t = ancestors[static_cast<size_t>(j)]->v_step.data() + layer_off + h_off;
+        for (int d = 0; d < head_dim_; ++d) out_h[d] += w_t * v_t[d];
+      }
+      {
+        float w_t = scratch_att_scores_[static_cast<size_t>(pos)] * inv_sum;
+        const float* v_t = v_cur + h_off;
+        for (int d = 0; d < head_dim_; ++d) out_h[d] += w_t * v_t[d];
+      }
+    }
+
+    // 3. Attention output projection + residual
+    ApplyLinear(blk.proj, scratch_attn_.data(), scratch_y_.data());
+    for (int i = 0; i < embd; ++i) scratch_x_[i] += scratch_y_[i];
+
+    // 4. Pre-LN + FFN (GELU) + residual
+    layerNorm(scratch_x_.data(), blk.ln2_w, blk.ln2_b, scratch_y_.data(), embd);
+    ApplyLinear(blk.fc, scratch_y_.data(), scratch_ffn_.data());
+    for (int i = 0; i < ffn_dim_; ++i) {
+      scratch_ffn_[static_cast<size_t>(i)] = geluScalar(scratch_ffn_[static_cast<size_t>(i)], cfg_.gelu_tanh);
+    }
+    ApplyLinear(blk.out, scratch_ffn_.data(), scratch_y_.data());
+    for (int i = 0; i < embd; ++i) scratch_x_[i] += scratch_y_[i];
+  }
+
+  layerNorm(scratch_x_.data(), ln_f_w_, ln_f_b_, node.hidden.data(), embd);
+  node.kv_computed = true;
+}
+
+void NeuralReranker::MaterializeBeamLevelLocked(int level_idx, int prefix_len) {
+  auto& nodes = beam_levels_[static_cast<size_t>(level_idx)].nodes;
+  for (size_t i = 0; i < nodes.size(); ++i) {
+    if (!nodes[i].kv_computed) {
+      StepBeamNodeLocked(level_idx, static_cast<int>(i), prefix_len);
+    }
   }
 }
 
@@ -1044,24 +1201,221 @@ std::vector<float> NeuralReranker::ScoreCandidates(
   return ScoreCandidatesLocked(preceding_context, candidates);
 }
 
+std::vector<BeamCandidateResult> NeuralReranker::BeamDecodeSlotsTryLock(
+    const std::string& preceding_context,
+    const std::vector<std::string>& slot_char_lists,
+    int early_beam,
+    int late_beam,
+    int early_steps,
+    int top_k) {
+  std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
+  if (!lock.owns_lock() || !loaded_ || slot_char_lists.empty()) {
+    return {};
+  }
+  return BeamDecodeSlotsLocked(
+      preceding_context, slot_char_lists, early_beam, late_beam, early_steps, top_k);
+}
+
+std::vector<BeamCandidateResult> NeuralReranker::BeamDecodeSlots(
+    const std::string& preceding_context,
+    const std::vector<std::string>& slot_char_lists,
+    int early_beam,
+    int late_beam,
+    int early_steps,
+    int top_k) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (!loaded_ || slot_char_lists.empty()) {
+    return {};
+  }
+  return BeamDecodeSlotsLocked(
+      preceding_context, slot_char_lists, early_beam, late_beam, early_steps, top_k);
+}
+
+std::vector<BeamCandidateResult> NeuralReranker::BeamDecodeSlotsLocked(
+    const std::string& preceding_context,
+    const std::vector<std::string>& slot_char_lists,
+    int early_beam,
+    int late_beam,
+    int early_steps,
+    int top_k) {
+  const int safe_early = std::max(1, std::min(32, early_beam));
+  const int safe_late = std::max(1, std::min(32, late_beam));
+  const int safe_early_steps = std::max(0, std::min(32, early_steps));
+  const int safe_top_k = std::max(1, std::min(32, top_k));
+
+  std::vector<int32_t> prefix_ids = BuildPrefixIdsLocked(preceding_context);
+  EnsurePrefixCachedLocked(prefix_ids);
+  const int prefix_len = static_cast<int>(prefix_ids.size());
+  const int num_slots = static_cast<int>(slot_char_lists.size());
+  if (num_slots <= 0 || prefix_len + num_slots > cfg_.context) {
+    return {};
+  }
+
+  if (beam_cache_prefix_ids_ != prefix_ids) {
+    beam_levels_.clear();
+    beam_cache_prefix_ids_ = prefix_ids;
+  }
+
+  auto widthForStep = [&](int step) -> int {
+    return step < safe_early_steps ? safe_early : safe_late;
+  };
+
+  int cached_match = 0;
+  const int max_check = std::min(num_slots, static_cast<int>(beam_levels_.size()));
+  while (cached_match < max_check &&
+         beam_levels_[static_cast<size_t>(cached_match)].slot_chars ==
+             slot_char_lists[static_cast<size_t>(cached_match)] &&
+         beam_levels_[static_cast<size_t>(cached_match)].beam_width == widthForStep(cached_match) &&
+         !beam_levels_[static_cast<size_t>(cached_match)].nodes.empty()) {
+    ++cached_match;
+  }
+
+  if (cached_match < num_slots) {
+    beam_levels_.resize(static_cast<size_t>(cached_match));
+  }
+
+  struct Transition {
+    double score;
+    int parent_idx;
+    int32_t token_id;
+  };
+
+  std::vector<int32_t> raw_ids;
+  std::vector<int32_t> cand_ids;
+  std::vector<std::pair<float, int32_t>> scored_chars;
+  std::vector<Transition> transitions;
+
+  for (int s = cached_match; s < num_slots; ++s) {
+    EncodeUtf8ToIds(slot_char_lists[static_cast<size_t>(s)], raw_ids);
+    cand_ids.clear();
+    cand_ids.reserve(raw_ids.size());
+    for (int32_t tid : raw_ids) {
+      if (tid == unk_id_ || tid < 0 || tid >= cfg_.vocab) continue;
+      if (std::find(cand_ids.begin(), cand_ids.end(), tid) == cand_ids.end()) {
+        cand_ids.push_back(tid);
+      }
+    }
+    if (cand_ids.empty()) {
+      beam_levels_.resize(static_cast<size_t>(s));
+      return {};
+    }
+
+    const int b_width = widthForStep(s);
+    transitions.clear();
+
+    if (s == 0) {
+      const float* h0 = cached_prefix_hidden_.data();
+      const float log_z = cfg_.self_normalized ? 0.0f : ComputeVocabLogZLocked(h0);
+      scored_chars.clear();
+      scored_chars.reserve(cand_ids.size());
+      for (int32_t tid : cand_ids) {
+        float lp = RawTokenLogitLocked(h0, tid) - log_z;
+        scored_chars.emplace_back(lp, tid);
+      }
+      const size_t keep = std::min(static_cast<size_t>(b_width), scored_chars.size());
+      std::partial_sort(
+          scored_chars.begin(),
+          scored_chars.begin() + static_cast<ptrdiff_t>(keep),
+          scored_chars.end(),
+          [](const auto& a, const auto& b) { return a.first > b.first; });
+      for (size_t i = 0; i < keep; ++i) {
+        transitions.push_back(Transition{
+            static_cast<double>(scored_chars[i].first), -1, scored_chars[i].second});
+      }
+    } else {
+      MaterializeBeamLevelLocked(s - 1, prefix_len);
+      const auto& parents = beam_levels_[static_cast<size_t>(s - 1)].nodes;
+      transitions.reserve(parents.size() * static_cast<size_t>(b_width));
+      for (size_t p = 0; p < parents.size(); ++p) {
+        const float* ph = parents[p].hidden.data();
+        const float log_z = cfg_.self_normalized ? 0.0f : ComputeVocabLogZLocked(ph);
+        scored_chars.clear();
+        scored_chars.reserve(cand_ids.size());
+        for (int32_t tid : cand_ids) {
+          float lp = RawTokenLogitLocked(ph, tid) - log_z;
+          scored_chars.emplace_back(lp, tid);
+        }
+        const size_t keep = std::min(static_cast<size_t>(b_width), scored_chars.size());
+        std::partial_sort(
+            scored_chars.begin(),
+            scored_chars.begin() + static_cast<ptrdiff_t>(keep),
+            scored_chars.end(),
+            [](const auto& a, const auto& b) { return a.first > b.first; });
+        const double base_score = parents[p].cum_score;
+        for (size_t i = 0; i < keep; ++i) {
+          transitions.push_back(Transition{
+              base_score + static_cast<double>(scored_chars[i].first),
+              static_cast<int>(p),
+              scored_chars[i].second});
+        }
+      }
+    }
+
+    std::sort(
+        transitions.begin(),
+        transitions.end(),
+        [](const Transition& a, const Transition& b) { return a.score > b.score; });
+
+    BeamLevel next_level;
+    next_level.slot_chars = slot_char_lists[static_cast<size_t>(s)];
+    next_level.beam_width = b_width;
+    next_level.nodes.reserve(static_cast<size_t>(b_width));
+
+    for (const auto& tr : transitions) {
+      std::string text;
+      if (s == 0) {
+        text = id_to_utf8_[static_cast<size_t>(tr.token_id)];
+      } else {
+        const auto& parent_text =
+            beam_levels_[static_cast<size_t>(s - 1)].nodes[static_cast<size_t>(tr.parent_idx)].text;
+        text.reserve(parent_text.size() + 4);
+        text.append(parent_text);
+        text.append(id_to_utf8_[static_cast<size_t>(tr.token_id)]);
+      }
+      bool dup = false;
+      for (const auto& existing : next_level.nodes) {
+        if (existing.text == text) {
+          dup = true;
+          break;
+        }
+      }
+      if (dup) continue;
+
+      BeamNode node;
+      node.token_id = tr.token_id;
+      node.parent_idx = tr.parent_idx;
+      node.cum_score = tr.score;
+      node.text = std::move(text);
+      node.kv_computed = false;
+      next_level.nodes.push_back(std::move(node));
+      if (static_cast<int>(next_level.nodes.size()) >= b_width) {
+        break;
+      }
+    }
+
+    if (next_level.nodes.empty()) {
+      return {};
+    }
+    beam_levels_.push_back(std::move(next_level));
+  }
+
+  const auto& final_nodes = beam_levels_[static_cast<size_t>(num_slots - 1)].nodes;
+  const size_t out_count = std::min(static_cast<size_t>(safe_top_k), final_nodes.size());
+  std::vector<BeamCandidateResult> results;
+  results.reserve(out_count);
+  const double inv_len = 1.0 / static_cast<double>(num_slots);
+  for (size_t i = 0; i < out_count; ++i) {
+    results.push_back(BeamCandidateResult{
+        final_nodes[i].text,
+        static_cast<float>(final_nodes[i].cum_score * inv_len)});
+  }
+  return results;
+}
+
 std::vector<float> NeuralReranker::ScoreCandidatesLocked(
     const std::string& preceding_context,
     const std::vector<std::string>& candidates) {
-  // Build prefix = [<bos>] + trailing context chars (leaving room for candidates)
-  std::vector<int32_t> ctx_ids;
-  if (!preceding_context.empty()) {
-    EncodeUtf8ToIds(preceding_context, ctx_ids);
-  }
-  const int max_ctx_chars = std::min(cfg_.context_chars, std::max(0, cfg_.context - 40));
-  std::vector<int32_t> prefix_ids;
-  prefix_ids.reserve(static_cast<size_t>(max_ctx_chars + 1));
-  prefix_ids.push_back(bos_id_);
-  if (!ctx_ids.empty() && max_ctx_chars > 0) {
-    size_t start = ctx_ids.size() > static_cast<size_t>(max_ctx_chars)
-                       ? ctx_ids.size() - static_cast<size_t>(max_ctx_chars)
-                       : 0;
-    prefix_ids.insert(prefix_ids.end(), ctx_ids.begin() + static_cast<ptrdiff_t>(start), ctx_ids.end());
-  }
+  std::vector<int32_t> prefix_ids = BuildPrefixIdsLocked(preceding_context);
   EnsurePrefixCachedLocked(prefix_ids);
   const int prefix_len = static_cast<int>(prefix_ids.size());
 

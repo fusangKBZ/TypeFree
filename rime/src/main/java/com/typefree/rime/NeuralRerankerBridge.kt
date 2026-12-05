@@ -2,6 +2,11 @@ package com.typefree.rime
 
 import java.nio.charset.StandardCharsets
 
+data class NeuralBeamCandidate(
+    val text: String,
+    val meanScore: Float
+)
+
 /**
  * Process-wide Kotlin JNI facade for the zero-dependency C++17 + ARM64 NEON
  * `chinese-ime-lm` safetensors neural sentence reranker compiled inside `librime_jni`.
@@ -55,6 +60,51 @@ object NeuralRerankerBridge {
         }.getOrDefault(FloatArray(0))
     }
 
+    /**
+     * Non-blocking incremental character-level beam search over per-syllable candidate char lists
+     * (e.g. 14-key Xiaohe Shuangpin slots). Reuses prefix & per-level KV-cache across keystrokes.
+     */
+    fun beamDecodeSlots(
+        precedingContext: String,
+        slotCharLists: List<String>,
+        earlyBeam: Int = DEFAULT_EARLY_BEAM,
+        lateBeam: Int = DEFAULT_LATE_BEAM,
+        earlySteps: Int = DEFAULT_EARLY_STEPS,
+        topK: Int = DEFAULT_TOP_K
+    ): List<NeuralBeamCandidate> {
+        if (slotCharLists.isEmpty() || !isNativeAvailable) return emptyList()
+        val ctxBytes = precedingContext.toByteArray(StandardCharsets.UTF_8)
+        val slotBytes = Array(slotCharLists.size) { i ->
+            slotCharLists[i].toByteArray(StandardCharsets.UTF_8)
+        }
+        val rawRows = runCatching {
+            nativeBeamDecodeSlotsUtf8(ctxBytes, slotBytes, earlyBeam, lateBeam, earlySteps, topK)
+        }.getOrNull() ?: return emptyList()
+
+        val out = ArrayList<NeuralBeamCandidate>(rawRows.size)
+        for (rowBytes in rawRows) {
+            val row = String(rowBytes, StandardCharsets.UTF_8)
+            val tab = row.lastIndexOf('\t')
+            if (tab <= 0 || tab + 1 >= row.length) continue
+            val text = row.substring(0, tab)
+            val score = row.substring(tab + 1).toFloatOrNull() ?: continue
+            if (score.isFinite()) {
+                out.add(NeuralBeamCandidate(text = text, meanScore = score))
+            }
+        }
+        return out
+    }
+
+    fun clearBeamCache() {
+        if (!isNativeAvailable) return
+        runCatching { nativeClearBeamCache() }
+    }
+
+    const val DEFAULT_EARLY_BEAM: Int = 16
+    const val DEFAULT_LATE_BEAM: Int = 10
+    const val DEFAULT_EARLY_STEPS: Int = 3
+    const val DEFAULT_TOP_K: Int = 6
+
     private external fun nativeLoadModel(pathUtf8: ByteArray): Boolean
     private external fun nativeUnloadModel()
     private external fun nativeIsLoaded(): Boolean
@@ -62,4 +112,13 @@ object NeuralRerankerBridge {
         contextUtf8: ByteArray,
         candidatesUtf8: Array<ByteArray>
     ): FloatArray
+    private external fun nativeBeamDecodeSlotsUtf8(
+        contextUtf8: ByteArray,
+        slotCharsUtf8: Array<ByteArray>,
+        earlyBeam: Int,
+        lateBeam: Int,
+        earlySteps: Int,
+        topK: Int
+    ): Array<ByteArray>
+    private external fun nativeClearBeamCache()
 }

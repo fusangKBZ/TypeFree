@@ -5,6 +5,7 @@ import android.util.Log
 import com.typefree.ime.bubble.TypeFreeBubbleController
 import com.typefree.ime.data.AppRepository
 import com.typefree.ime.ime.engine.CompactEnglishLexicon
+import com.typefree.ime.ime.engine.Flypy14SlotCharIndex
 import com.typefree.ime.ime.engine.RimeDataManager
 import com.typefree.ime.ime.engine.RimeDeploymentState
 import com.typefree.ime.ime.engine.RimeInputEngine
@@ -75,6 +76,7 @@ class TypeFreeApp : Application() {
                 val sharedEnglish = CompactEnglishLexicon.loadFromContextAssets(this@TypeFreeApp)
                 rimeInputEngine.flypy14MixedMatcher.loadFromContextAssets(this@TypeFreeApp, sharedEnglish)
                 rimeInputEngine.t9MixedMatcher.loadFromContextAssets(this@TypeFreeApp, sharedEnglish)
+                Flypy14SlotCharIndex.shared.loadFromContextAssets(this@TypeFreeApp)
             }
             runCatching {
                 rimeDataManager.syncNeuralRerankerRuntime()

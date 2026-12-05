@@ -54,6 +54,11 @@ struct NeuralModelConfig {
   bool self_normalized = true;
 };
 
+struct BeamCandidateResult {
+  std::string text;
+  float mean_score = -1e6f;
+};
+
 /**
  * Zero-dependency C++17 + ARM64 NEON character-level Transformer reranker for
  * `chinese-ime-lm` safetensors weights (e.g. `rerank-6x256.safetensors` 8.0 MB,
@@ -93,16 +98,72 @@ class NeuralReranker {
       const std::string& preceding_context,
       const std::vector<std::string>& candidates);
 
+  /**
+   * Non-blocking incremental character-level beam search over per-syllable candidate
+   * character sets (e.g. 14-key Xiaohe Shuangpin slots).
+   * Reuses cached prefix & per-level beam KV states across consecutive keystrokes and backspaces.
+   * Returns empty vector when model is unloaded, inputs are invalid, or lock is busy.
+   */
+  std::vector<BeamCandidateResult> BeamDecodeSlotsTryLock(
+      const std::string& preceding_context,
+      const std::vector<std::string>& slot_char_lists,
+      int early_beam = 16,
+      int late_beam = 10,
+      int early_steps = 3,
+      int top_k = 6);
+
+  /**
+   * Blocking variant of [BeamDecodeSlotsTryLock] for offline parity checks and tests.
+   */
+  std::vector<BeamCandidateResult> BeamDecodeSlots(
+      const std::string& preceding_context,
+      const std::vector<std::string>& slot_char_lists,
+      int early_beam = 16,
+      int late_beam = 10,
+      int early_steps = 3,
+      int top_k = 6);
+
+  void ClearBeamCache();
+
  private:
+  struct BeamNode {
+    int32_t token_id = 0;
+    int parent_idx = -1;
+    double cum_score = 0.0;
+    std::string text;
+    bool kv_computed = false;
+    std::vector<float> hidden;  // len = n_embd (ln_f output after feeding token_id)
+    std::vector<float> k_step;  // len = n_layer * n_embd
+    std::vector<float> v_step;  // len = n_layer * n_embd
+  };
+
+  struct BeamLevel {
+    std::string slot_chars;
+    int beam_width = 0;
+    std::vector<BeamNode> nodes;
+  };
+
   void UnloadLocked();
+  std::vector<int32_t> BuildPrefixIdsLocked(const std::string& preceding_context) const;
   std::vector<float> ScoreCandidatesLocked(
       const std::string& preceding_context,
       const std::vector<std::string>& candidates);
+  std::vector<BeamCandidateResult> BeamDecodeSlotsLocked(
+      const std::string& preceding_context,
+      const std::vector<std::string>& slot_char_lists,
+      int early_beam,
+      int late_beam,
+      int early_steps,
+      int top_k);
 
   void EncodeUtf8ToIds(const std::string& text, std::vector<int32_t>& out_ids) const;
   void EnsurePrefixCachedLocked(const std::vector<int32_t>& prefix_ids);
   void StepTokenLocked(int32_t token_id, int pos, float* out_ln_f_hidden);
+  void MaterializeBeamLevelLocked(int level_idx, int prefix_len);
+  void StepBeamNodeLocked(int level_idx, int node_idx, int prefix_len);
   float ScoreTargetTokenLocked(const float* ln_f_hidden, int32_t target_id);
+  float ComputeVocabLogZLocked(const float* ln_f_hidden) const;
+  float RawTokenLogitLocked(const float* ln_f_hidden, int32_t safe_id) const;
   void DequantTokenRow(int32_t token_id, float* out_vec) const;
   void ApplyLinear(const LinearLayer& layer, const float* input, float* output) const;
 
@@ -122,6 +183,7 @@ class NeuralReranker {
   int32_t bos_id_ = 2;
   int32_t unk_id_ = 1;
   std::unordered_map<uint32_t, int32_t> cp_to_id_;
+  std::vector<std::string> id_to_utf8_;
 
   // Model weights (non-owning pointers into mapped_ptr_)
   TensorView tok_w_{};
@@ -141,6 +203,10 @@ class NeuralReranker {
 
   std::vector<int32_t> active_cand_ids_;
   std::vector<std::vector<float>> cand_step_hidden_;
+
+  // Incremental per-syllable beam decoder cache (isolated from candidate rerank suffix cache)
+  std::vector<int32_t> beam_cache_prefix_ids_;
+  std::vector<BeamLevel> beam_levels_;
 
   std::vector<float> scratch_x_;
   std::vector<float> scratch_y_;

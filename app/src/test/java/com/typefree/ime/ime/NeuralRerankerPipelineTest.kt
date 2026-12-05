@@ -2,7 +2,10 @@ package com.typefree.ime.ime
 
 import com.typefree.ime.data.InputScheme
 import com.typefree.ime.ime.engine.CandidateContextReranker
+import com.typefree.ime.ime.engine.EngineResult
+import com.typefree.ime.ime.engine.Flypy14SlotCharIndex
 import com.typefree.ime.ime.engine.KeyInput
+import com.typefree.ime.ime.engine.NeuralBeamDecoder
 import com.typefree.ime.ime.engine.NeuralModelPreset
 import com.typefree.ime.ime.engine.NeuralRerankerPolicy
 import com.typefree.ime.ime.engine.NeuralSentenceScorer
@@ -10,6 +13,7 @@ import com.typefree.ime.ime.engine.RimeDataManager
 import com.typefree.ime.ime.engine.RimeDeploymentState
 import com.typefree.ime.ime.engine.RimeInputEngine
 import com.typefree.ime.ime.flypy.FlypyCandidate
+import com.typefree.rime.NeuralBeamCandidate
 import com.typefree.rime.RimeCandidate
 import com.typefree.rime.RimeContextSnapshot
 import com.typefree.rime.RimeSessionClient
@@ -332,5 +336,164 @@ class NeuralRerankerPipelineTest {
         } finally {
             tempRoot.deleteRecursively()
         }
+    }
+
+    @Test
+    fun flypy14SlotCharIndex_resolvesBundled8105ForNivudeyetdyrleAndLockedSyllables() {
+        val dict8105 = listOf(
+            File("src/main/assets/rime/cn_dicts/8105.dict.yaml"),
+            File("app/src/main/assets/rime/cn_dicts/8105.dict.yaml")
+        ).firstOrNull { it.isFile }
+        assertNotNull("Bundled 8105.dict.yaml must exist", dict8105)
+
+        val index = Flypy14SlotCharIndex()
+        dict8105!!.bufferedReader(Charsets.UTF_8).use { reader ->
+            index.loadFromLines(reader.lineSequence())
+        }
+        assertTrue(index.isLoaded)
+
+        // 14-key "nivudeyetdyrle" -> BU CU DE TE TD TE lE (7 syllables)
+        val slots = index.resolveSlotsForRawCode("BUCUDETETDTElE")
+        assertNotNull(slots)
+        assertEquals(7, slots!!.size)
+        assertTrue(slots[0].contains('你'))
+        assertTrue(slots[1].contains('住'))
+        assertTrue(slots[2].contains('得') && slots[2].contains('的'))
+        assertTrue(slots[3].contains('也'))
+        assertTrue(slots[4].contains('太'))
+        assertTrue(slots[5].contains('远'))
+        assertTrue(slots[6].contains('了'))
+
+        // Locked prefix syllable + ambiguous tail works cleanly
+        val lockedSlots = index.resolveSlotsForRawCode("ni'CUDETETDTElE")
+        assertNotNull(lockedSlots)
+        assertEquals(7, lockedSlots!!.size)
+        assertTrue(lockedSlots[0].contains('你'))
+        assertFalse(lockedSlots[0].contains('不'))
+
+        // Short (<3 syllables), odd-length mid-syllable, or semicolon commands return null
+        assertNull(index.resolveSlotsForRawCode("BUCU"))
+        assertNull(index.resolveSlotsForRawCode("BUCUD"))
+        assertNull(index.resolveSlotsForRawCode(";sd"))
+    }
+
+    @Test
+    fun flypy14BeamFusion_rescuesRimeMissedSentencePreservesRimeIndexAndCommitsDirectly() {
+        // Exact user-reported failure on 14-key "nivudeyetdyrle":
+        // Rime Poet pruned "你住得也太远了" completely and only returned "不住的.../不知的...".
+        val snapshot = RimeContextSnapshot(
+            preedit = "BU CU DE TE TD TE lE",
+            rawInput = "BUCUDETETDTElE",
+            candidates = listOf(
+                RimeCandidate("不住的也太远了", "bu zhu de ye tai yuan le", isSentence = true, isFullCoverage = true),
+                RimeCandidate("不知的也太远了", "bu zhi de ye tai yuan le", isSentence = true, isFullCoverage = true),
+                RimeCandidate("不住的也太原了", "bu zhu de ye tai yuan le", isSentence = true, isFullCoverage = true),
+                RimeCandidate("不知的也太原了", "bu zhi de ye tai yuan le", isSentence = true, isFullCoverage = true),
+                RimeCandidate("不住", "bu zhu", isSentence = false, isFullCoverage = false)
+            )
+        )
+        val fakeClient = FakeRimeClient { snapshot }
+        val index = Flypy14SlotCharIndex()
+        index.loadFromLines(
+            sequenceOf(
+                "---", "name: test", "...",
+                "你\tni\t1422192", "不\tbu\t2985809",
+                "住\tzhu\t2114870", "知\tzhi\t4397165",
+                "的\tde\t76938354", "得\tde\t7186260",
+                "也\tye\t9508702", "太\ttai\t1962845",
+                "远\tyuan\t1319096", "原\tyuan\t1473346",
+                "了\tle\t3481243"
+            )
+        )
+
+        val observedSlotCounts = mutableListOf<Int>()
+        val mockBeamDecoder = NeuralBeamDecoder { _, slotLists ->
+            observedSlotCounts.add(slotLists.size)
+            if (slotLists.size == 7) {
+                listOf(
+                    NeuralBeamCandidate("你住的也太远了", -3.3102f),
+                    NeuralBeamCandidate("你住得也太远了", -3.5215f),
+                    NeuralBeamCandidate("不住的也太远了", -4.1267f)
+                )
+            } else {
+                emptyList()
+            }
+        }
+        val mockScorer = NeuralSentenceScorer { _, sentences ->
+            FloatArray(sentences.size) { i ->
+                when (sentences[i]) {
+                    "不知的也太远了" -> -4.5451f
+                    "不住的也太原了" -> -4.8020f
+                    "不知的也太原了" -> -5.3188f
+                    else -> -6.0f
+                }
+            }
+        }
+
+        val engine = RimeInputEngine(
+            rimeBridge = fakeClient,
+            initialScheme = InputScheme.RIME_DOUBLE_PINYIN_FLYPY_14,
+            neuralSentenceScorer = mockScorer,
+            neuralBeamDecoder = mockBeamDecoder,
+            flypy14SlotCharIndex = index
+        )
+
+        for (ch in "BUCUDETETDTElE") {
+            engine.onKey(KeyInput.CharKey(ch))
+        }
+        assertEquals(listOf(3, 4, 5, 6, 7), observedSlotCounts)
+        val cands = engine.state.value.candidates
+        assertTrue(cands.size >= 5)
+        assertEquals("你住的也太远了", cands[0].text)
+        assertEquals("你住得也太远了", cands[1].text)
+        assertEquals("不住的也太远了", cands[2].text)
+        assertEquals("不知的也太远了", cands[3].text)
+
+        // Selecting rescued synthetic beam candidate commits text cleanly without calling Rime index
+        val res = engine.select(1)
+        assertTrue(res is EngineResult.Commit)
+        assertEquals("你住得也太远了", (res as EngineResult.Commit).text)
+        assertEquals(-1, fakeClient.lastSelectedIndex)
+
+        // Re-type and select Rime-overlapping slot 2 ("不住的也太远了") -> must preserve exact Rime index 0!
+        for (ch in "BUCUDETETDTElE") {
+            engine.onKey(KeyInput.CharKey(ch))
+        }
+        engine.select(2)
+        assertEquals(0, fakeClient.lastSelectedIndex)
+    }
+
+    @Test
+    fun flypy14BeamFusion_neverOverridesExactDictHitOrFixedOrder() {
+        val beamCalled = AtomicBoolean(false)
+        val guardBeam = NeuralBeamDecoder { _, _ ->
+            beamCalled.set(true)
+            listOf(NeuralBeamCandidate("你住得也太远了", -3.0f))
+        }
+        val reranker = CandidateContextReranker()
+
+        // Exact dictionary hit at rank 0 -> beam MUST NOT run
+        val dictOut = reranker.rerank(
+            rimeCandidates = listOf(FlypyCandidate("卡皮巴拉"), FlypyCandidate("卡皮把拉")),
+            rimeCandidateMeta = listOf(
+                RimeCandidate("卡皮巴拉", isSentence = false, isFullCoverage = true),
+                RimeCandidate("卡皮把拉", isSentence = true, isFullCoverage = true)
+            ),
+            beamSlotCharLists = listOf("卡", "皮", "巴", "拉"),
+            neuralBeamDecoder = guardBeam
+        )
+        assertFalse("Beam decoder must never override exact dictionary hits", beamCalled.get())
+        assertEquals("卡皮巴拉", dictOut[0].candidate.text)
+
+        // Fixed candidate order -> beam MUST NOT run
+        val fixedOut = reranker.rerank(
+            rimeCandidates = listOf(FlypyCandidate("不住的也太远了")),
+            rimeCandidateMeta = listOf(RimeCandidate("不住的也太远了", isSentence = true, isFullCoverage = true)),
+            isFixedCandidateOrder = true,
+            beamSlotCharLists = listOf("你", "住", "得", "也", "太", "远", "了"),
+            neuralBeamDecoder = guardBeam
+        )
+        assertFalse("Beam decoder must skip when fixed candidate order is enabled", beamCalled.get())
+        assertEquals("不住的也太远了", fixedOut[0].candidate.text)
     }
 }

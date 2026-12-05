@@ -27,7 +27,9 @@ class RimeInputEngine(
     val flypy14MixedMatcher: Flypy14MixedInputMatcher = Flypy14MixedInputMatcher(),
     val t9MixedMatcher: T9MixedInputMatcher = T9MixedInputMatcher(),
     val contextReranker: CandidateContextReranker = CandidateContextReranker(),
-    var neuralSentenceScorer: NeuralSentenceScorer? = CandidateContextReranker.defaultNeuralScorer()
+    var neuralSentenceScorer: NeuralSentenceScorer? = CandidateContextReranker.defaultNeuralScorer(),
+    var neuralBeamDecoder: NeuralBeamDecoder? = CandidateContextReranker.defaultNeuralBeamDecoder(),
+    var flypy14SlotCharIndex: Flypy14SlotCharIndex = Flypy14SlotCharIndex.shared
 ) : InputEngine {
 
     var inputScheme: InputScheme = initialScheme
@@ -1127,6 +1129,16 @@ class RimeInputEngine(
                 FlypyCandidate(text = rc.text, codeHint = "")
             }
             val (prevPrevWord, prevWord) = resolveContextPrevWords()
+            val beamSlots = if (
+                inCompPrefix.isEmpty() &&
+                t9PendingCommittedPrefix.isEmpty() &&
+                !isFixedCandidateOrder &&
+                neuralBeamDecoder != null
+            ) {
+                flypy14SlotCharIndex.resolveSlotsForRawCode(currentRawCode)
+            } else {
+                null
+            }
             val rerankedFlypy14 = if (inCompPrefix.isEmpty() && t9PendingCommittedPrefix.isEmpty()) {
                 contextReranker.rerank(
                     rimeCandidates = rawRimeCands,
@@ -1135,7 +1147,9 @@ class RimeInputEngine(
                     isFixedCandidateOrder = isFixedCandidateOrder,
                     contextScorer = contextMatchScorer,
                     rimeCandidateMeta = rimeCtx.candidates,
-                    neuralScorer = neuralSentenceScorer
+                    neuralScorer = neuralSentenceScorer,
+                    beamSlotCharLists = beamSlots,
+                    neuralBeamDecoder = neuralBeamDecoder
                 )
             } else {
                 rawRimeCands.mapIndexed { idx, c -> CandidateContextReranker.IndexedCandidate(c, idx) }
