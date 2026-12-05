@@ -27,7 +27,9 @@ data class GrammarPatchConfig(
     val rearPenalty: Int,
     val contextualSuggestions: Boolean = true,
     val maxHomophones: Int,
-    val maxHomographs: Int
+    val maxHomographs: Int,
+    val maxSentences: Int = 4,
+    val sentenceCutoffThreshold: Double = 0.20
 )
 
 /**
@@ -215,17 +217,19 @@ object GrammarModelPolicy {
     }
 
     /**
-     * Returns schema- and corpus-tailored `librime-octagram` parameters.
+     * Returns schema- and corpus-tailored `librime-octagram` + `Poet::MakeSentences` parameters.
      *
-     * - Full Pinyin (`rime_ice`) & 26-key Flypy (`double_pinyin_flypy`):
-     *   exact syllable keys allow deeper 6-char collocations and 8 homophones on flagship models.
      * - 14-key Flypy (`double_pinyin_flypy_14`):
-     *   4x key-pair ambiguity -> tighten exploration width (`max_homophones: 6`) and slightly
-     *   increase weak/rear penalties (`-28 / -20`) to suppress multi-key collision noise while
-     *   keeping latency < 2 ms.
+     *   each dual-key token merges 2–4 pinyin syllables (`ZB=xin/xiao`, `DE=de/duan`, `TA=ta/ya/tong/yong`),
+     *   so `max_homophones` MUST be wider (`9`) than full pinyin (`7`) to avoid cutting off valid
+     *   secondary chars before Viterbi search. Raising `max_sentences` to `6` expands `librime`
+     *   `Poet::MakeSentences` internal `beam_width` from `7` to `18` (`max_sentences * 3`), preventing
+     *   mid-sentence pruning on long 6–12 char sentences and surfacing Top-N sentence candidates.
      * - T9 9-key (`t9`):
-     *   wide 3-4 letter digit lattice -> cap `collocation_max_length: 4` & `max_homophones: 5`,
-     *   apply firmer weak/rear penalties (`-30 / -20`) to filter implausible cross-pinyin phrases.
+     *   even wider 3–4 letter digit lattice -> `max_homophones: 10`, `max_sentences: 6` (beam=18),
+     *   and gentle `weak_collocation_penalty: -22`.
+     * - Full Pinyin (`rime_ice`) & 26-key Flypy (`double_pinyin_flypy`):
+     *   exact syllables -> `collocation_max_length: 5/6`, `max_homophones: 7/8`, `max_sentences: 4` (beam=12).
      */
     fun patchConfigFor(schemaId: String, modelId: String): GrammarPatchConfig {
         val flagship = isFlagshipCorpusModel(modelId)
@@ -233,21 +237,25 @@ object GrammarModelPolicy {
             "double_pinyin_flypy_14" -> GrammarPatchConfig(
                 schemaId = schemaId,
                 modelId = modelId,
-                collocationMaxLength = if (flagship) 5 else 4,
-                weakCollocationPenalty = -28,
-                rearPenalty = -20,
-                maxHomophones = 6,
-                maxHomographs = 6
+                collocationMaxLength = if (flagship) 6 else 5,
+                weakCollocationPenalty = -20,
+                rearPenalty = -18,
+                maxHomophones = 9,
+                maxHomographs = 9,
+                maxSentences = 6,
+                sentenceCutoffThreshold = 0.25
             )
 
             "t9" -> GrammarPatchConfig(
                 schemaId = schemaId,
                 modelId = modelId,
-                collocationMaxLength = 4,
-                weakCollocationPenalty = -30,
-                rearPenalty = -20,
-                maxHomophones = 5,
-                maxHomographs = 5
+                collocationMaxLength = 5,
+                weakCollocationPenalty = -22,
+                rearPenalty = -18,
+                maxHomophones = 10,
+                maxHomographs = 10,
+                maxSentences = 6,
+                sentenceCutoffThreshold = 0.25
             )
 
             else -> GrammarPatchConfig(
@@ -257,7 +265,9 @@ object GrammarModelPolicy {
                 weakCollocationPenalty = -24,
                 rearPenalty = -18,
                 maxHomophones = if (flagship) 8 else 7,
-                maxHomographs = if (flagship) 8 else 7
+                maxHomographs = if (flagship) 8 else 7,
+                maxSentences = 4,
+                sentenceCutoffThreshold = 0.20
             )
         }
     }
@@ -278,6 +288,8 @@ object GrammarModelPolicy {
             appendLine("  translator/contextual_suggestions: ${cfg.contextualSuggestions}")
             appendLine("  translator/max_homophones: ${cfg.maxHomophones}")
             appendLine("  translator/max_homographs: ${cfg.maxHomographs}")
+            appendLine("  translator/max_sentences: ${cfg.maxSentences}")
+            appendLine("  translator/sentence_cutoff_threshold: ${cfg.sentenceCutoffThreshold}")
         }
     }
 

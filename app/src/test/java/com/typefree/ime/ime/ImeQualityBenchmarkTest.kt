@@ -422,4 +422,29 @@ class ImeQualityBenchmarkTest {
             tempRoot.deleteRecursively()
         }
     }
+
+    @Test
+    fun domain5_flypy14AndT9Schemas_enforceWideBeamMultiSentenceRecallGuard() {
+        val flypy14Schema = listOf(
+            File("src/main/assets/rime/double_pinyin_flypy_14.schema.yaml"),
+            File("app/src/main/assets/rime/double_pinyin_flypy_14.schema.yaml")
+        ).firstOrNull { it.isFile }
+        val t9Schema = listOf(
+            File("src/main/assets/rime/t9.schema.yaml"),
+            File("app/src/main/assets/rime/t9.schema.yaml")
+        ).firstOrNull { it.isFile }
+
+        assertTrue("14-key schema asset must exist", flypy14Schema != null)
+        assertTrue("T9 schema asset must exist", t9Schema != null)
+
+        val flypy14Text = flypy14Schema!!.readText(StandardCharsets.UTF_8)
+        val t9Text = t9Schema!!.readText(StandardCharsets.UTF_8)
+
+        assertTrue("14-key schema must enable wide multi-sentence beam (>= 5)", flypy14Text.contains("max_sentences: 6"))
+        assertTrue("14-key schema must keep wide homophones (>= 9)", flypy14Text.contains("max_homophones: 9"))
+        assertTrue("14-key schema must keep relaxed cutoff threshold", flypy14Text.contains("sentence_cutoff_threshold: 0.25"))
+
+        assertTrue("T9 schema must enable wide multi-sentence beam (>= 5)", t9Text.contains("max_sentences: 6"))
+        assertTrue("T9 schema must keep wide homophones (>= 10)", t9Text.contains("max_homophones: 10"))
+    }
 }

@@ -2494,7 +2494,7 @@ class RimeDataManager(
         const val CUSTOM_SCHEMA_META_FILENAME = ".custom_schema_name"
         const val CUSTOM_SCHEMA_ID_FILENAME = ".custom_schema_id"
         const val BUILTIN_ASSETS_VERSION_FILENAME = ".builtin_assets_version"
-        const val BUILTIN_ASSETS_VERSION = "3.9.2-rime-ice-20261204"
+        const val BUILTIN_ASSETS_VERSION = "3.9.3-flypy14-wide-beam"
 
         val OPENCC_ASSET_FILES = listOf(
             "opencc/s2tw.json",
