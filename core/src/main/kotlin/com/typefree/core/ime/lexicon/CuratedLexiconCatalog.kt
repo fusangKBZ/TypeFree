@@ -776,7 +776,7 @@ object CuratedLexiconCatalog {
             id = PACK_ID_IDIOMS,
             displayName = "成语俗语与歇后语",
             subtitle = "精选高频四字成语、俗语谚语与常见歇后语，补齐精简词库长语块",
-            defaultWeight = 1200,
+            defaultWeight = 1000,
             words = IDIOMS_WORDS,
             explicitPinyinOverrides = IDIOMS_PINYIN_OVERRIDES
         ),
@@ -784,7 +784,7 @@ object CuratedLexiconCatalog {
             id = PACK_ID_DAILY_LIFE,
             displayName = "日常生活与职场高频",
             subtitle = "覆盖外卖美食、快递出行、新能源、居家医疗与互联网职场协作热词",
-            defaultWeight = 1200,
+            defaultWeight = 1000,
             words = DAILY_LIFE_WORDS,
             explicitPinyinOverrides = DAILY_LIFE_PINYIN_OVERRIDES
         ),
@@ -792,7 +792,7 @@ object CuratedLexiconCatalog {
             id = PACK_ID_SLANG_TRENDS,
             displayName = "当代流行语与社交热词",
             subtitle = "精选现代口语、情绪表达、社交梗与 AI 大模型高频词汇，零隐私纯中文",
-            defaultWeight = 1200,
+            defaultWeight = 650,
             words = SLANG_TRENDS_WORDS,
             explicitPinyinOverrides = SLANG_TRENDS_PINYIN_OVERRIDES
         ),
@@ -800,7 +800,7 @@ object CuratedLexiconCatalog {
             id = PACK_ID_INTERNET_MEMES,
             displayName = "社区热梗与弹幕黑话",
             subtitle = "覆盖小红书/B站/抖音/贴吧/虎扑/酷安等最新网络热梗、弹幕黑话与谷子经济词汇",
-            defaultWeight = 1200,
+            defaultWeight = 650,
             words = INTERNET_MEMES_WORDS,
             explicitPinyinOverrides = INTERNET_MEMES_PINYIN_OVERRIDES
         ),
@@ -808,7 +808,7 @@ object CuratedLexiconCatalog {
             id = PACK_ID_SPORTS,
             displayName = "体育赛事与球星球队",
             subtitle = "覆盖足球五大联赛/欧冠、NBA/CBA、乒羽网、F1 与奥运高频术语及热门球队球星",
-            defaultWeight = 1200,
+            defaultWeight = 650,
             words = SPORTS_WORDS,
             explicitPinyinOverrides = SPORTS_PINYIN_OVERRIDES
         ),
@@ -816,7 +816,7 @@ object CuratedLexiconCatalog {
             id = PACK_ID_TECH_INTERNET,
             displayName = "科技数码与互联网",
             subtitle = "涵盖手机芯片影像、新能源智驾、软硬件开发、云架构与互联网产品运营热词",
-            defaultWeight = 1200,
+            defaultWeight = 650,
             words = TECH_INTERNET_WORDS,
             explicitPinyinOverrides = TECH_INTERNET_PINYIN_OVERRIDES
         ),
@@ -824,7 +824,7 @@ object CuratedLexiconCatalog {
             id = PACK_ID_ENTERTAINMENT,
             displayName = "影视综艺与娱乐圈",
             subtitle = "覆盖院线档期、热播剧集综艺、演唱会音乐节与文娱社交高频词汇",
-            defaultWeight = 1200,
+            defaultWeight = 650,
             words = ENTERTAINMENT_WORDS,
             explicitPinyinOverrides = ENTERTAINMENT_PINYIN_OVERRIDES
         ),
@@ -832,7 +832,7 @@ object CuratedLexiconCatalog {
             id = PACK_ID_GAMING,
             displayName = "热门游戏与电竞",
             subtitle = "覆盖王者/英雄联盟、原神/黑神话、吃鸡单机与电竞赛事高频术语黑话",
-            defaultWeight = 1200,
+            defaultWeight = 650,
             words = GAMING_WORDS,
             explicitPinyinOverrides = GAMING_PINYIN_OVERRIDES
         )

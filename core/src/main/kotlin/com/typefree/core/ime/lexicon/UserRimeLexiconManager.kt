@@ -9,6 +9,7 @@ import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
+import kotlin.math.ln
 
 enum class UserLexiconSource(val code: String, val label: String) {
     GBOARD("gboard", "Gboard 词典"),
@@ -32,6 +33,38 @@ enum class UserLexiconSource(val code: String, val label: String) {
                 ExternalLexiconFormat.PLAIN_TEXT -> PLAIN_TEXT
             }
         }
+    }
+}
+
+/**
+ * Streaming sanitation and anti-pollution policy for external Rime `.dict.yaml` lexicons
+ * (e.g. Moegirlpedia, Rime Frost cell dicts, ZhWiktionary, 55 MB ZhWikipedia):
+ * - Drops overlong obscure encyclopedia titles (`> maxWordLength` Hanzi) to speed up Rime deploy
+ *   and keep candidate strips clean.
+ * - Normalizes missing/zero/inflated weights into a gentle ceiling `[minWeight, maxWeight]` so
+ *   external packs never override core everyday `base.dict.yaml` words.
+ */
+data class RimeDictSanitizePolicy(
+    val minWordLength: Int = 2,
+    val maxWordLength: Int = 8,
+    val defaultWeightWhenMissing: Int = 80,
+    val minWeight: Int = 40,
+    val maxWeight: Int = 400
+) {
+    fun normalizeExternalWeight(rawWeightToken: String?): Int {
+        val clean = rawWeightToken?.trim().orEmpty()
+        if (clean.isEmpty()) return defaultWeightWhenMissing
+        val parsed = clean.toLongOrNull() ?: return defaultWeightWhenMissing
+        if (parsed <= 0L) return minWeight
+        if (parsed <= maxWeight.toLong()) return parsed.toInt()
+        // Smooth logarithmic compression above maxWeight into [260, maxWeight]
+        val extra = parsed - maxWeight.toLong()
+        val compressed = (260 + (ln((extra + 1L).toDouble()) * 14.0).toInt()).coerceIn(260, maxWeight)
+        return compressed
+    }
+
+    companion object {
+        val DEFAULT = RimeDictSanitizePolicy()
     }
 }
 
@@ -171,9 +204,10 @@ class UserRimeLexiconManager(
     }
 
     /**
-     * Streams a pre-annotated Rime `.dict.yaml` (such as `zhwiktionary` or 55 MB `zhwiki`)
-     * directly to disk while rewriting its YAML `name:` header to `user_<id>`, keeping Java
-     * heap usage constant and OOM-safe even for 50+ MB encyclopedia dictionaries.
+     * Streams a pre-annotated Rime `.dict.yaml` (such as `moegirl`, `zhwiktionary`, or 55 MB
+     * `zhwiki`) directly to disk while rewriting its YAML `name:` header to `user_<id>` and
+     * applying [sanitizePolicy] (length cap, pinyin validation, and weight normalization/ceiling),
+     * keeping Java heap usage constant and OOM-safe even for 50+ MB encyclopedia dictionaries.
      */
     fun saveStreamingRimeDictYaml(
         fixedId: String,
@@ -181,7 +215,8 @@ class UserRimeLexiconManager(
         source: UserLexiconSource,
         inputStream: InputStream,
         enabled: Boolean = true,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        sanitizePolicy: RimeDictSanitizePolicy = RimeDictSanitizePolicy.DEFAULT
     ): UserLexiconDescriptor {
         val id = sanitizeId(fixedId)
         require(id.isNotEmpty()) { "无效词库 ID: $fixedId" }
@@ -226,13 +261,40 @@ class UserRimeLexiconManager(
                             line = reader.readLine()
                             continue
                         }
-                        if ('\t' in line) {
-                            val firstTab = line.indexOf('\t')
+                        val firstTab = line.indexOf('\t')
+                        if (firstTab > 0 && firstTab < line.lastIndex) {
                             val word = line.substring(0, firstTab).trim()
-                            if (word.isNotEmpty() && LocalHanziPinyinConverter.isPureHanzi(word)) {
-                                writer.write(line)
-                                writer.write('\n'.code)
-                                wordCount++
+                            val wordLen = word.length
+                            if (
+                                wordLen in sanitizePolicy.minWordLength..sanitizePolicy.maxWordLength &&
+                                LocalHanziPinyinConverter.isPureHanzi(word) &&
+                                word !in NOISE_FRAGMENT_BLOCKLIST
+                            ) {
+                                val secondTab = line.indexOf('\t', firstTab + 1)
+                                val rawPinyin = if (secondTab > firstTab) {
+                                    line.substring(firstTab + 1, secondTab).trim()
+                                } else {
+                                    line.substring(firstTab + 1).trim()
+                                }
+                                val normalizedPinyin = LocalHanziPinyinConverter.normalizePinyinSequence(
+                                    rawPinyin,
+                                    expectedWord = word
+                                )
+                                if (normalizedPinyin != null) {
+                                    val rawWeight = if (secondTab > firstTab) {
+                                        line.substring(secondTab + 1).substringBefore('\t').trim()
+                                    } else {
+                                        null
+                                    }
+                                    val safeWeight = sanitizePolicy.normalizeExternalWeight(rawWeight)
+                                    writer.write(word)
+                                    writer.write('\t'.code)
+                                    writer.write(normalizedPinyin)
+                                    writer.write('\t'.code)
+                                    writer.write(safeWeight.toString())
+                                    writer.write('\n'.code)
+                                    wordCount++
+                                }
                             }
                         }
                         line = reader.readLine()
@@ -506,6 +568,14 @@ class UserRimeLexiconManager(
         const val DICT_YAML_SUFFIX = ".dict.yaml"
         const val CONTACTS_LEXICON_ID = "contacts"
         const val MANIFEST_FILENAME = ".user_lexicons.tsv"
+
+        /**
+         * Curated high-collision noise fragments from large encyclopedia/corpus dumps that
+         * pollute everyday two-char Pinyin candidates when left unguarded.
+         */
+        private val NOISE_FRAGMENT_BLOCKLIST: Set<String> = setOf(
+            "七只", "七里", "史馆", "夹人", "必是", "生得", "输到", "正出", "现局", "真响", "革出"
+        )
 
         fun importPathFor(id: String): String = "cn_dicts/$USER_DICT_PREFIX$id"
         fun filePathFor(id: String): String = "cn_dicts/$USER_DICT_PREFIX$id$DICT_YAML_SUFFIX"

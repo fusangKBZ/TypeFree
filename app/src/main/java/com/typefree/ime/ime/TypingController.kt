@@ -20,6 +20,8 @@ import com.typefree.ime.data.SnippetMatcher
 import com.typefree.ime.data.stats.SchemeStatsKeys
 import com.typefree.ime.data.stats.TokenFeatureKeys
 import com.typefree.ime.i18n.AppStrings
+import com.typefree.ime.ime.engine.CandidateContextReranker
+import com.typefree.ime.ime.engine.ContextMatchScorer
 import com.typefree.ime.ime.engine.EngineResult
 import com.typefree.ime.ime.engine.InputEngine
 import com.typefree.ime.ime.engine.KeyInput
@@ -92,8 +94,29 @@ class TypingController(
     predictionIdleDismissMs: Long = PredictionCoordinator.IDLE_DISMISS_MS,
     private val settingsOverride: (() -> AppSettings)? = null
 ) {
+    private val contextMatchScorer: ContextMatchScorer by lazy {
+        CandidateContextReranker.defaultScorer(
+            predictionStore = predictionStore,
+            staticPredictor = staticPredictor
+        )
+    }
+
+    private fun bindContextReranking(engine: RimeInputEngine) {
+        engine.contextMatchScorer = contextMatchScorer
+        engine.contextPrevWordsProvider = {
+            predictionCoordinator.secondLastCommittedWord to predictionCoordinator.lastCommittedWord
+        }
+    }
+
+    fun onAppContextChanged(packageName: String) {
+        (rimeInputEngine as? RimeInputEngine)
+            ?.contextReranker
+            ?.domainHeatTracker
+            ?.onAppContextChanged(packageName)
+    }
+
     private val fallbackRimeEngine: RimeInputEngine by lazy {
-        defaultRimeEngine ?: RimeInputEngine()
+        (defaultRimeEngine ?: RimeInputEngine()).also(::bindContextReranking)
     }
     var isIncognitoMode: Boolean = false
         private set
@@ -102,6 +125,7 @@ class TypingController(
         set(value) {
             field = value
             value?.setIncognitoMode(isIncognitoMode)
+            (value as? RimeInputEngine)?.let(::bindContextReranking)
         }
 
     var isRimeReady: Boolean = false

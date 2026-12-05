@@ -259,6 +259,7 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         currentEditorFieldId = info?.fieldId ?: 0
+        info?.packageName?.let { typingController.onAppContextChanged(it) }
         repository.setImeWindowVisible(true)
         val latestHeightLevel = repository.settings.value.keyboardHeightLevel
         val latestHeightMode = repository.settings.value.keyboardHeightMode

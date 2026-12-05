@@ -1,6 +1,7 @@
 package com.typefree.core.ime
 
 import com.typefree.core.ime.lexicon.CuratedLexiconCatalog
+import com.typefree.core.ime.lexicon.DomainHeatTracker
 import com.typefree.core.ime.lexicon.ExternalLexiconParser
 import com.typefree.core.ime.lexicon.LocalHanziPinyinConverter
 import com.typefree.core.ime.lexicon.RemoteLexiconCatalog
@@ -156,5 +157,18 @@ class CuratedLexiconCatalogTest {
         assertTrue(wMid in 600..900)
         assertTrue(wHigh in 1200..1500)
         assertTrue(wLow < wMid && wMid < wHigh)
+
+        // Curated vertical packs use gentle base weight (650) so cold-start everyday words stay clean,
+        // while general idiom & daily packs stay at 1000.
+        assertEquals(1000, CuratedLexiconCatalog.findPack(CuratedLexiconCatalog.PACK_ID_IDIOMS)?.defaultWeight)
+        assertEquals(1000, CuratedLexiconCatalog.findPack(CuratedLexiconCatalog.PACK_ID_DAILY_LIFE)?.defaultWeight)
+        assertEquals(650, CuratedLexiconCatalog.findPack(CuratedLexiconCatalog.PACK_ID_INTERNET_MEMES)?.defaultWeight)
+        assertEquals(650, CuratedLexiconCatalog.findPack(CuratedLexiconCatalog.PACK_ID_GAMING)?.defaultWeight)
+
+        // DomainHeatTracker smoke verification in :core
+        val tracker = DomainHeatTracker()
+        assertEquals(0, tracker.scoreBoostFor("弹幕护体"))
+        tracker.recordCommittedWord("水灵灵地")
+        assertTrue(tracker.scoreBoostFor("弹幕护体") > 0)
     }
 }
