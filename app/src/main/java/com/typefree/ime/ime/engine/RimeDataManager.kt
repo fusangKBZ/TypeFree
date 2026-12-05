@@ -1692,14 +1692,25 @@ class RimeDataManager(
         val cleanId = activeModelId?.trim()?.takeIf {
             it.isNotEmpty() && GrammarModelPolicy.hasValidGramHeader(File(sharedDir, "$it.gram"))
         }
+        var changed = false
         for (schema in GrammarModelPolicy.TARGET_SCHEMAS) {
             val customFile = File(sharedDir, "$schema.custom.yaml")
             if (cleanId == null) {
-                if (customFile.exists()) runCatching { customFile.delete() }
+                if (customFile.exists()) {
+                    runCatching { customFile.delete() }
+                    changed = true
+                }
             } else {
                 val patchYaml = GrammarModelPolicy.buildPatchYaml(schemaId = schema, modelId = cleanId)
-                customFile.writeText(patchYaml, Charsets.UTF_8)
+                val existing = if (customFile.exists()) runCatching { customFile.readText(Charsets.UTF_8) }.getOrNull() else null
+                if (existing != patchYaml) {
+                    customFile.writeText(patchYaml, Charsets.UTF_8)
+                    changed = true
+                }
             }
+        }
+        if (changed) {
+            clearSchemaYamlBuildCache()
         }
     }
 
@@ -2910,7 +2921,7 @@ class RimeDataManager(
         const val CUSTOM_SCHEMA_META_FILENAME = ".custom_schema_name"
         const val CUSTOM_SCHEMA_ID_FILENAME = ".custom_schema_id"
         const val BUILTIN_ASSETS_VERSION_FILENAME = ".builtin_assets_version"
-        const val BUILTIN_ASSETS_VERSION = "3.9.4-neural-reranker"
+        const val BUILTIN_ASSETS_VERSION = "3.9.5-low-latency-14key"
 
         val OPENCC_ASSET_FILES = listOf(
             "opencc/s2tw.json",

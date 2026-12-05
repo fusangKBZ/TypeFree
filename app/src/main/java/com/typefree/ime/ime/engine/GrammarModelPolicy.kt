@@ -240,10 +240,10 @@ object GrammarModelPolicy {
                 collocationMaxLength = if (flagship) 6 else 5,
                 weakCollocationPenalty = -20,
                 rearPenalty = -18,
-                maxHomophones = 16,
-                maxHomographs = 16,
-                maxSentences = 6,
-                sentenceCutoffThreshold = 0.28
+                maxHomophones = 8,
+                maxHomographs = 8,
+                maxSentences = 3,
+                sentenceCutoffThreshold = 0.24
             )
 
             "t9" -> GrammarPatchConfig(
@@ -252,10 +252,10 @@ object GrammarModelPolicy {
                 collocationMaxLength = 5,
                 weakCollocationPenalty = -22,
                 rearPenalty = -18,
-                maxHomophones = 14,
-                maxHomographs = 14,
-                maxSentences = 6,
-                sentenceCutoffThreshold = 0.28
+                maxHomophones = 10,
+                maxHomographs = 10,
+                maxSentences = 4,
+                sentenceCutoffThreshold = 0.24
             )
 
             else -> GrammarPatchConfig(

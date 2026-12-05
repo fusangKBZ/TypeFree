@@ -1,6 +1,10 @@
 package com.typefree.ime.ime
 
+import com.typefree.ime.data.AppRepository
+import com.typefree.ime.data.InMemoryKeyValueStore
 import com.typefree.ime.data.InputScheme
+import com.typefree.ime.data.SecretCipher
+import com.typefree.ime.data.SecretVault
 import com.typefree.ime.ime.engine.CandidateContextReranker
 import com.typefree.ime.ime.engine.EngineResult
 import com.typefree.ime.ime.engine.Flypy14SlotCharIndex
@@ -603,5 +607,53 @@ class NeuralRerankerPipelineTest {
             assertEquals("/", (res as EngineResult.Commit).text)
             assertFalse("Idle '/' must not enter snippet composing mode", engine.isComposing)
         }
+    }
+
+    @Test
+    fun updateSettings_skipsSecretVaultEncryptionWhenOnlyNonSecretUiFieldsChange() {
+        val encryptCalls = AtomicInteger(0)
+        val countingCipher = object : SecretCipher {
+            override fun encrypt(plainText: String): String {
+                encryptCalls.incrementAndGet()
+                return "enc:$plainText"
+            }
+
+            override fun decrypt(cipherText: String): String = cipherText.removePrefix("enc:")
+        }
+        val vault = SecretVault(store = InMemoryKeyValueStore(), cipher = countingCipher)
+        val repo = AppRepository(
+            appContext = null,
+            publicStore = InMemoryKeyValueStore(),
+            secretVault = vault
+        )
+
+        // Seed an API key -> triggers secret vault encryption once
+        repo.updateSettings { it.copy(llmConfig = it.llmConfig.copy(apiKey = "sk-test-12345")) }
+        val afterSecretSave = encryptCalls.get()
+        assertTrue("Secret update must encrypt API key", afterSecretSave >= 1)
+
+        // Toggling CN/EN (`lastQwertyIsChinese`) -> MUST NOT trigger any Keystore cipher encryption!
+        repo.updateSettings { it.copy(lastQwertyIsChinese = !it.lastQwertyIsChinese) }
+        repo.updateSettings { it.copy(lastQwertyIsChinese = !it.lastQwertyIsChinese) }
+        assertEquals(
+            "Non-secret UI toggles must skip Keystore encryption completely",
+            afterSecretSave,
+            encryptCalls.get()
+        )
+    }
+
+    @Test
+    fun rimeInputEngine_usesLowLatencyInitialPageSizeAndExpandsOnDemand() {
+        val fakeClient = FakeRimeClient()
+        val engine = RimeInputEngine(
+            rimeBridge = fakeClient,
+            initialScheme = InputScheme.RIME_DOUBLE_PINYIN_FLYPY_14
+        )
+        assertEquals(10, RimeInputEngine.DEFAULT_PAGE_SIZE)
+        engine.clear()
+        assertEquals(10, fakeClient.pageSize)
+
+        engine.requestMoreCandidates(24)
+        assertEquals(24, fakeClient.pageSize)
     }
 }

@@ -1430,7 +1430,7 @@ class RimeInputEngine(
     }
 
     companion object {
-        const val DEFAULT_PAGE_SIZE = 24
+        const val DEFAULT_PAGE_SIZE = 10
         const val MAX_RIME_INPUT_LENGTH = 64
         const val NEURAL_SPACE_SYNC_TIMEOUT_MS = 45L
 

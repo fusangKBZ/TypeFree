@@ -191,34 +191,58 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
         }
         serviceScope.launch {
             var lastFlypySetting: Boolean? = null
-            var lastScheme = initialSettings.inputScheme
+            var lastScheme: InputScheme? = null
+            var lastFixedOrder: Boolean? = null
+            var lastIncognito: Boolean? = null
+            var lastHeightLevel: Int? = null
+            var lastHeightMode: com.typefree.ime.data.KeyboardHeightMode? = null
+            var lastLiftLevel: Int? = null
             repository.settings.collect { currentSettings ->
-                val schemeChanged = lastScheme != currentSettings.inputScheme
-                TypeFreeApp.instance.rimeInputEngine.setInputScheme(currentSettings.inputScheme)
-                typingController.updateSnippets(currentSettings.snippets)
-                typingController.setFixedCandidateOrder(currentSettings.fixedCandidateOrder)
-                if (schemeChanged) {
+                val isFirstEmission = lastScheme == null
+                val schemeChanged = lastScheme != null && lastScheme != currentSettings.inputScheme
+                if (isFirstEmission || schemeChanged) {
+                    TypeFreeApp.instance.rimeInputEngine.setInputScheme(currentSettings.inputScheme)
                     lastScheme = currentSettings.inputScheme
-                    typingController.resetComposing()
+                    if (schemeChanged) {
+                        typingController.resetComposing()
+                    }
+                }
+                if (isFirstEmission || lastFixedOrder != currentSettings.fixedCandidateOrder) {
+                    lastFixedOrder = currentSettings.fixedCandidateOrder
+                    typingController.setFixedCandidateOrder(currentSettings.fixedCandidateOrder)
                 }
                 val nextIncognito = ImeLogic.isIncognitoImeOptions(
                     imeOptions = _imeState.value.currentImeOptions,
                     inputType = _imeState.value.currentInputType,
                     manualIncognitoMode = currentSettings.manualIncognitoMode
                 )
-                typingController.setIncognitoMode(nextIncognito)
-                _imeState.update {
-                    it.copy(
-                        activeInputScheme = currentSettings.inputScheme,
-                        codetableEnhancerActive = false,
-                        singleCharModeEnabled = false,
-                        pinnedWordsForCurrentCode = emptySet(),
-                        isRimeDeploying = currentSettings.inputScheme.usesRime && !typingController.isRimeReady,
-                        activeHeightLevel = currentSettings.keyboardHeightLevel,
-                        activeHeightMode = currentSettings.keyboardHeightMode,
-                        activeLiftLevel = currentSettings.keyboardLiftLevel,
-                        isIncognitoMode = nextIncognito
-                    )
+                if (isFirstEmission || lastIncognito != nextIncognito) {
+                    lastIncognito = nextIncognito
+                    typingController.setIncognitoMode(nextIncognito)
+                }
+                val uiLayoutChanged = isFirstEmission ||
+                    schemeChanged ||
+                    lastHeightLevel != currentSettings.keyboardHeightLevel ||
+                    lastHeightMode != currentSettings.keyboardHeightMode ||
+                    lastLiftLevel != currentSettings.keyboardLiftLevel ||
+                    _imeState.value.isIncognitoMode != nextIncognito
+                if (uiLayoutChanged) {
+                    lastHeightLevel = currentSettings.keyboardHeightLevel
+                    lastHeightMode = currentSettings.keyboardHeightMode
+                    lastLiftLevel = currentSettings.keyboardLiftLevel
+                    _imeState.update {
+                        it.copy(
+                            activeInputScheme = currentSettings.inputScheme,
+                            codetableEnhancerActive = false,
+                            singleCharModeEnabled = false,
+                            pinnedWordsForCurrentCode = emptySet(),
+                            isRimeDeploying = currentSettings.inputScheme.usesRime && !typingController.isRimeReady,
+                            activeHeightLevel = currentSettings.keyboardHeightLevel,
+                            activeHeightMode = currentSettings.keyboardHeightMode,
+                            activeLiftLevel = currentSettings.keyboardLiftLevel,
+                            isIncognitoMode = nextIncognito
+                        )
+                    }
                 }
                 val prevSetting = lastFlypySetting
                 lastFlypySetting = currentSettings.flypyEnabled

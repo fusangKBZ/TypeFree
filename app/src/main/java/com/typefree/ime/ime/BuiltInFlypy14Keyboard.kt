@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +30,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -48,6 +50,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
@@ -162,10 +165,8 @@ fun BuiltInFlypy14Keyboard(
     var currentLayer by remember { mutableStateOf(Flypy14Layer.MAIN) }
     var isMoreSymbols by remember { mutableStateOf(false) }
 
-    var rootPosInWindow by remember { mutableStateOf(Offset.Zero) }
-    var rootSizePx by remember { mutableStateOf(IntSize.Zero) }
-    var previewSeq by remember { mutableLongStateOf(0L) }
-    var activeKeyPreview by remember { mutableStateOf<Flypy14PopupPreview?>(null) }
+    val rootLayout = remember { Flypy14RootLayoutRef() }
+    val previewState = remember { mutableStateOf<Flypy14PopupPreview?>(null) }
 
     val hasActiveComposing = flypyComposingCode.isNotEmpty()
     val isInSubLayer = currentLayer != Flypy14Layer.MAIN
@@ -173,9 +174,10 @@ fun BuiltInFlypy14Keyboard(
     LaunchedEffect(inputSessionToken) {
         currentLayer = Flypy14Layer.MAIN
         isMoreSymbols = false
-        activeKeyPreview = null
+        previewState.value = null
     }
 
+    val currentShowPopup by rememberUpdatedState(showKeyPopupPreview)
     fun showPreviewForKey(
         primaryLabel: String,
         hintLabel: String?,
@@ -183,11 +185,11 @@ fun BuiltInFlypy14Keyboard(
         keyPosInWindow: Offset,
         keySize: IntSize
     ): Long {
-        if (!showKeyPopupPreview && !isHighlighted) return 0L
-        val token = ++previewSeq
-        val centerXInRoot = (keyPosInWindow.x - rootPosInWindow.x) + keySize.width / 2f
-        val keyTopInRoot = keyPosInWindow.y - rootPosInWindow.y
-        activeKeyPreview = Flypy14PopupPreview(
+        if (!currentShowPopup && !isHighlighted) return 0L
+        val token = ++rootLayout.previewSeq
+        val centerXInRoot = (keyPosInWindow.x - rootLayout.posInWindow.x) + keySize.width / 2f
+        val keyTopInRoot = keyPosInWindow.y - rootLayout.posInWindow.y
+        previewState.value = Flypy14PopupPreview(
             token = token,
             primaryLabel = primaryLabel,
             hintLabel = hintLabel,
@@ -199,8 +201,8 @@ fun BuiltInFlypy14Keyboard(
     }
 
     fun clearPreviewToken(token: Long) {
-        if (activeKeyPreview?.token == token) {
-            activeKeyPreview = null
+        if (previewState.value?.token == token) {
+            previewState.value = null
         }
     }
 
@@ -208,8 +210,8 @@ fun BuiltInFlypy14Keyboard(
         modifier = modifier
             .fillMaxSize()
             .onGloballyPositioned { coords ->
-                rootPosInWindow = coords.positionInWindow()
-                rootSizePx = coords.size
+                rootLayout.posInWindow = coords.positionInWindow()
+                rootLayout.sizePx = coords.size
             }
             .padding(horizontal = 3.dp)
     ) {
@@ -517,20 +519,39 @@ fun BuiltInFlypy14Keyboard(
                         }
                     )
 
-                    // 6. [中/英] (1.39f, grey)
-                    val langInteraction = remember { MutableInteractionSource() }
-                    val langPressed by langInteraction.collectIsPressedAsState()
+                    // 6. [中/英] (1.39f, grey): low-latency pointerInput (instant tap toggle, 420ms long-press IME picker)
+                    var langPressed by remember { mutableStateOf(false) }
+                    val currentOnToggleLang by rememberUpdatedState(onToggleFlypyLanguageMode)
+                    val currentOnSwitchIme by rememberUpdatedState(onSwitchSystemIme)
                     val effectiveChinese = isFlypyChineseMode && !isInSubLayer
                     Box(
                         modifier = Modifier
                             .weight(1.39f)
                             .fillMaxHeight()
-                            .combinedClickable(
-                                interactionSource = langInteraction,
-                                indication = null,
-                                onClick = onToggleFlypyLanguageMode,
-                                onLongClick = onSwitchSystemIme
-                            )
+                            .pointerInput(Unit) {
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    down.consume()
+                                    langPressed = true
+                                    var longTriggered = false
+                                    try {
+                                        val up = withTimeout(420L) {
+                                            waitForUpOrCancellation()
+                                        }
+                                        if (up != null) {
+                                            up.consume()
+                                            currentOnToggleLang()
+                                        }
+                                    } catch (_: PointerEventTimeoutCancellationException) {
+                                        longTriggered = true
+                                        currentOnSwitchIme()
+                                        waitForUpOrCancellation()
+                                    } finally {
+                                        langPressed = false
+                                    }
+                                    if (longTriggered) Unit
+                                }
+                            }
                             .padding(horizontal = FLYPY14_CELL_HPAD, vertical = FLYPY14_CELL_VPAD)
                     ) {
                         Flypy14KeycapSurface(
@@ -620,13 +641,33 @@ fun BuiltInFlypy14Keyboard(
             )
         }
 
-        val preview = activeKeyPreview
-        if (preview != null && (showKeyPopupPreview || preview.isHighlighted) && rootSizePx.width > 0) {
-            Flypy14KeyMagnifierBubble(
-                preview = preview,
-                rootWidthPx = rootSizePx.width
-            )
-        }
+        Flypy14PopupOverlayHost(
+            previewState = previewState,
+            showKeyPopupPreview = showKeyPopupPreview,
+            rootWidthPxProvider = { rootLayout.sizePx.width }
+        )
+    }
+}
+
+private class Flypy14RootLayoutRef {
+    var posInWindow: Offset = Offset.Zero
+    var sizePx: IntSize = IntSize.Zero
+    var previewSeq: Long = 0L
+}
+
+@Composable
+private fun BoxScope.Flypy14PopupOverlayHost(
+    previewState: State<Flypy14PopupPreview?>,
+    showKeyPopupPreview: Boolean,
+    rootWidthPxProvider: () -> Int
+) {
+    val preview = previewState.value
+    val widthPx = rootWidthPxProvider()
+    if (preview != null && (showKeyPopupPreview || preview.isHighlighted) && widthPx > 0) {
+        Flypy14KeyMagnifierBubble(
+            preview = preview,
+            rootWidthPx = widthPx
+        )
     }
 }
 

@@ -440,11 +440,11 @@ class ImeQualityBenchmarkTest {
         val flypy14Text = flypy14Schema!!.readText(StandardCharsets.UTF_8)
         val t9Text = t9Schema!!.readText(StandardCharsets.UTF_8)
 
-        assertTrue("14-key schema must enable wide multi-sentence beam (>= 5)", flypy14Text.contains("max_sentences: 6"))
-        assertTrue("14-key schema must keep wide homophones (>= 16)", flypy14Text.contains("max_homophones: 16"))
-        assertTrue("14-key schema must keep relaxed cutoff threshold", flypy14Text.contains("sentence_cutoff_threshold: 0.28"))
+        assertTrue("14-key schema must keep low-latency Poet beam (3 -> beam=9)", flypy14Text.contains("max_sentences: 3"))
+        assertTrue("14-key schema must keep low-latency homophones (8)", flypy14Text.contains("max_homophones: 8"))
+        assertTrue("14-key schema must keep calibrated cutoff threshold", flypy14Text.contains("sentence_cutoff_threshold: 0.24"))
 
-        assertTrue("T9 schema must enable wide multi-sentence beam (>= 5)", t9Text.contains("max_sentences: 6"))
-        assertTrue("T9 schema must keep wide homophones (>= 14)", t9Text.contains("max_homophones: 14"))
+        assertTrue("T9 schema must keep balanced low-latency beam (4 -> beam=12)", t9Text.contains("max_sentences: 4"))
+        assertTrue("T9 schema must keep balanced homophones (10)", t9Text.contains("max_homophones: 10"))
     }
 }

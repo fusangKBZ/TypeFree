@@ -887,13 +887,25 @@ class AppRepository(
         }
     }
 
+    private fun hasSecretFieldsChanged(prev: AppSettings, updated: AppSettings): Boolean {
+        return prev.sttConfig.apiKey != updated.sttConfig.apiKey ||
+            prev.llmConfig.apiKey != updated.llmConfig.apiKey ||
+            prev.multimodalConfig.apiKey != updated.multimodalConfig.apiKey ||
+            prev.jevLlmConfig.apiKey != updated.jevLlmConfig.apiKey ||
+            prev.providerVault != updated.providerVault
+    }
+
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
-        val prevRetention = _settings.value.historyRetention
-        val updated = transform(_settings.value)
+        val prev = _settings.value
+        val prevRetention = prev.historyRetention
+        val updated = transform(prev)
+        if (updated == prev) return
         _settings.value = updated
         dailyStatsStore.isStatsEnabled = updated.inputStatsEnabled
         dailyStatsStore.isIncognitoMode = updated.manualIncognitoMode
-        secretVault.saveSecretsFromSettings(updated)
+        if (hasSecretFieldsChanged(prev, updated)) {
+            secretVault.saveSecretsFromSettings(updated)
+        }
         val sanitized = secretVault.stripSecretsForPublicPersistence(updated)
         publicStore.putString(KEY_SETTINGS, gson.toJson(sanitized))
 

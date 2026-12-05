@@ -105,20 +105,21 @@ class GrammarModelPipelineTest {
         assertEquals(7, fullCompact.maxHomophones)
         assertEquals(fullCompact.collocationMaxLength, flypy26Compact.collocationMaxLength)
 
-        // 14-key multi-pinyin dual-key slots need WIDER homophones (16) & multi-sentence beam (6 -> beam=18)
+        // 14-key keeps fast Poet width (8 homophones, 3 sentences -> beam=9) on main thread
+        // because long-sentence recall is handled off-thread by the C++ NEON neural beam decoder
         assertEquals(5, flypy14Compact.collocationMaxLength)
-        assertEquals(16, flypy14Compact.maxHomophones)
+        assertEquals(8, flypy14Compact.maxHomophones)
         assertEquals(-20, flypy14Compact.weakCollocationPenalty)
         assertEquals(-18, flypy14Compact.rearPenalty)
-        assertEquals(6, flypy14Compact.maxSentences)
-        assertEquals(0.28, flypy14Compact.sentenceCutoffThreshold, 1e-6)
+        assertEquals(3, flypy14Compact.maxSentences)
+        assertEquals(0.24, flypy14Compact.sentenceCutoffThreshold, 1e-6)
 
-        // T9 3-4 letter digit lattice needs wide homophones (14) & multi-sentence beam (6 -> beam=18)
+        // T9 3-4 letter digit lattice uses balanced low-latency width (10 homophones, 4 sentences -> beam=12)
         assertEquals(5, t9Compact.collocationMaxLength)
-        assertEquals(14, t9Compact.maxHomophones)
+        assertEquals(10, t9Compact.maxHomophones)
         assertEquals(-22, t9Compact.weakCollocationPenalty)
         assertEquals(-18, t9Compact.rearPenalty)
-        assertEquals(6, t9Compact.maxSentences)
+        assertEquals(4, t9Compact.maxSentences)
 
         // Flagship model (wanxiang-lts-zh-hans) widens full/26-key & 14-key to 6-char collocations
         val fullFlagship = GrammarModelPolicy.patchConfigFor("rime_ice", GrammarModelPolicy.MODEL_ID_WANXIANG_LTS)
@@ -129,11 +130,11 @@ class GrammarModelPipelineTest {
         assertEquals(8, fullFlagship.maxHomophones)
         assertEquals(4, fullFlagship.maxSentences)
         assertEquals(6, flypy14Flagship.collocationMaxLength)
-        assertEquals(16, flypy14Flagship.maxHomophones)
-        assertEquals(6, flypy14Flagship.maxSentences)
+        assertEquals(8, flypy14Flagship.maxHomophones)
+        assertEquals(3, flypy14Flagship.maxSentences)
         assertEquals(5, t9Flagship.collocationMaxLength)
-        assertEquals(14, t9Flagship.maxHomophones)
-        assertEquals(6, t9Flagship.maxSentences)
+        assertEquals(10, t9Flagship.maxHomophones)
+        assertEquals(4, t9Flagship.maxSentences)
     }
 
     @Test
@@ -196,13 +197,13 @@ class GrammarModelPipelineTest {
             assertTrue(fullPatch.contains("translator/max_sentences: 4"))
             assertTrue(flypy14Patch.contains("collocation_max_length: 6"))
             assertTrue(flypy14Patch.contains("weak_collocation_penalty: -20"))
-            assertTrue(flypy14Patch.contains("translator/max_homophones: 16"))
-            assertTrue(flypy14Patch.contains("translator/max_sentences: 6"))
-            assertTrue(flypy14Patch.contains("translator/sentence_cutoff_threshold: 0.28"))
+            assertTrue(flypy14Patch.contains("translator/max_homophones: 8"))
+            assertTrue(flypy14Patch.contains("translator/max_sentences: 3"))
+            assertTrue(flypy14Patch.contains("translator/sentence_cutoff_threshold: 0.24"))
             assertTrue(t9Patch.contains("collocation_max_length: 5"))
             assertTrue(t9Patch.contains("weak_collocation_penalty: -22"))
-            assertTrue(t9Patch.contains("translator/max_homophones: 14"))
-            assertTrue(t9Patch.contains("translator/max_sentences: 6"))
+            assertTrue(t9Patch.contains("translator/max_homophones: 10"))
+            assertTrue(t9Patch.contains("translator/max_sentences: 4"))
 
             // 4. Rolling tag upstream size update (different size >= minValidBytes, valid header) -> still succeeds
             val upgradedRollingPayload = buildValidGramPayload(3072, fill = 0x55)

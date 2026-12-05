@@ -767,20 +767,11 @@ class TypingController(
         predictionCoordinator.onPanelSwitched()
         val nextChinese = !wasChinese
         val currentInputType = host.stateFlow.value.currentInputType
-        if (!ImeLogic.isPasswordEditorInputType(currentInputType)) {
-            runCatching {
-                host.repository.updateSettings {
-                    it.copy(
-                        lastKeyboardTab = KeyboardTabMode.QWERTY.name,
-                        lastQwertyIsChinese = nextChinese
-                    )
-                }
-            }
-        }
         val settings = safeSettings()
         val lang = AppStrings.resolveLang(settings.appLanguage)
         val scheme = settings.inputScheme
         englishSmartTyper.resetSession()
+        // Flip UI state immediately on frame 0 before any IO persistence or Binder IPC
         host.stateFlow.update {
             it.copy(
                 isFlypyChineseMode = nextChinese,
@@ -800,13 +791,27 @@ class TypingController(
                 englishSuggestionReplaceLength = 0
             )
         }
-        refreshEnglishAutoCapState()
         val toastText = if (nextChinese) {
             "${AppStrings.inputSchemeShortBadge(scheme, lang)} · ${AppStrings.inputSchemeLabel(scheme, lang)}"
         } else {
             AppStrings.pick(lang, "EN · 英文键盘", "EN · English Keyboard", "EN · 英文鍵盤")
         }
         host.showQuickActionToast(toastText)
+        if (!ImeLogic.isPasswordEditorInputType(currentInputType)) {
+            host.scope.launch(Dispatchers.IO) {
+                runCatching {
+                    host.repository.updateSettings {
+                        it.copy(
+                            lastKeyboardTab = KeyboardTabMode.QWERTY.name,
+                            lastQwertyIsChinese = nextChinese
+                        )
+                    }
+                }
+            }
+        }
+        host.scope.launch(Dispatchers.Main.immediate) {
+            refreshEnglishAutoCapState()
+        }
     }
 
     fun commitQwertyChar(ch: String) {

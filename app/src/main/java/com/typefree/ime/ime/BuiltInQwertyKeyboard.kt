@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -47,6 +48,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
@@ -832,20 +834,36 @@ fun BuiltInQwertyKeyboard(
 
                     if (!fiveKeyBottomRow) {
                         // [中/英] Language Toggle Key unified on the right side (matches 14-key CN layout):
-                        // tap = toggle 中文 <-> EN, long-press = system IME picker
-                        val langInteraction = remember { MutableInteractionSource() }
-                        val langPressed by langInteraction.collectIsPressedAsState()
+                        // tap = toggle 中文 <-> EN (low-latency pointerInput), 420ms long-press = system IME picker
+                        var langPressed by remember { mutableStateOf(false) }
+                        val currentOnToggleLang by rememberUpdatedState(onToggleFlypyLanguageMode)
+                        val currentOnSwitchIme by rememberUpdatedState(onSwitchSystemIme)
                         val effectiveChinese = isFlypyChineseMode && !isSymbolLayer
                         Box(
                             modifier = Modifier
                                 .weight(1.30f)
                                 .fillMaxHeight()
-                                .combinedClickable(
-                                    interactionSource = langInteraction,
-                                    indication = null,
-                                    onClick = onToggleFlypyLanguageMode,
-                                    onLongClick = onSwitchSystemIme
-                                )
+                                .pointerInput(Unit) {
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        down.consume()
+                                        langPressed = true
+                                        try {
+                                            val up = withTimeout(420L) {
+                                                waitForUpOrCancellation()
+                                            }
+                                            if (up != null) {
+                                                up.consume()
+                                                currentOnToggleLang()
+                                            }
+                                        } catch (_: PointerEventTimeoutCancellationException) {
+                                            currentOnSwitchIme()
+                                            waitForUpOrCancellation()
+                                        } finally {
+                                            langPressed = false
+                                        }
+                                    }
+                                }
                                 .padding(horizontal = KEY_CELL_HPAD, vertical = rowVPad)
                         ) {
                             TactileKeycapSurface(
