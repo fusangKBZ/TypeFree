@@ -1237,9 +1237,11 @@ private fun QwertyCharKey(
                 borderColor = palette.keyBorder.copy(alpha = if (palette.isDark) 0.58f else 0.50f),
                 shadowColor = palette.keyShadow
             ) {
+                val isLandscape = LocalKeyboardMetrics.current.isLandscape
                 val hasTopCenterBadge = topCenterBadge && !swipeUpBadge.isNullOrEmpty()
                 if (!swipeUpBadge.isNullOrEmpty()) {
-                    val isPairedWide = topCenterBadge && swipeUpBadge.length >= 2 &&
+                    val useTopCenter = topCenterBadge && !isLandscape
+                    val isPairedWide = useTopCenter && swipeUpBadge.length >= 2 &&
                         swipeUpBadge.any { it.code > 0x7F }
                     Text(
                         text = swipeUpBadge,
@@ -1250,41 +1252,50 @@ private fun QwertyCharKey(
                                 palette.keyTextMuted.copy(alpha = if (topCenterBadge) 0.78f else 0.68f)
                             },
                             fontSize = when {
+                                isLandscape -> 7.5.sp
                                 highlightSwipeUpBadge -> 9.5.sp
                                 topCenterBadge -> 8.5.sp
                                 else -> 8.sp
                             },
-                            lineHeight = 10.sp,
+                            lineHeight = if (isLandscape) 8.5.sp else 10.sp,
                             letterSpacing = if (isPairedWide) (-1.2).sp else 0.sp,
                             fontWeight = if (highlightSwipeUpBadge) FontWeight.Bold else FontWeight.Medium,
                             platformStyle = PlatformTextStyle(includeFontPadding = false)
                         ),
                         maxLines = 1,
                         overflow = TextOverflow.Clip,
-                        modifier = if (topCenterBadge) {
+                        modifier = if (useTopCenter) {
                             Modifier
                                 .align(Alignment.TopCenter)
                                 .padding(top = 2.dp, start = 1.dp, end = 1.dp)
                         } else {
                             Modifier
                                 .align(Alignment.TopEnd)
-                                .padding(top = 1.5.dp, end = 2.5.dp)
+                                .padding(
+                                    top = if (isLandscape) 1.dp else 1.5.dp,
+                                    end = if (isLandscape) 3.dp else 2.5.dp
+                                )
                         }
                     )
                 }
                 val opticalOffsetX = if (label == "，" || label == "。") 3.5.dp else 0.dp
                 val opticalOffsetY = when {
                     label == "，" || label == "。" -> (-1).dp
-                    // Shift primary letter gently down ONLY when top-center badge is visible;
-                    // restores exact center (`0.dp`) when badge is hidden!
-                    hasTopCenterBadge -> 3.8.dp
+                    // Shift primary letter gently down ONLY when top-center badge is visible in portrait;
+                    // restores exact center (`0.dp`) in landscape or when badge is hidden!
+                    hasTopCenterBadge && !isLandscape -> 3.8.dp
                     else -> 0.dp
+                }
+                val effectiveFontSize = if (isLandscape && fontSize.value >= 18f) {
+                    (fontSize.value * 0.85f).sp
+                } else {
+                    fontSize
                 }
                 Text(
                     text = label,
                     style = TextStyle(
                         color = palette.keyTextPrimary,
-                        fontSize = fontSize,
+                        fontSize = effectiveFontSize,
                         fontWeight = fontWeight,
                         platformStyle = PlatformTextStyle(includeFontPadding = false)
                     ),

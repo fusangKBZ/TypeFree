@@ -723,6 +723,7 @@ private fun Flypy14LetterKey(
     modifier: Modifier = Modifier
 ) {
     val palette = LocalTypeFreeKeyboardPalette.current
+    val isLandscape = LocalKeyboardMetrics.current.isLandscape
     val density = LocalDensity.current
     val swipeThresholdPx = with(density) { 18.dp.toPx() }
 
@@ -849,7 +850,10 @@ private fun Flypy14LetterKey(
                     }
                 }
             }
-            .padding(horizontal = FLYPY14_CELL_HPAD, vertical = FLYPY14_CELL_VPAD)
+            .padding(
+                horizontal = FLYPY14_CELL_HPAD,
+                vertical = if (isLandscape) 1.5.dp else FLYPY14_CELL_VPAD
+            )
     ) {
         val isAccentBorder = activeGesture == Flypy14Gesture.LEFT ||
             activeGesture == Flypy14Gesture.RIGHT ||
@@ -862,18 +866,24 @@ private fun Flypy14LetterKey(
             borderColor = if (isAccentBorder) TypeFreeEmerald.copy(alpha = 0.72f) else palette.keyBorder.copy(alpha = 0.50f),
             shadowColor = palette.keyShadow
         ) {
-            // Top-center numeric / punctuation symbol matching iFlytek screenshot
+            // Top numeric / punctuation symbol: TopCenter in portrait, TopEnd in landscape so main letters stay vertically centered
             if (spec.topSymbol.isNotEmpty()) {
                 val upActive = activeGesture == Flypy14Gesture.UP
                 Text(
                     text = spec.topSymbol,
                     color = if (upActive) TypeFreeEmerald else palette.keyTextMuted.copy(alpha = 0.75f),
-                    fontSize = 10.sp,
+                    fontSize = if (isLandscape) 8.5.sp else 10.sp,
                     fontWeight = if (upActive) FontWeight.Bold else FontWeight.Normal,
                     maxLines = 1,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 2.dp),
+                    modifier = if (isLandscape) {
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 1.dp, end = 5.dp)
+                    } else {
+                        Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 2.dp)
+                    },
                     style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
                 )
             }
@@ -882,69 +892,161 @@ private fun Flypy14LetterKey(
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(top = 11.dp, bottom = 2.dp, start = 4.dp, end = 4.dp),
+                        .padding(
+                            top = if (isLandscape) 1.dp else 11.dp,
+                            bottom = if (isLandscape) 1.dp else 2.dp,
+                            start = 4.dp,
+                            end = 4.dp
+                        ),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     val leftHighlighted = activeGesture == Flypy14Gesture.LEFT
                     val rightHighlighted = activeGesture == Flypy14Gesture.RIGHT
 
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(if (leftHighlighted) TypeFreeEmerald.copy(alpha = 0.14f) else Color.Transparent),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Text(
-                            text = spec.leftChar.uppercaseChar().toString(),
-                            color = if (leftHighlighted) TypeFreeEmerald else palette.keyTextPrimary,
-                            fontSize = 17.5.sp,
-                            fontWeight = FontWeight.Normal,
-                            maxLines = 1,
-                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
-                        )
-                        Text(
-                            text = spec.leftHint,
-                            color = if (leftHighlighted) TypeFreeEmerald else palette.keyTextMuted.copy(alpha = 0.62f),
-                            fontSize = 7.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Clip,
-                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
-                        )
-                    }
+                    if (isLandscape) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(if (leftHighlighted) TypeFreeEmerald.copy(alpha = 0.14f) else Color.Transparent),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = spec.leftChar.uppercaseChar().toString(),
+                                color = if (leftHighlighted) TypeFreeEmerald else palette.keyTextPrimary,
+                                fontSize = 16.5.sp,
+                                fontWeight = FontWeight.Normal,
+                                maxLines = 1,
+                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                            )
+                            Text(
+                                text = spec.leftHint,
+                                color = if (leftHighlighted) TypeFreeEmerald else palette.keyTextMuted.copy(alpha = 0.62f),
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Clip,
+                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                            )
+                        }
 
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(if (rightHighlighted) TypeFreeEmerald.copy(alpha = 0.14f) else Color.Transparent),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Text(
-                            text = spec.rightChar!!.uppercaseChar().toString(),
-                            color = if (rightHighlighted) TypeFreeEmerald else palette.keyTextPrimary,
-                            fontSize = 17.5.sp,
-                            fontWeight = FontWeight.Normal,
-                            maxLines = 1,
-                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
-                        )
-                        Text(
-                            text = spec.rightHint,
-                            color = if (rightHighlighted) TypeFreeEmerald else palette.keyTextMuted.copy(alpha = 0.62f),
-                            fontSize = 7.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Clip,
-                            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
-                        )
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(if (rightHighlighted) TypeFreeEmerald.copy(alpha = 0.14f) else Color.Transparent),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = spec.rightChar!!.uppercaseChar().toString(),
+                                color = if (rightHighlighted) TypeFreeEmerald else palette.keyTextPrimary,
+                                fontSize = 16.5.sp,
+                                fontWeight = FontWeight.Normal,
+                                maxLines = 1,
+                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                            )
+                            Text(
+                                text = spec.rightHint,
+                                color = if (rightHighlighted) TypeFreeEmerald else palette.keyTextMuted.copy(alpha = 0.62f),
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Clip,
+                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                            )
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(if (leftHighlighted) TypeFreeEmerald.copy(alpha = 0.14f) else Color.Transparent),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = spec.leftChar.uppercaseChar().toString(),
+                                color = if (leftHighlighted) TypeFreeEmerald else palette.keyTextPrimary,
+                                fontSize = 17.5.sp,
+                                fontWeight = FontWeight.Normal,
+                                maxLines = 1,
+                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                            )
+                            Text(
+                                text = spec.leftHint,
+                                color = if (leftHighlighted) TypeFreeEmerald else palette.keyTextMuted.copy(alpha = 0.62f),
+                                fontSize = 7.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Clip,
+                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(if (rightHighlighted) TypeFreeEmerald.copy(alpha = 0.14f) else Color.Transparent),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                text = spec.rightChar!!.uppercaseChar().toString(),
+                                color = if (rightHighlighted) TypeFreeEmerald else palette.keyTextPrimary,
+                                fontSize = 17.5.sp,
+                                fontWeight = FontWeight.Normal,
+                                maxLines = 1,
+                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                            )
+                            Text(
+                                text = spec.rightHint,
+                                color = if (rightHighlighted) TypeFreeEmerald else palette.keyTextMuted.copy(alpha = 0.62f),
+                                fontSize = 7.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Clip,
+                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                            )
+                        }
                     }
+                }
+            } else if (isLandscape) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(vertical = 1.dp, horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = spec.leftChar.uppercaseChar().toString(),
+                        color = palette.keyTextPrimary,
+                        fontSize = 16.5.sp,
+                        fontWeight = FontWeight.Normal,
+                        maxLines = 1,
+                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                    )
+                    Text(
+                        text = spec.leftHint,
+                        color = palette.keyTextMuted.copy(alpha = 0.62f),
+                        fontSize = 8.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Clip,
+                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                    )
                 }
             } else {
                 Column(
@@ -1052,6 +1154,7 @@ private fun Flypy14SimpleKey(
     onClick: () -> Unit
 ) {
     val palette = LocalTypeFreeKeyboardPalette.current
+    val isLandscape = LocalKeyboardMetrics.current.isLandscape
     var keyPosInWindow by remember { mutableStateOf(Offset.Zero) }
     var keySize by remember { mutableStateOf(IntSize.Zero) }
     var isPressed by remember { mutableStateOf(false) }
@@ -1093,7 +1196,10 @@ private fun Flypy14SimpleKey(
                     }
                 }
             }
-            .padding(horizontal = FLYPY14_CELL_HPAD, vertical = FLYPY14_CELL_VPAD)
+            .padding(
+                horizontal = FLYPY14_CELL_HPAD,
+                vertical = if (isLandscape) 1.5.dp else FLYPY14_CELL_VPAD
+            )
     ) {
         Flypy14KeycapSurface(
             isPressed = isPressed,
@@ -1105,9 +1211,10 @@ private fun Flypy14SimpleKey(
             Text(
                 text = label,
                 color = palette.keyTextPrimary,
-                fontSize = fontSize,
+                fontSize = if (isLandscape) (fontSize.value * 0.88f).sp else fontSize,
                 fontWeight = FontWeight.Normal,
                 maxLines = 1,
+                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
                 modifier = Modifier.align(Alignment.Center)
             )
         }
@@ -1124,6 +1231,7 @@ private fun Flypy14PunctKey(
     onSwipeUp: (() -> Unit)? = null
 ) {
     val palette = LocalTypeFreeKeyboardPalette.current
+    val isLandscape = LocalKeyboardMetrics.current.isLandscape
     val density = LocalDensity.current
     val swipeUpThresholdPx = with(density) { 22.dp.toPx() }
     var isPressed by remember { mutableStateOf(false) }
@@ -1165,7 +1273,10 @@ private fun Flypy14PunctKey(
                     }
                 }
             }
-            .padding(horizontal = FLYPY14_CELL_HPAD, vertical = FLYPY14_CELL_VPAD)
+            .padding(
+                horizontal = FLYPY14_CELL_HPAD,
+                vertical = if (isLandscape) 1.5.dp else FLYPY14_CELL_VPAD
+            )
     ) {
         Flypy14KeycapSurface(
             isPressed = isPressed,
@@ -1178,23 +1289,31 @@ private fun Flypy14PunctKey(
                 Text(
                     text = swipeUpBadge,
                     color = if (highlightSwipeUpBadge) TypeFreeEmerald else palette.keyTextMuted.copy(alpha = 0.65f),
-                    fontSize = 8.5.sp,
+                    fontSize = if (isLandscape) 8.sp else 8.5.sp,
                     fontWeight = if (highlightSwipeUpBadge) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .padding(top = 2.dp)
+                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                    modifier = if (isLandscape) {
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 1.dp, end = 4.dp)
+                    } else {
+                        Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 2.dp)
+                    }
                 )
             }
             Text(
                 text = label,
                 color = palette.keyTextPrimary,
-                fontSize = 18.sp,
+                fontSize = if (isLandscape) 16.sp else 18.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
+                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .offset(y = if (!swipeUpBadge.isNullOrBlank()) 2.dp else 0.dp)
+                    .offset(y = if (!isLandscape && !swipeUpBadge.isNullOrBlank()) 2.dp else 0.dp)
             )
         }
     }

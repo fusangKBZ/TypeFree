@@ -928,6 +928,7 @@ private fun T9DigitCharKey(
             }
             .padding(T9_CELL_PAD)
     ) {
+        val isLandscape = LocalKeyboardMetrics.current.isLandscape
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -943,23 +944,34 @@ private fun T9DigitCharKey(
                 .background(if (pressed) palette.capsuleSelectedBg else palette.keyCapBg)
                 .border(0.6.dp, palette.keyBorder.copy(alpha = 0.7f), RoundedCornerShape(T9_KEY_CORNER))
         ) {
-            // Top-center subtle digit badge (hinting swipe-up / long-press digit)
+            // Subtle digit badge: TopCenter in portrait, TopEnd in landscape so main letters stay vertically centered
             Text(
                 text = spec.digit,
-                fontSize = 10.sp,
+                fontSize = if (isLandscape) 8.5.sp else 10.sp,
                 fontWeight = if (swipeUpArmed) FontWeight.Bold else FontWeight.Medium,
                 color = if (swipeUpArmed) palette.primaryMicSolid else palette.keyTextMuted.copy(alpha = 0.78f),
                 maxLines = 1,
                 style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 3.dp)
+                modifier = if (isLandscape) {
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 1.5.dp, end = 5.dp)
+                } else {
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 3.dp)
+                }
             )
 
             // Center main letters / delimiter label
             Text(
                 text = primaryText,
-                fontSize = if (spec.isDelimiterKey) 14.sp else 16.sp,
+                fontSize = when {
+                    isLandscape && spec.isDelimiterKey -> 13.sp
+                    isLandscape -> 15.sp
+                    spec.isDelimiterKey -> 14.sp
+                    else -> 16.sp
+                },
                 fontWeight = FontWeight.SemiBold,
                 color = if (spec.isDelimiterKey && isComposing) palette.primaryMicSolid else palette.keyTextPrimary,
                 maxLines = 1,
@@ -967,7 +979,7 @@ private fun T9DigitCharKey(
                 style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .padding(top = 7.dp)
+                    .padding(top = if (isLandscape) 0.dp else 7.dp)
             )
         }
     }
