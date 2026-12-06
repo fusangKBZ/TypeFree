@@ -891,4 +891,79 @@ class NeuralRerankerPipelineTest {
         assertEquals(target, result[0].candidate.text)
         assertEquals(archaicRime, result[1].candidate.text)
     }
+
+    @Test
+    fun flypy14SlotCharIndex_bridgeWordsDeduplicateAndRespectLockedSyllableBoundaries() {
+        val dict8105 = File("src/main/assets/rime/cn_dicts/8105.dict.yaml")
+        val dictBase = File("src/main/assets/rime/cn_dicts/base.dict.yaml")
+        val resolved8105 = if (dict8105.isFile) dict8105 else File("app/src/main/assets/rime/cn_dicts/8105.dict.yaml")
+        val resolvedBase = if (dictBase.isFile) dictBase else File("app/src/main/assets/rime/cn_dicts/base.dict.yaml")
+        assertTrue(resolved8105.isFile)
+        assertTrue(resolvedBase.isFile)
+
+        val index = Flypy14SlotCharIndex()
+        resolved8105.bufferedReader(Charsets.UTF_8).use { r -> index.loadFromLines(r.lineSequence()) }
+        resolvedBase.bufferedReader(Charsets.UTF_8).use { r -> index.loadBaseAttestationFromLines(r.lineSequence()) }
+
+        // 1. Key high-frequency 2-char words must appear; low-weight/non-dict pairs absent
+        val gdug = index.bridgeWordsForSlotPair('G', 'D', 'U', 'G')
+        assertTrue("GDUG must include 很长, got $gdug", gdug.contains("很长"))
+        assertFalse("GDUG must not include non-dict 盖上", gdug.contains("盖上"))
+        assertFalse("GDUG must not include non-dict 还剩", gdug.contains("还剩"))
+
+        val juzu = index.bridgeWordsForSlotPair('J', 'U', 'Z', 'U')
+        assertTrue("JUZU must include 句子, got $juzu", juzu.contains("句子"))
+        assertFalse("JUZU must exclude sub-100k 机子", juzu.contains("机子"))
+
+        val shuru = index.bridgeWordsForSlotPair('U', 'U', 'E', 'U')
+        assertTrue("UUEU must include 输入, got $shuru", shuru.contains("输入"))
+
+        val bozi = index.bridgeWordsForSlotPair('B', 'O', 'Z', 'U')
+        assertTrue("BOZU must include 脖子, got $bozi", bozi.contains("脖子"))
+
+        val daima = index.bridgeWordsForSlotPair('D', 'D', 'm', 'A')
+        assertTrue("DDmA must include 代码, got $daima", daima.contains("代码"))
+
+        // 2. Deduplication check on a slot pair whose base.dict.yaml has duplicate 2-char entries (`是谁`, `穿着`)
+        val shishui = index.bridgeWordsForSlotPair('U', 'U', 'U', 'C')
+        val words = shishui.chunked(2)
+        assertEquals("Bridge words must be deduplicated", words.size, words.toSet().size)
+
+        // 3. resolveBeamInputsForRawCode crosses `'` locked syllable boundaries cleanly
+        val resolved = index.resolveBeamInputsForRawCode("vi'JODATUUEGDUGDEJUZU")
+        assertTrue(resolved != null && resolved.slotCharLists.size == 10)
+        assertEquals("", resolved!!.bridgeWords[0])
+        assertTrue("Bridge across locked syllable must include 直接", resolved.bridgeWords[1].contains("直接"))
+        assertTrue("Slot 6 bridge must include 很长", resolved.bridgeWords[6].contains("很长"))
+        assertTrue("Slot 9 bridge must include 句子", resolved.bridgeWords[9].contains("句子"))
+
+        // 4. CandidateContextReranker forwards beamBridgeWords into decodeSlotsWithPriorsAndBridges
+        var capturedBridges: List<String>? = null
+        val reranker = CandidateContextReranker()
+        val decoder = object : NeuralBeamDecoder {
+            override fun decodeSlots(precedingContext: String, slotCharLists: List<String>): List<NeuralBeamCandidate> =
+                emptyList()
+
+            override fun decodeSlotsWithPriorsAndBridges(
+                precedingContext: String,
+                slotCharLists: List<String>,
+                slotPriors: List<FloatArray>?,
+                bridgeWords: List<String>?
+            ): List<NeuralBeamCandidate> {
+                capturedBridges = bridgeWords
+                return listOf(NeuralBeamCandidate("直接打一串很长的句子", -4.58f))
+            }
+        }
+        val out = reranker.rerank(
+            rimeCandidates = listOf(FlypyCandidate("直接打一车盖上的裤子", "")),
+            rimeCandidateMeta = listOf(RimeCandidate("直接打一车盖上的裤子", isSentence = true, isFullCoverage = true)),
+            neuralScorer = NeuralSentenceScorer { _, s -> FloatArray(s.size) { -4.75f } },
+            beamSlotCharLists = resolved.slotCharLists,
+            neuralBeamDecoder = decoder,
+            beamSlotPriors = resolved.slotPriors,
+            beamBridgeWords = resolved.bridgeWords
+        )
+        assertEquals(resolved.bridgeWords, capturedBridges)
+        assertEquals("直接打一串很长的句子", out[0].candidate.text)
+    }
 }

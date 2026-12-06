@@ -30,7 +30,18 @@ class Flypy14SlotCharIndex {
     @Volatile
     private var baseMaxCountByChar: Map<Char, Int> = emptyMap()
 
+    @Volatile
+    private var baseTwoCharByPinyinPair: Map<String, List<Pair<String, Int>>> = emptyMap()
+
     private val slotPriorCache = ConcurrentHashMap<String, Pair<String, FloatArray>>()
+
+    private val bridgeWordsCache = ConcurrentHashMap<String, String>()
+
+    data class ResolvedBeamInputs(
+        val slotCharLists: List<String>,
+        val slotPriors: List<FloatArray>,
+        val bridgeWords: List<String>
+    )
 
     val isLoaded: Boolean
         get() = pinyinToChars.isNotEmpty()
@@ -109,6 +120,7 @@ class Flypy14SlotCharIndex {
      */
     fun loadBaseAttestationFromLines(lines: Sequence<String>) {
         val attested = HashMap<Char, HashMap<String, Int>>(4096)
+        val twoCharByPair = HashMap<String, ArrayList<Pair<String, Int>>>(8192)
         var inBody = false
         for (rawLine in lines) {
             val line = rawLine.trim()
@@ -136,6 +148,22 @@ class Flypy14SlotCharIndex {
                 val map = attested.getOrPut(ch) { HashMap(4) }
                 map[syl] = (map[syl] ?: 0) + 1
             }
+            if (word.length == 2 && word[0].code >= 0x3400 && word[1].code >= 0x3400) {
+                val weight = if (tab2 > tab1) {
+                    val tab3 = line.indexOf('\t', tab2 + 1)
+                    val wtStr = if (tab3 > tab2) line.substring(tab2 + 1, tab3).trim() else line.substring(tab2 + 1).trim()
+                    wtStr.toIntOrNull() ?: 0
+                } else {
+                    0
+                }
+                if (weight >= MIN_BRIDGE_WORD_WEIGHT) {
+                    val s0 = syllables[0].trim()
+                    val s1 = syllables[1].trim()
+                    if (s0.isNotEmpty() && s1.isNotEmpty()) {
+                        twoCharByPair.getOrPut("$s0 $s1") { ArrayList(4) }.add(word to weight)
+                    }
+                }
+            }
         }
         if (attested.isNotEmpty()) {
             val maxByChar = HashMap<Char, Int>(attested.size)
@@ -147,8 +175,10 @@ class Flypy14SlotCharIndex {
                 maxByChar[ch] = best
             }
             slotPriorCache.clear()
+            bridgeWordsCache.clear()
             baseAttestedCharPinyins = attested
             baseMaxCountByChar = maxByChar
+            baseTwoCharByPinyinPair = twoCharByPair
         }
     }
 
@@ -236,14 +266,99 @@ class Flypy14SlotCharIndex {
     }
 
     /**
+     * Returns concatenated top-[maxWords] high-frequency 2-char `base.dict.yaml` words
+     * (`weight >= MIN_BRIDGE_WORD_WEIGHT`) matching adjacent 14-key / 26-key slot pair
+     * `(t0, t1) -> (t2, t3)`. Deduplicates words keeping maximum weight.
+     */
+    fun bridgeWordsForSlotPair(
+        t0: Char,
+        t1: Char,
+        t2: Char,
+        t3: Char,
+        maxWords: Int = MAX_BRIDGE_WORDS_PER_PAIR
+    ): String {
+        val twoCharMap = baseTwoCharByPinyinPair
+        if (twoCharMap.isEmpty() || maxWords <= 0) return ""
+        val key = "$t0$t1$t2$t3"
+        if (maxWords == MAX_BRIDGE_WORDS_PER_PAIR) {
+            bridgeWordsCache[key]?.let { return it }
+        }
+
+        val l0 = Flypy14KeyHelper.tokenToLetters(t0)
+        val l1 = Flypy14KeyHelper.tokenToLetters(t1)
+        val l2 = Flypy14KeyHelper.tokenToLetters(t2)
+        val l3 = Flypy14KeyHelper.tokenToLetters(t3)
+        if (l0.isEmpty() || l1.isEmpty() || l2.isEmpty() || l3.isEmpty()) return ""
+
+        val py0List = ArrayList<String>(4)
+        for (a in l0) {
+            for (b in l1) {
+                val py = Flypy14KeyHelper.XIAOHE_CODE_TO_PINYIN["$a$b"] ?: continue
+                if (py !in py0List) py0List.add(py)
+            }
+        }
+        if (py0List.isEmpty()) return ""
+
+        val py1List = ArrayList<String>(4)
+        for (a in l2) {
+            for (b in l3) {
+                val py = Flypy14KeyHelper.XIAOHE_CODE_TO_PINYIN["$a$b"] ?: continue
+                if (py !in py1List) py1List.add(py)
+            }
+        }
+        if (py1List.isEmpty()) return ""
+
+        val dedup = HashMap<String, Int>(24)
+        for (py0 in py0List) {
+            for (py1 in py1List) {
+                val entries = twoCharMap["$py0 $py1"] ?: continue
+                for ((word, wt) in entries) {
+                    val prev = dedup[word]
+                    if (prev == null || wt > prev) {
+                        dedup[word] = wt
+                    }
+                }
+            }
+        }
+        if (dedup.isEmpty()) {
+            if (maxWords == MAX_BRIDGE_WORDS_PER_PAIR) {
+                bridgeWordsCache[key] = ""
+            }
+            return ""
+        }
+
+        val sorted = dedup.entries
+            .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
+            .take(maxWords)
+        val sb = StringBuilder(sorted.size * 2)
+        for (entry in sorted) {
+            sb.append(entry.key)
+        }
+        val result = sb.toString()
+        if (maxWords == MAX_BRIDGE_WORDS_PER_PAIR) {
+            bridgeWordsCache[key] = result
+        }
+        return result
+    }
+
+    /**
      * Parses a 14-key [rawCode] into per-syllable candidate char lists for neural beam decoding.
      */
     fun resolveSlotsForRawCode(rawCode: String): List<String>? {
-        return resolveSlotsWithPriorsForRawCode(rawCode)?.first
+        return resolveBeamInputsForRawCode(rawCode)?.slotCharLists
     }
 
     /**
      * Parses a 14-key [rawCode] into `(slotCharLists, slotPriors)` for neural beam decoding.
+     */
+    fun resolveSlotsWithPriorsForRawCode(rawCode: String): Pair<List<String>, List<FloatArray>>? {
+        val resolved = resolveBeamInputsForRawCode(rawCode) ?: return null
+        return resolved.slotCharLists to resolved.slotPriors
+    }
+
+    /**
+     * Parses a 14-key / 26-key [rawCode] into `(slotCharLists, slotPriors, bridgeWords)` for
+     * neural beam decoding with 2-char lexicon bridge rescue.
      *
      * Returns `null` when:
      * - The char index is not yet loaded.
@@ -251,7 +366,7 @@ class Flypy14SlotCharIndex {
      * - Any 2-key slot maps to zero valid Xiaohe Mandarin syllables (e.g. English typing).
      * - Total syllable count is outside `[MIN_BEAM_SYLLABLES, MAX_BEAM_SYLLABLES]` (`3..20`).
      */
-    fun resolveSlotsWithPriorsForRawCode(rawCode: String): Pair<List<String>, List<FloatArray>>? {
+    fun resolveBeamInputsForRawCode(rawCode: String): ResolvedBeamInputs? {
         if (!isLoaded || rawCode.isEmpty()) return null
         if (rawCode.startsWith(";") || rawCode.startsWith("/")) return null
         if (rawCode.endsWith("'")) return null
@@ -259,6 +374,9 @@ class Flypy14SlotCharIndex {
         val segments = rawCode.split('\'')
         val slots = ArrayList<String>(rawCode.length / 2)
         val priors = ArrayList<FloatArray>(rawCode.length / 2)
+        val bridges = ArrayList<String>(rawCode.length / 2)
+        var prevC1 = '\u0000'
+        var prevC2 = '\u0000'
         for (seg in segments) {
             if (seg.isEmpty()) return null
             if ((seg.length and 1) != 0) return null
@@ -273,12 +391,23 @@ class Flypy14SlotCharIndex {
                 if (chars.isEmpty()) return null
                 slots.add(chars)
                 priors.add(slotPrior)
+                if (slots.size == 1) {
+                    bridges.add("")
+                } else {
+                    bridges.add(bridgeWordsForSlotPair(prevC1, prevC2, c1, c2))
+                }
+                prevC1 = c1
+                prevC2 = c2
                 if (slots.size > MAX_BEAM_SYLLABLES) return null
                 i += 2
             }
         }
         if (slots.size < MIN_BEAM_SYLLABLES) return null
-        return slots to priors
+        return ResolvedBeamInputs(
+            slotCharLists = slots,
+            slotPriors = priors,
+            bridgeWords = bridges
+        )
     }
 
     companion object {
@@ -291,6 +420,8 @@ class Flypy14SlotCharIndex {
         const val UNATTESTED_BASE_MAX_THRESHOLD: Int = 3
         const val UNATTESTED_WEIGHT_RATIO_THRESHOLD: Double = 0.10
         const val SOFT_PRIOR_FLOOR: Float = -2.5f
+        const val MIN_BRIDGE_WORD_WEIGHT: Int = 100_000
+        const val MAX_BRIDGE_WORDS_PER_PAIR: Int = 12
 
         private val EMPTY_PRIORS: FloatArray = FloatArray(0)
 

@@ -63,6 +63,17 @@ fun interface NeuralBeamDecoder {
         slotCharLists: List<String>,
         slotPriors: List<FloatArray>?
     ): List<NeuralBeamCandidate> = decodeSlots(precedingContext, slotCharLists)
+
+    /**
+     * Bridge-aware overload carrying per-slot 2-char lexicon bridge words alongside slot priors.
+     * Defaults to [decodeSlotsWithPriors] for existing test implementations.
+     */
+    fun decodeSlotsWithPriorsAndBridges(
+        precedingContext: String,
+        slotCharLists: List<String>,
+        slotPriors: List<FloatArray>?,
+        bridgeWords: List<String>?
+    ): List<NeuralBeamCandidate> = decodeSlotsWithPriors(precedingContext, slotCharLists, slotPriors)
 }
 
 /**
@@ -97,7 +108,8 @@ class CandidateContextReranker(
         neuralScorer: NeuralSentenceScorer? = null,
         beamSlotCharLists: List<String>? = null,
         neuralBeamDecoder: NeuralBeamDecoder? = null,
-        beamSlotPriors: List<FloatArray>? = null
+        beamSlotPriors: List<FloatArray>? = null,
+        beamBridgeWords: List<String>? = null
     ): List<IndexedCandidate> {
         if (rimeCandidates.isEmpty()) return emptyList()
         val hasBeamSlots = !beamSlotCharLists.isNullOrEmpty() && neuralBeamDecoder != null
@@ -117,6 +129,7 @@ class CandidateContextReranker(
             neuralScorer = neuralScorer,
             beamSlotCharLists = beamSlotCharLists,
             beamSlotPriors = beamSlotPriors,
+            beamBridgeWords = beamBridgeWords,
             neuralBeamDecoder = neuralBeamDecoder
         )
         if (neuralReranked != null) {
@@ -213,6 +226,7 @@ class CandidateContextReranker(
         neuralScorer: NeuralSentenceScorer?,
         beamSlotCharLists: List<String>?,
         beamSlotPriors: List<FloatArray>?,
+        beamBridgeWords: List<String>?,
         neuralBeamDecoder: NeuralBeamDecoder?
     ): List<IndexedCandidate>? {
         if (rimeCandidateMeta == null || rimeCandidateMeta.size != rimeCandidates.size) {
@@ -258,7 +272,12 @@ class CandidateContextReranker(
             beamSlotCharLists.size >= Flypy14SlotCharIndex.MIN_BEAM_SYLLABLES &&
             neuralBeamDecoder != null
         ) {
-            neuralBeamDecoder.decodeSlotsWithPriors(precedingContext, beamSlotCharLists, beamSlotPriors)
+            neuralBeamDecoder.decodeSlotsWithPriorsAndBridges(
+                precedingContext,
+                beamSlotCharLists,
+                beamSlotPriors,
+                beamBridgeWords
+            )
                 .filter { it.text.length >= 2 && it.meanScore.isFinite() }
         } else {
             emptyList()
@@ -495,11 +514,26 @@ class CandidateContextReranker(
                 slotCharLists: List<String>,
                 slotPriors: List<FloatArray>?
             ): List<NeuralBeamCandidate> {
+                return decodeSlotsWithPriorsAndBridges(
+                    precedingContext = precedingContext,
+                    slotCharLists = slotCharLists,
+                    slotPriors = slotPriors,
+                    bridgeWords = null
+                )
+            }
+
+            override fun decodeSlotsWithPriorsAndBridges(
+                precedingContext: String,
+                slotCharLists: List<String>,
+                slotPriors: List<FloatArray>?,
+                bridgeWords: List<String>?
+            ): List<NeuralBeamCandidate> {
                 return if (!NeuralRerankerBridge.isLoaded()) emptyList()
                 else NeuralRerankerBridge.beamDecodeSlots(
                     precedingContext = precedingContext,
                     slotCharLists = slotCharLists,
-                    slotPriors = slotPriors
+                    slotPriors = slotPriors,
+                    bridgeWords = bridgeWords
                 )
             }
         }

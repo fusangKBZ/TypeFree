@@ -109,12 +109,13 @@ class NeuralReranker {
   std::vector<BeamCandidateResult> BeamDecodeSlotsTryLock(
       const std::string& preceding_context,
       const std::vector<std::string>& slot_char_lists,
-      int early_beam = 16,
+      int early_beam = 20,
       int late_beam = 16,
       int early_steps = 3,
       int top_k = 6,
       const std::vector<std::vector<float>>* slot_priors = nullptr,
-      bool exact_logz = true);
+      bool exact_logz = true,
+      const std::vector<std::string>* bridge_words = nullptr);
 
   /**
    * Blocking variant of [BeamDecodeSlotsTryLock] for offline parity checks and tests.
@@ -122,12 +123,13 @@ class NeuralReranker {
   std::vector<BeamCandidateResult> BeamDecodeSlots(
       const std::string& preceding_context,
       const std::vector<std::string>& slot_char_lists,
-      int early_beam = 16,
+      int early_beam = 20,
       int late_beam = 16,
       int early_steps = 3,
       int top_k = 6,
       const std::vector<std::vector<float>>* slot_priors = nullptr,
-      bool exact_logz = true);
+      bool exact_logz = true,
+      const std::vector<std::string>* bridge_words = nullptr);
 
   void ClearBeamCache();
 
@@ -148,7 +150,9 @@ class NeuralReranker {
   struct BeamLevel {
     std::string slot_chars;
     std::vector<float> slot_priors;
+    std::string bridge_words;
     int beam_width = 0;
+    size_t base_node_count = 0;
     std::vector<BeamNode> nodes;
   };
 
@@ -166,7 +170,8 @@ class NeuralReranker {
       int early_steps,
       int top_k,
       const std::vector<std::vector<float>>* slot_priors,
-      bool exact_logz);
+      bool exact_logz,
+      const std::vector<std::string>* bridge_words);
 
   void EncodeUtf8ToIds(const std::string& text, std::vector<int32_t>& out_ids) const;
   void EnsurePrefixCachedLocked(const std::vector<int32_t>& prefix_ids);

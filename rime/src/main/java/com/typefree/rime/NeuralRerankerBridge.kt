@@ -82,7 +82,8 @@ object NeuralRerankerBridge {
         lateBeam: Int = DEFAULT_LATE_BEAM,
         earlySteps: Int = DEFAULT_EARLY_STEPS,
         topK: Int = DEFAULT_TOP_K,
-        slotPriors: List<FloatArray>? = null
+        slotPriors: List<FloatArray>? = null,
+        bridgeWords: List<String>? = null
     ): List<NeuralBeamCandidate> {
         if (slotCharLists.isEmpty() || !isNativeAvailable) return emptyList()
         val ctxBytes = precedingContext.toByteArray(StandardCharsets.UTF_8)
@@ -94,11 +95,17 @@ object NeuralRerankerBridge {
         } else {
             null
         }
+        val bridgeBytes = if (bridgeWords != null && bridgeWords.size == slotCharLists.size) {
+            Array(bridgeWords.size) { i -> bridgeWords[i].toByteArray(StandardCharsets.UTF_8) }
+        } else {
+            null
+        }
         val rawRows = runCatching {
             nativeBeamDecodeSlotsUtf8(
                 ctxBytes,
                 slotBytes,
                 priorsArr,
+                bridgeBytes,
                 earlyBeam,
                 lateBeam,
                 earlySteps,
@@ -125,7 +132,7 @@ object NeuralRerankerBridge {
         runCatching { nativeClearBeamCache() }
     }
 
-    const val DEFAULT_EARLY_BEAM: Int = 16
+    const val DEFAULT_EARLY_BEAM: Int = 20
     const val DEFAULT_LATE_BEAM: Int = 16
     const val DEFAULT_EARLY_STEPS: Int = 3
     const val DEFAULT_TOP_K: Int = 6
@@ -143,6 +150,7 @@ object NeuralRerankerBridge {
         contextUtf8: ByteArray,
         slotCharsUtf8: Array<ByteArray>,
         slotPriors: Array<FloatArray>?,
+        bridgeWordsUtf8: Array<ByteArray>?,
         earlyBeam: Int,
         lateBeam: Int,
         earlySteps: Int,

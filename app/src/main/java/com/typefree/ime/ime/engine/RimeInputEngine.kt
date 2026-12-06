@@ -1230,7 +1230,7 @@ class RimeInputEngine(
                 FlypyCandidate(text = rc.text, codeHint = "")
             }
             val (prevPrevWord, prevWord) = resolveContextPrevWords()
-            val beamSlotsWithPriors = if (
+            val beamInputs = if (
                 inCompPrefix.isEmpty() &&
                 t9PendingCommittedPrefix.isEmpty() &&
                 !isFixedCandidateOrder &&
@@ -1239,12 +1239,13 @@ class RimeInputEngine(
                 if (!flypy14SlotCharIndex.isLoaded) {
                     triggerLazyNeuralRecoveryAsync()
                 }
-                flypy14SlotCharIndex.resolveSlotsWithPriorsForRawCode(currentRawCode)
+                flypy14SlotCharIndex.resolveBeamInputsForRawCode(currentRawCode)
             } else {
                 null
             }
-            val beamSlots = beamSlotsWithPriors?.first
-            val beamPriors = beamSlotsWithPriors?.second
+            val beamSlots = beamInputs?.slotCharLists
+            val beamPriors = beamInputs?.slotPriors
+            val beamBridges = beamInputs?.bridgeWords
             val canRunFlypy14Neural = inCompPrefix.isEmpty() &&
                 t9PendingCommittedPrefix.isEmpty() &&
                 contextReranker.isNeuralRefinementEligible(
@@ -1270,7 +1271,8 @@ class RimeInputEngine(
                     neuralScorer = if (deferNeural) null else neuralSentenceScorer,
                     beamSlotCharLists = if (deferNeural) null else beamSlots,
                     neuralBeamDecoder = if (deferNeural) null else neuralBeamDecoder,
-                    beamSlotPriors = if (deferNeural) null else beamPriors
+                    beamSlotPriors = if (deferNeural) null else beamPriors,
+                    beamBridgeWords = if (deferNeural) null else beamBridges
                 )
             } else {
                 rawRimeCands.mapIndexed { idx, c -> CandidateContextReranker.IndexedCandidate(c, idx) }
@@ -1375,8 +1377,8 @@ class RimeInputEngine(
                         if (ensureHook != null && (!NeuralRerankerBridge.isLoaded() || !flypy14SlotCharIndex.isLoaded)) {
                             runCatching { ensureHook.invoke() }
                         }
-                        val effectiveSlotsPair = beamSlotsWithPriors
-                            ?: flypy14SlotCharIndex.resolveSlotsWithPriorsForRawCode(rawCodeForBeam)
+                        val effectiveInputs = beamInputs
+                            ?: flypy14SlotCharIndex.resolveBeamInputsForRawCode(rawCodeForBeam)
                         val refined = contextReranker.rerank(
                             rimeCandidates = rawRimeCands,
                             prevPrevWord = prevPrevWord,
@@ -1385,9 +1387,10 @@ class RimeInputEngine(
                             contextScorer = ctxScorer,
                             rimeCandidateMeta = rimeCtx.candidates,
                             neuralScorer = scorer,
-                            beamSlotCharLists = effectiveSlotsPair?.first,
+                            beamSlotCharLists = effectiveInputs?.slotCharLists,
                             neuralBeamDecoder = beamDec,
-                            beamSlotPriors = effectiveSlotsPair?.second
+                            beamSlotPriors = effectiveInputs?.slotPriors,
+                            beamBridgeWords = effectiveInputs?.bridgeWords
                         )
                         assembleFlypy14(refined)
                     },
@@ -1421,7 +1424,7 @@ class RimeInputEngine(
         }
         val (inCompPrefix, _) = T9PinyinHelper.splitRimePreedit(rimeCtx.preedit.ifEmpty { currentRawCode })
         val (prevPrevWord, prevWord) = resolveContextPrevWords()
-        val stdBeamSlotsPair = if (
+        val stdBeamInputs = if (
             isFlypy26Mode &&
             inCompPrefix.isEmpty() &&
             !isFixedCandidateOrder &&
@@ -1430,12 +1433,13 @@ class RimeInputEngine(
             if (!flypy14SlotCharIndex.isLoaded) {
                 triggerLazyNeuralRecoveryAsync()
             }
-            flypy14SlotCharIndex.resolveSlotsWithPriorsForRawCode(currentRawCode)
+            flypy14SlotCharIndex.resolveBeamInputsForRawCode(currentRawCode)
         } else {
             null
         }
-        val stdBeamSlots = stdBeamSlotsPair?.first
-        val stdBeamPriors = stdBeamSlotsPair?.second
+        val stdBeamSlots = stdBeamInputs?.slotCharLists
+        val stdBeamPriors = stdBeamInputs?.slotPriors
+        val stdBeamBridges = stdBeamInputs?.bridgeWords
         val canRunStdNeural = inCompPrefix.isEmpty() &&
             contextReranker.isNeuralRefinementEligible(
                 rimeCandidateMeta = rimeCtx.candidates,
@@ -1460,7 +1464,8 @@ class RimeInputEngine(
                 neuralScorer = if (deferNeural) null else neuralSentenceScorer,
                 beamSlotCharLists = if (deferNeural) null else stdBeamSlots,
                 neuralBeamDecoder = if (deferNeural || !isFlypy26Mode) null else neuralBeamDecoder,
-                beamSlotPriors = if (deferNeural) null else stdBeamPriors
+                beamSlotPriors = if (deferNeural) null else stdBeamPriors,
+                beamBridgeWords = if (deferNeural) null else stdBeamBridges
             )
         } else {
             rawEngineCands.mapIndexed { idx, c -> CandidateContextReranker.IndexedCandidate(c, idx) }
@@ -1515,8 +1520,8 @@ class RimeInputEngine(
                     if (ensureHook != null && (!NeuralRerankerBridge.isLoaded() || (isFlypy26Mode && !flypy14SlotCharIndex.isLoaded))) {
                         runCatching { ensureHook.invoke() }
                     }
-                    val effectiveSlotsPair = if (isFlypy26Mode) {
-                        stdBeamSlotsPair ?: flypy14SlotCharIndex.resolveSlotsWithPriorsForRawCode(rawCodeSnapshot)
+                    val effectiveInputs = if (isFlypy26Mode) {
+                        stdBeamInputs ?: flypy14SlotCharIndex.resolveBeamInputsForRawCode(rawCodeSnapshot)
                     } else {
                         null
                     }
@@ -1528,9 +1533,10 @@ class RimeInputEngine(
                         contextScorer = ctxScorer,
                         rimeCandidateMeta = rimeCtx.candidates,
                         neuralScorer = scorer,
-                        beamSlotCharLists = effectiveSlotsPair?.first,
+                        beamSlotCharLists = effectiveInputs?.slotCharLists,
                         neuralBeamDecoder = beamDec,
-                        beamSlotPriors = effectiveSlotsPair?.second
+                        beamSlotPriors = effectiveInputs?.slotPriors,
+                        beamBridgeWords = effectiveInputs?.bridgeWords
                     )
                     assembleStd(refined)
                 },

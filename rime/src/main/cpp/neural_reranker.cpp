@@ -1676,7 +1676,8 @@ std::vector<BeamCandidateResult> NeuralReranker::BeamDecodeSlotsTryLock(
     int early_steps,
     int top_k,
     const std::vector<std::vector<float>>* slot_priors,
-    bool exact_logz) {
+    bool exact_logz,
+    const std::vector<std::string>* bridge_words) {
   std::unique_lock<std::mutex> lock(mutex_, std::try_to_lock);
   if (!lock.owns_lock() || !loaded_ || slot_char_lists.empty()) {
     return {};
@@ -1689,7 +1690,8 @@ std::vector<BeamCandidateResult> NeuralReranker::BeamDecodeSlotsTryLock(
       early_steps,
       top_k,
       slot_priors,
-      exact_logz);
+      exact_logz,
+      bridge_words);
 }
 
 std::vector<BeamCandidateResult> NeuralReranker::BeamDecodeSlots(
@@ -1700,7 +1702,8 @@ std::vector<BeamCandidateResult> NeuralReranker::BeamDecodeSlots(
     int early_steps,
     int top_k,
     const std::vector<std::vector<float>>* slot_priors,
-    bool exact_logz) {
+    bool exact_logz,
+    const std::vector<std::string>* bridge_words) {
   std::lock_guard<std::mutex> lock(mutex_);
   if (!loaded_ || slot_char_lists.empty()) {
     return {};
@@ -1713,7 +1716,8 @@ std::vector<BeamCandidateResult> NeuralReranker::BeamDecodeSlots(
       early_steps,
       top_k,
       slot_priors,
-      exact_logz);
+      exact_logz,
+      bridge_words);
 }
 
 std::vector<BeamCandidateResult> NeuralReranker::BeamDecodeSlotsLocked(
@@ -1724,7 +1728,11 @@ std::vector<BeamCandidateResult> NeuralReranker::BeamDecodeSlotsLocked(
     int early_steps,
     int top_k,
     const std::vector<std::vector<float>>* slot_priors,
-    bool exact_logz) {
+    bool exact_logz,
+    const std::vector<std::string>* bridge_words) {
+  constexpr float kLocalWordBonus = 1.0f;
+  constexpr int kMaxBridgeNodes = 4;
+
   const int safe_early = std::max(1, std::min(32, early_beam));
   const int safe_late = std::max(1, std::min(32, late_beam));
   const int safe_early_steps = std::max(0, std::min(32, early_steps));
@@ -1755,31 +1763,53 @@ std::vector<BeamCandidateResult> NeuralReranker::BeamDecodeSlotsLocked(
     return cached.empty();
   };
 
+  auto bridgeWordsMatch = [&](int step) -> bool {
+    const std::string& cached = beam_levels_[static_cast<size_t>(step)].bridge_words;
+    if (bridge_words != nullptr && static_cast<size_t>(step) < bridge_words->size()) {
+      return cached == (*bridge_words)[static_cast<size_t>(step)];
+    }
+    return cached.empty();
+  };
+
   int cached_match = 0;
   const int max_check = std::min(num_slots, static_cast<int>(beam_levels_.size()));
   while (cached_match < max_check &&
          beam_levels_[static_cast<size_t>(cached_match)].slot_chars ==
              slot_char_lists[static_cast<size_t>(cached_match)] &&
          priorsMatch(cached_match) &&
+         bridgeWordsMatch(cached_match) &&
          beam_levels_[static_cast<size_t>(cached_match)].beam_width == widthForStep(cached_match) &&
          !beam_levels_[static_cast<size_t>(cached_match)].nodes.empty()) {
     ++cached_match;
   }
 
-  if (cached_match < num_slots) {
+  if (cached_match < static_cast<int>(beam_levels_.size())) {
     beam_levels_.resize(static_cast<size_t>(cached_match));
+  }
+  const int frontier_idx = (cached_match < num_slots) ? (cached_match - 1) : (num_slots - 1);
+  if (frontier_idx >= 0 && frontier_idx < static_cast<int>(beam_levels_.size())) {
+    auto& frontier = beam_levels_[static_cast<size_t>(frontier_idx)];
+    if (frontier.base_node_count > 0 && frontier.nodes.size() > frontier.base_node_count) {
+      frontier.nodes.resize(frontier.base_node_count);
+    }
   }
 
   struct Transition {
-    double score;
+    double rank_score;
+    double pure_score;
     int parent_idx;
+    int32_t token_id;
+  };
+  struct ScoredChar {
+    float rank_lp;
+    float pure_lp;
     int32_t token_id;
   };
 
   std::vector<int32_t> raw_ids;
   std::vector<int32_t> cand_ids;
   std::vector<float> cand_priors;
-  std::vector<std::pair<float, int32_t>> scored_chars;
+  std::vector<ScoredChar> scored_chars;
   std::vector<Transition> transitions;
 
   for (int s = cached_match; s < num_slots; ++s) {
@@ -1823,24 +1853,57 @@ std::vector<BeamCandidateResult> NeuralReranker::BeamDecodeSlotsLocked(
       scored_chars.reserve(cand_ids.size());
       for (size_t ci = 0; ci < cand_ids.size(); ++ci) {
         const float lp = RawTokenLogitLocked(h0, cand_ids[ci]) - log_z + cand_priors[ci];
-        scored_chars.emplace_back(lp, cand_ids[ci]);
+        scored_chars.push_back(ScoredChar{lp, lp, cand_ids[ci]});
       }
       const size_t keep = std::min(static_cast<size_t>(b_width), scored_chars.size());
       std::partial_sort(
           scored_chars.begin(),
           scored_chars.begin() + static_cast<ptrdiff_t>(keep),
           scored_chars.end(),
-          [](const auto& a, const auto& b) { return a.first > b.first; });
+          [](const ScoredChar& a, const ScoredChar& b) { return a.rank_lp > b.rank_lp; });
       for (size_t i = 0; i < keep; ++i) {
-        transitions.push_back(Transition{
-            static_cast<double>(scored_chars[i].first), -1, scored_chars[i].second});
+        const double sc = static_cast<double>(scored_chars[i].pure_lp);
+        transitions.push_back(Transition{sc, sc, -1, scored_chars[i].token_id});
       }
     } else {
       MaterializeBeamLevelLocked(s - 1, prefix_len);
-      auto& parents = beam_levels_[static_cast<size_t>(s - 1)].nodes;
-      transitions.reserve(parents.size() * static_cast<size_t>(b_width));
-      for (size_t p = 0; p < parents.size(); ++p) {
+      auto& prev_level = beam_levels_[static_cast<size_t>(s - 1)];
+      auto& parents = prev_level.nodes;
+      const size_t base_parent_count =
+          (prev_level.base_node_count > 0 && prev_level.base_node_count <= parents.size())
+              ? prev_level.base_node_count
+              : parents.size();
+
+      std::vector<std::pair<int32_t, int32_t>> step_word_pairs;
+      const std::string* step_bw_str =
+          (bridge_words != nullptr && static_cast<size_t>(s) < bridge_words->size())
+              ? &(*bridge_words)[static_cast<size_t>(s)]
+              : nullptr;
+      if (step_bw_str != nullptr && !step_bw_str->empty()) {
+        std::vector<int32_t> tmp_bw;
+        EncodeUtf8ToIds(*step_bw_str, tmp_bw);
+        step_word_pairs.reserve(tmp_bw.size() / 2);
+        for (size_t bi = 0; bi + 1 < tmp_bw.size(); bi += 2) {
+          const int32_t w0 = tmp_bw[bi];
+          const int32_t w1 = tmp_bw[bi + 1];
+          if (w0 == unk_id_ || w1 == unk_id_ || w0 < 0 || w0 >= cfg_.vocab ||
+              w1 < 0 || w1 >= cfg_.vocab) {
+            continue;
+          }
+          step_word_pairs.emplace_back(w0, w1);
+        }
+      }
+      auto isDictWordPair = [&](int32_t prev_tid, int32_t cur_tid) -> bool {
+        for (const auto& wp : step_word_pairs) {
+          if (wp.first == prev_tid && wp.second == cur_tid) return true;
+        }
+        return false;
+      };
+
+      transitions.reserve(base_parent_count * static_cast<size_t>(b_width) + 16);
+      for (size_t p = 0; p < base_parent_count; ++p) {
         const float* ph = parents[p].hidden.data();
+        const int32_t p_tid = parents[p].token_id;
         float log_z = 0.0f;
         if (!cfg_.self_normalized) {
           if (!parents[p].log_z_computed) {
@@ -1852,21 +1915,256 @@ std::vector<BeamCandidateResult> NeuralReranker::BeamDecodeSlotsLocked(
         scored_chars.clear();
         scored_chars.reserve(cand_ids.size());
         for (size_t ci = 0; ci < cand_ids.size(); ++ci) {
-          const float lp = RawTokenLogitLocked(ph, cand_ids[ci]) - log_z + cand_priors[ci];
-          scored_chars.emplace_back(lp, cand_ids[ci]);
+          const int32_t tid = cand_ids[ci];
+          const float pure_lp = RawTokenLogitLocked(ph, tid) - log_z + cand_priors[ci];
+          const float rank_lp =
+              pure_lp + (isDictWordPair(p_tid, tid) ? kLocalWordBonus : 0.0f);
+          scored_chars.push_back(ScoredChar{rank_lp, pure_lp, tid});
         }
         const size_t keep = std::min(static_cast<size_t>(b_width), scored_chars.size());
         std::partial_sort(
             scored_chars.begin(),
             scored_chars.begin() + static_cast<ptrdiff_t>(keep),
             scored_chars.end(),
-            [](const auto& a, const auto& b) { return a.first > b.first; });
+            [](const ScoredChar& a, const ScoredChar& b) { return a.rank_lp > b.rank_lp; });
         const double base_score = parents[p].cum_score;
         for (size_t i = 0; i < keep; ++i) {
           transitions.push_back(Transition{
-              base_score + static_cast<double>(scored_chars[i].first),
+              base_score + static_cast<double>(scored_chars[i].rank_lp),
+              base_score + static_cast<double>(scored_chars[i].pure_lp),
               static_cast<int>(p),
-              scored_chars[i].second});
+              scored_chars[i].token_id});
+        }
+      }
+
+      // Adaptive sparse-start 2-char lexicon bridge rescue (s >= 1, up to 4 nodes = 1 NEON batch4).
+      // Recovers garden-path pruned first characters (w0) of high-frequency 2-char words
+      // without accumulating local_wb into BeamNode::cum_score.
+      if (!step_word_pairs.empty()) {
+        std::vector<int32_t> prev_raw_ids;
+        EncodeUtf8ToIds(slot_char_lists[static_cast<size_t>(s - 1)], prev_raw_ids);
+        const std::vector<float>* prev_sp =
+            (slot_priors != nullptr && static_cast<size_t>(s - 1) < slot_priors->size())
+                ? &(*slot_priors)[static_cast<size_t>(s - 1)]
+                : nullptr;
+        auto findPriorInPrev = [&](int32_t tid, float& out_pr) -> bool {
+          for (size_t ri = 0; ri < prev_raw_ids.size(); ++ri) {
+            if (prev_raw_ids[ri] == tid) {
+              out_pr = (prev_sp != nullptr && ri < prev_sp->size()) ? (*prev_sp)[ri] : 0.0f;
+              return true;
+            }
+          }
+          return false;
+        };
+        auto findPriorInCur = [&](int32_t tid, float& out_pr) -> bool {
+          for (size_t ci = 0; ci < cand_ids.size(); ++ci) {
+            if (cand_ids[ci] == tid) {
+              out_pr = cand_priors[ci];
+              return true;
+            }
+          }
+          return false;
+        };
+
+        struct BridgePair {
+          int32_t w0;
+          int32_t w1;
+          float pr0;
+          float pr1;
+        };
+        std::vector<BridgePair> b_pairs;
+        b_pairs.reserve(step_word_pairs.size());
+        for (const auto& wp : step_word_pairs) {
+          float pr0 = 0.0f;
+          float pr1 = 0.0f;
+          if (!findPriorInPrev(wp.first, pr0) || !findPriorInCur(wp.second, pr1)) continue;
+          b_pairs.push_back(BridgePair{wp.first, wp.second, pr0, pr1});
+        }
+
+        if (!b_pairs.empty()) {
+          std::unordered_map<int32_t, int> live_w0_counts;
+          for (size_t p = 0; p < base_parent_count; ++p) {
+            ++live_w0_counts[parents[p].token_id];
+          }
+
+          struct RescueCandidate {
+            int gp_idx;  // -1 when s == 1 (prefix hidden)
+            int32_t w0;
+            double cum_score_w0;
+            std::vector<std::pair<int32_t, float>> w1s;
+          };
+          std::vector<RescueCandidate> rescues;
+
+          auto scanGrandparent = [&](int gp_id, const float* gph, double gp_cum, float gp_log_z) {
+            for (const auto& bp : b_pairs) {
+              bool exists = false;
+              for (size_t p = 0; p < base_parent_count; ++p) {
+                if (parents[p].parent_idx == gp_id && parents[p].token_id == bp.w0) {
+                  exists = true;
+                  break;
+                }
+              }
+              if (exists) continue;
+
+              int r_pos = -1;
+              for (size_t ri = 0; ri < rescues.size(); ++ri) {
+                if (rescues[ri].gp_idx == gp_id && rescues[ri].w0 == bp.w0) {
+                  r_pos = static_cast<int>(ri);
+                  break;
+                }
+              }
+              if (r_pos < 0) {
+                const float lp0 = RawTokenLogitLocked(gph, bp.w0) - gp_log_z + bp.pr0;
+                RescueCandidate rc;
+                rc.gp_idx = gp_id;
+                rc.w0 = bp.w0;
+                rc.cum_score_w0 = gp_cum + static_cast<double>(lp0);
+                rc.w1s.emplace_back(bp.w1, bp.pr1);
+                rescues.push_back(std::move(rc));
+              } else {
+                auto& w1s = rescues[static_cast<size_t>(r_pos)].w1s;
+                bool dup_w1 = false;
+                for (const auto& existing_w1 : w1s) {
+                  if (existing_w1.first == bp.w1) {
+                    dup_w1 = true;
+                    break;
+                  }
+                }
+                if (!dup_w1) {
+                  w1s.emplace_back(bp.w1, bp.pr1);
+                }
+              }
+            }
+          };
+
+          if (s == 1) {
+            float pref_log_z = 0.0f;
+            if (!cfg_.self_normalized) {
+              if (!cached_prefix_log_z_valid_) {
+                cached_prefix_log_z_ = ComputeVocabLogZLocked(cached_prefix_hidden_.data());
+                cached_prefix_log_z_valid_ = true;
+              }
+              pref_log_z = cached_prefix_log_z_;
+            }
+            scanGrandparent(-1, cached_prefix_hidden_.data(), 0.0, pref_log_z);
+          } else {
+            auto& gp_level = beam_levels_[static_cast<size_t>(s - 2)];
+            const size_t gp_limit =
+                (gp_level.base_node_count > 0 && gp_level.base_node_count <= gp_level.nodes.size())
+                    ? gp_level.base_node_count
+                    : gp_level.nodes.size();
+            for (size_t gp = 0; gp < gp_limit; ++gp) {
+              auto& gp_node = gp_level.nodes[gp];
+              if (!gp_node.kv_computed) continue;
+              float gp_log_z = 0.0f;
+              if (!cfg_.self_normalized) {
+                if (!gp_node.log_z_computed) {
+                  gp_node.cached_log_z = ComputeVocabLogZLocked(gp_node.hidden.data());
+                  gp_node.log_z_computed = true;
+                }
+                gp_log_z = gp_node.cached_log_z;
+              }
+              scanGrandparent(
+                  static_cast<int>(gp), gp_node.hidden.data(), gp_node.cum_score, gp_log_z);
+            }
+          }
+
+          if (!rescues.empty()) {
+            std::sort(
+                rescues.begin(),
+                rescues.end(),
+                [](const RescueCandidate& a, const RescueCandidate& b) {
+                  return a.cum_score_w0 > b.cum_score_w0;
+                });
+
+            std::vector<RescueCandidate> picked;
+            picked.reserve(static_cast<size_t>(kMaxBridgeNodes));
+            std::unordered_map<int, int> gp_used;
+            std::unordered_map<int32_t, int> w0_used;
+            const int max_per_gp = (s == 1) ? kMaxBridgeNodes : 1;
+
+            for (const auto& rc : rescues) {
+              if (gp_used[rc.gp_idx] >= max_per_gp) continue;
+              const auto live_it = live_w0_counts.find(rc.w0);
+              const int live_cnt = (live_it != live_w0_counts.end()) ? live_it->second : 0;
+              const int eff_w0_cap = (live_cnt >= 3) ? 1 : 2;
+              if (w0_used[rc.w0] >= eff_w0_cap) continue;
+              ++gp_used[rc.gp_idx];
+              ++w0_used[rc.w0];
+              picked.push_back(rc);
+              if (static_cast<int>(picked.size()) >= kMaxBridgeNodes) break;
+            }
+
+            if (!picked.empty()) {
+              std::vector<int> rescue_node_indices;
+              rescue_node_indices.reserve(picked.size());
+              for (const auto& rc : picked) {
+                BeamNode rnode;
+                rnode.token_id = rc.w0;
+                rnode.parent_idx = rc.gp_idx;
+                rnode.cum_score = rc.cum_score_w0;
+                if (s == 1) {
+                  rnode.text = id_to_utf8_[static_cast<size_t>(rc.w0)];
+                } else {
+                  const auto& gp_text =
+                      beam_levels_[static_cast<size_t>(s - 2)]
+                          .nodes[static_cast<size_t>(rc.gp_idx)]
+                          .text;
+                  rnode.text.reserve(gp_text.size() + 4);
+                  rnode.text.append(gp_text);
+                  rnode.text.append(id_to_utf8_[static_cast<size_t>(rc.w0)]);
+                }
+                rnode.kv_computed = false;
+                rnode.log_z_computed = false;
+                rnode.cached_log_z = 0.0f;
+                const int new_idx = static_cast<int>(parents.size());
+                parents.push_back(std::move(rnode));
+                rescue_node_indices.push_back(new_idx);
+              }
+
+              // Materialize all <= 4 rescued w0 nodes in one 4-lane NEON batch
+              StepBeamBatchLocked(
+                  s - 1,
+                  rescue_node_indices.data(),
+                  static_cast<int>(rescue_node_indices.size()),
+                  prefix_len);
+
+              if (!cfg_.self_normalized) {
+                std::vector<const float*> rn_hiddens(rescue_node_indices.size(), nullptr);
+                std::vector<float> rn_log_z(rescue_node_indices.size(), 0.0f);
+                for (size_t ri = 0; ri < rescue_node_indices.size(); ++ri) {
+                  rn_hiddens[ri] =
+                      parents[static_cast<size_t>(rescue_node_indices[ri])].hidden.data();
+                }
+                ComputeVocabLogZBatchPaddedLocked(
+                    rn_hiddens.data(),
+                    static_cast<int>(rn_hiddens.size()),
+                    rn_log_z.data());
+                for (size_t ri = 0; ri < rescue_node_indices.size(); ++ri) {
+                  auto& rn = parents[static_cast<size_t>(rescue_node_indices[ri])];
+                  rn.cached_log_z = rn_log_z[ri];
+                  rn.log_z_computed = true;
+                }
+              }
+
+              for (size_t ri = 0; ri < picked.size(); ++ri) {
+                const int p_idx = rescue_node_indices[ri];
+                const BeamNode& rn = parents[static_cast<size_t>(p_idx)];
+                const float* rnh = rn.hidden.data();
+                const float rn_lz = cfg_.self_normalized ? 0.0f : rn.cached_log_z;
+                for (const auto& w1p : picked[ri].w1s) {
+                  const float pure_lp1 =
+                      RawTokenLogitLocked(rnh, w1p.first) - rn_lz + w1p.second;
+                  const float rank_lp1 = pure_lp1 + kLocalWordBonus;
+                  transitions.push_back(Transition{
+                      rn.cum_score + static_cast<double>(rank_lp1),
+                      rn.cum_score + static_cast<double>(pure_lp1),
+                      p_idx,
+                      w1p.first});
+                }
+              }
+            }
+          }
         }
       }
     }
@@ -1874,12 +2172,18 @@ std::vector<BeamCandidateResult> NeuralReranker::BeamDecodeSlotsLocked(
     std::sort(
         transitions.begin(),
         transitions.end(),
-        [](const Transition& a, const Transition& b) { return a.score > b.score; });
+        [](const Transition& a, const Transition& b) {
+          if (a.rank_score != b.rank_score) return a.rank_score > b.rank_score;
+          return a.pure_score > b.pure_score;
+        });
 
     BeamLevel next_level;
     next_level.slot_chars = slot_char_lists[static_cast<size_t>(s)];
     if (sp != nullptr) {
       next_level.slot_priors = *sp;
+    }
+    if (bridge_words != nullptr && static_cast<size_t>(s) < bridge_words->size()) {
+      next_level.bridge_words = (*bridge_words)[static_cast<size_t>(s)];
     }
     next_level.beam_width = b_width;
     next_level.nodes.reserve(static_cast<size_t>(b_width));
@@ -1907,7 +2211,7 @@ std::vector<BeamCandidateResult> NeuralReranker::BeamDecodeSlotsLocked(
       BeamNode node;
       node.token_id = tr.token_id;
       node.parent_idx = tr.parent_idx;
-      node.cum_score = tr.score;
+      node.cum_score = tr.pure_score;
       node.text = std::move(text);
       node.kv_computed = false;
       node.log_z_computed = false;
@@ -1921,18 +2225,35 @@ std::vector<BeamCandidateResult> NeuralReranker::BeamDecodeSlotsLocked(
     if (next_level.nodes.empty()) {
       return {};
     }
+    next_level.base_node_count = next_level.nodes.size();
     beam_levels_.push_back(std::move(next_level));
   }
 
-  const auto& final_nodes = beam_levels_[static_cast<size_t>(num_slots - 1)].nodes;
-  const size_t out_count = std::min(static_cast<size_t>(safe_top_k), final_nodes.size());
+  const auto& final_level = beam_levels_[static_cast<size_t>(num_slots - 1)];
+  const auto& final_nodes = final_level.nodes;
+  const size_t base_final_count =
+      (final_level.base_node_count > 0 && final_level.base_node_count <= final_nodes.size())
+          ? final_level.base_node_count
+          : final_nodes.size();
+  const size_t out_count = std::min(static_cast<size_t>(safe_top_k), base_final_count);
   const double inv_len = 1.0 / static_cast<double>(num_slots);
+
+  // Pre-sort final beam indices by pure cum_score (without search-only local_wb) so final
+  // top-k / top-8 exact logZ rescoring is unbiased and never truncates high-pure beams on len=3.
+  std::vector<size_t> pure_order(base_final_count);
+  for (size_t i = 0; i < base_final_count; ++i) {
+    pure_order[i] = i;
+  }
+  std::stable_sort(
+      pure_order.begin(),
+      pure_order.end(),
+      [&](size_t a, size_t b) { return final_nodes[a].cum_score > final_nodes[b].cum_score; });
 
   if (exact_logz && cfg_.self_normalized) {
     const size_t rescore_count =
-        std::min(final_nodes.size(), static_cast<size_t>(std::max(safe_top_k, 8)));
+        std::min(pure_order.size(), static_cast<size_t>(std::max(safe_top_k, 8)));
 
-    // Collect unique uncached ancestor hidden states across the top-rescore_count final beams.
+    // Collect unique uncached ancestor hidden states across the top-rescore_count pure beams.
     // Level 0..(num_slots-2) ancestors are already materialized during beam expansion.
     struct PendingNode {
       int level;   // -1 for prefix hidden
@@ -1948,7 +2269,8 @@ std::vector<BeamCandidateResult> NeuralReranker::BeamDecodeSlotsLocked(
       pending_hiddens.push_back(cached_prefix_hidden_.data());
     }
 
-    for (size_t b = 0; b < rescore_count; ++b) {
+    for (size_t r = 0; r < rescore_count; ++r) {
+      const size_t b = pure_order[r];
       int cur_parent = final_nodes[b].parent_idx;
       for (int lvl = num_slots - 2; lvl >= 0; --lvl) {
         const BeamNode& anc =
@@ -1995,7 +2317,8 @@ std::vector<BeamCandidateResult> NeuralReranker::BeamDecodeSlotsLocked(
     };
     std::vector<RescoredBeam> rescored;
     rescored.reserve(rescore_count);
-    for (size_t b = 0; b < rescore_count; ++b) {
+    for (size_t r = 0; r < rescore_count; ++r) {
+      const size_t b = pure_order[r];
       double total_log_z = static_cast<double>(cached_prefix_log_z_);
       int cur_parent = final_nodes[b].parent_idx;
       for (int lvl = num_slots - 2; lvl >= 0; --lvl) {
@@ -2027,9 +2350,10 @@ std::vector<BeamCandidateResult> NeuralReranker::BeamDecodeSlotsLocked(
   std::vector<BeamCandidateResult> results;
   results.reserve(out_count);
   for (size_t i = 0; i < out_count; ++i) {
+    const size_t idx = pure_order[i];
     results.push_back(BeamCandidateResult{
-        final_nodes[i].text,
-        static_cast<float>(final_nodes[i].cum_score * inv_len)});
+        final_nodes[idx].text,
+        static_cast<float>(final_nodes[idx].cum_score * inv_len)});
   }
   return results;
 }

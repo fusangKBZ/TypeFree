@@ -1205,6 +1205,7 @@ Java_com_typefree_rime_NeuralRerankerBridge_nativeBeamDecodeSlotsUtf8(
     jbyteArray contextUtf8,
     jobjectArray slotCharsUtf8,
     jobjectArray slotPriorsArr,
+    jobjectArray bridgeWordsUtf8,
     jint earlyBeam,
     jint lateBeam,
     jint earlySteps,
@@ -1244,6 +1245,18 @@ Java_com_typefree_rime_NeuralRerankerBridge_nativeBeamDecodeSlotsUtf8(
     priors_ptr = &priors;
   }
 
+  std::vector<std::string> bridges;
+  const std::vector<std::string>* bridges_ptr = nullptr;
+  if (bridgeWordsUtf8 && env->GetArrayLength(bridgeWordsUtf8) == count) {
+    bridges.reserve(static_cast<size_t>(count));
+    for (jsize i = 0; i < count; ++i) {
+      auto arr = static_cast<jbyteArray>(env->GetObjectArrayElement(bridgeWordsUtf8, i));
+      bridges.push_back(jbyteArrayToStdString(env, arr));
+      if (arr) env->DeleteLocalRef(arr);
+    }
+    bridges_ptr = &bridges;
+  }
+
   auto decoded = globalNeuralReranker().BeamDecodeSlotsTryLock(
       ctx,
       slots,
@@ -1252,7 +1265,8 @@ Java_com_typefree_rime_NeuralRerankerBridge_nativeBeamDecodeSlotsUtf8(
       static_cast<int>(earlySteps),
       static_cast<int>(topK),
       priors_ptr,
-      true);
+      true,
+      bridges_ptr);
 
   jobjectArray out = env->NewObjectArray(static_cast<jsize>(decoded.size()), byteArrCls, nullptr);
   if (!out) return nullptr;
