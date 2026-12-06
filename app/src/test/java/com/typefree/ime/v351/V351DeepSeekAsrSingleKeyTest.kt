@@ -12,8 +12,8 @@ import com.typefree.ime.data.ProviderCredential
 import com.typefree.ime.data.SecretVault
 import com.typefree.ime.data.SttConfig
 import com.typefree.ime.data.SttProtocol
+import com.typefree.ime.data.ThinkingMode
 import com.typefree.ime.data.UnifiedProviderCatalog
-import com.typefree.ime.ime.jev.JevDomainProfile
 import com.typefree.ime.network.AiPipelineEngine
 import com.typefree.ime.network.EndpointResolver
 import com.typefree.ime.ui.screens.ApiConfigBackupHelper
@@ -29,6 +29,8 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -156,7 +158,7 @@ class V351DeepSeekAsrSingleKeyTest {
     }
 
     @Test
-    fun singleDeepSeekKey_drivesFullLoop_asrPolishAskAiAndJevCopilot_andSupportsThirdPartySttRetention() = runBlocking {
+    fun singleDeepSeekKey_drivesFullLoop_asrPolishAndAskAi_andSupportsThirdPartySttRetention() = runBlocking {
         // 1. User enters 1 DeepSeek Key and clicks 1-tap activate -> full loop ready
         val initialWithKey = UnifiedProviderCatalog.updateProviderCredential(
             AppSettings(),
@@ -181,7 +183,7 @@ class V351DeepSeekAsrSingleKeyTest {
         assertTrue(SetupStatsHelper.isApiConfigured(fullLoopSettings))
         assertTrue(SetupStatsHelper.formatActivePipelineBadge(fullLoopSettings).contains("DeepSeek ASR"))
 
-        // 2. Verify full voice pipeline (Stage 1 /v1/tools/asr + Stage 2 /v1/chat/completions), Ask AI, and Jev Copilot
+        // 2. Verify full voice pipeline (Stage 1 /v1/tools/asr + Stage 2 /v1/chat/completions) and Ask AI
         val visitedPaths = mutableListOf<String>()
         val mockClient = OkHttpClient.Builder()
             .addInterceptor { chain ->
@@ -199,20 +201,7 @@ class V351DeepSeekAsrSingleKeyTest {
                         """{"request_id":"req_asr_1","text":"嗯那个帮我跟王总确认明天下午三点的评审会","duration_ms":2800}"""
                     }
                     else -> {
-                        val buf = Buffer()
-                        req.body?.writeTo(buf)
-                        val reqText = buf.readUtf8()
-                        val content = if (reqText.contains("<subtext>")) {
-                            """
-                            <subtext>对方在确认会议时间，需干脆敲定。</subtext>
-                            <opt tag="稳妥推进" risk="low">王总，明天下午三点的评审会我这边没问题，准时参会。</opt>
-                            <opt tag="确认议程" risk="low">好的王总，明天下午三点见，相关材料我会提前发群里。</opt>
-                            <opt tag="改期协商" risk="mid">王总，明天下午三点略微冲突，看能否顺延半小时到三点半？</opt>
-                            <weights>0.5,0.35,0.15</weights>
-                            """.trimIndent()
-                        } else {
-                            "王总，跟您确认一下明天下午三点的评审会。"
-                        }
+                        val content = "王总，跟您确认一下明天下午三点的评审会。"
                         val escaped = content.replace("\n", "\\n").replace("\"", "\\\"")
                         """{"choices":[{"message":{"role":"assistant","content":"$escaped"}}]}"""
                     }
@@ -254,17 +243,6 @@ class V351DeepSeekAsrSingleKeyTest {
             targetAppName = "飞书"
         ).getOrThrow()
         assertEquals("王总，跟您确认一下明天下午三点的评审会。", askAiResult.finalOutput)
-
-        val jevResult = engine.runJevCopilot(
-            settings = fullLoopSettings,
-            activeStyle = DefaultPresets.defaultStyles().first(),
-            domainProfile = JevDomainProfile.FORMAL_WORKFLOW,
-            targetAppName = "飞书",
-            chatContextMessages = listOf("对方: 明天下午三点评审会能参加吗？"),
-            wavFile = tempWav
-        ).getOrThrow()
-        assertEquals(3, jevResult.first.options.size)
-        assertEquals("嗯那个帮我跟王总确认明天下午三点的评审会", jevResult.second)
 
         // 3. Verify switching between third-party streaming STT retention and DeepSeek single-Key full loop
         val withGeminiLiveStt = UnifiedProviderCatalog.selectSttProvider(
@@ -355,5 +333,73 @@ class V351DeepSeekAsrSingleKeyTest {
         assertEquals("deepseek-asr", repo2.settings.value.sttConfig.model)
         assertEquals("sk-ds-minimal", repo2.settings.value.sttConfig.apiKey)
         assertEquals("sk-ds-minimal", repo2.settings.value.llmConfig.apiKey)
+    }
+
+    @Test
+    fun deepSeekQuickSetup_autoBindsVaultStt_clarifiesMissingSttError_andGeminiThinkingConfigDefaults() = runBlocking {
+        val missingThirdPartyStt = UnifiedProviderCatalog.applyQuickProviderSetup(
+            settings = UnifiedProviderCatalog.updateProviderCredential(
+                AppSettings(),
+                ProviderCredential(
+                    providerId = UnifiedProviderCatalog.ID_DEEPSEEK,
+                    apiKey = "sk-ds-only-123"
+                )
+            ),
+            providerId = UnifiedProviderCatalog.ID_DEEPSEEK,
+            keepExistingThirdPartyStt = true
+        )
+        assertFalse(UnifiedProviderCatalog.hasConfiguredSttCredential(missingThirdPartyStt.sttConfig))
+
+        val dummyWav = File.createTempFile("ds_missing_stt_", ".wav").apply {
+            writeBytes(ByteArray(128) { 1 })
+            deleteOnExit()
+        }
+        val engine = AiPipelineEngine()
+        val voiceErr = engine.processVoiceAudio(
+            wavFile = dummyWav,
+            settings = missingThirdPartyStt,
+            activeStyle = DefaultPresets.defaultStyles().first(),
+            targetAppName = "微信",
+            selectedText = "",
+            surroundingBeforeCursor = ""
+        ).exceptionOrNull()
+        assertNotNull(voiceErr)
+        assertTrue(
+            "Missing STT with DeepSeek must explain Stage-1 vs Stage-2 clearly: ${voiceErr!!.message}",
+            voiceErr.message!!.contains("deepseek-chat") && voiceErr.message!!.contains("一阶段")
+        )
+
+        val withSiliconFlowAndDeepSeek = UnifiedProviderCatalog.applyQuickProviderSetup(
+            settings = missingThirdPartyStt.copy(
+                providerVault = missingThirdPartyStt.providerVault + (
+                    UnifiedProviderCatalog.ID_SILICONFLOW to ProviderCredential(
+                        providerId = UnifiedProviderCatalog.ID_SILICONFLOW,
+                        apiKey = "sk-sf-stt-999"
+                    )
+                )
+            ),
+            providerId = UnifiedProviderCatalog.ID_DEEPSEEK,
+            keepExistingThirdPartyStt = true
+        )
+        assertEquals(SttProtocol.OPENAI_HTTP, withSiliconFlowAndDeepSeek.sttConfig.protocol)
+        assertEquals("FunAudioLLM/SenseVoiceSmall", withSiliconFlowAndDeepSeek.sttConfig.model)
+        assertEquals("sk-sf-stt-999", withSiliconFlowAndDeepSeek.sttConfig.apiKey)
+        assertTrue(UnifiedProviderCatalog.hasConfiguredSttCredential(withSiliconFlowAndDeepSeek.sttConfig))
+
+        // Default AUTO remains null on gemini-3.8-flash for Stage-2 dictation speed
+        val defaultAuto = AiPipelineEngine.buildGeminiGenerationConfig(
+            model = "gemini-3.8-flash",
+            temperature = 0.2f,
+            thinkingMode = ThinkingMode.AUTO
+        )
+        assertNull(defaultAuto)
+
+        // Explicit DISABLED on gemini-2.5-flash sends thinkingBudget=0 cleanly
+        val gemini25Disabled = AiPipelineEngine.buildGeminiGenerationConfig(
+            model = "gemini-2.5-flash",
+            temperature = 0.2f,
+            thinkingMode = ThinkingMode.DISABLED
+        )!!
+        assertEquals(0, gemini25Disabled.getAsJsonObject("thinkingConfig").get("thinkingBudget").asInt)
     }
 }

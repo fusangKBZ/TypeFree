@@ -54,7 +54,7 @@
 - **端侧离线与 BYOK 云端双轨 AI**：
   - 独立 `:local_ai` 进程集成 `sherpa-onnx` 离线语音（SenseVoiceSmall / Paraformer / Zipformer 等）与 `llama.cpp` 本地小模型净写改写，零 Key 断网可用；
   - 支持用户自带 Key（BYOK）直连 Google Gemini Live、火山豆包 SeedASR 2.0、阿里云百炼、DeepSeek、Groq 或本地 Ollama。
-- **极简不打扰交互**：空格键长按即可随时语音听写并即时上屏；顶栏与联想条按需浮现 **🔍 问 AI（支持多轮追问）**、**✍️ 零读屏纯净帮写** 与 **✦ Jev 军师（脱敏读屏）**；内置 450+ 通用 Unicode 表情面板（6 大分类），默认关闭轻触按键浮窗。
+- **极简不打扰交互**：空格键长按即可随时语音听写并即时上屏；顶栏与联想条按需浮现 **🔍 问 AI（支持多轮追问）** 与 **✍️ 零读屏纯净帮写**；内置 450+ 通用 Unicode 表情面板（6 大分类），默认关闭轻触按键浮窗。
 - **极致性能与稳定性**：进程级非阻塞 `RimeBridge` 锁 + JNI `std::unique_lock(..., std::try_to_lock)` 彻底杜绝切换语言/词库重载 ANR；中英切换消除 Keystore/JNI 同步卡顿；14 键 Rime Poet 调优提速 4 倍。
 
 ---
@@ -69,7 +69,7 @@ TypeFree (TypeNeo)
 └── app/             # Android IME 服务、Jetpack Compose 键盘/剪贴板/设置 UI 与全量回归测试
 ```
 
-更多历史与使用指南可参考 [`docs/`](docs/) 目录（如 [详细功能手册](docs/features-guide.md)、[国内 API 配置指南](docs/domestic-api-setup-guide.md)、[Jev 军师白皮书](docs/jev-decision-tree.md)）及架构规范 [AGENTS.md](AGENTS.md)。
+更多历史与使用指南可参考 [`docs/`](docs/) 目录（如 [详细功能手册](docs/features-guide.md)、[国内 API 配置指南](docs/domestic-api-setup-guide.md)）及架构规范 [AGENTS.md](AGENTS.md)。
 
 ---
 

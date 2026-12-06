@@ -50,7 +50,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.typefree.ime.data.stats.HeatmapDayCell
-import com.typefree.ime.data.stats.JevAxisTendencySummary
 import com.typefree.ime.data.stats.MonthlyTrendPoint
 import com.typefree.ime.ui.theme.LocalTypeFreeKeyboardPalette
 import com.typefree.ime.ui.theme.TypeFreeAmber
@@ -805,128 +804,6 @@ fun DualTrack24hWaveform(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum")
                 )
-            }
-        }
-    }
-}
-
-/**
- * 3-segment proportional strategy balance bar for Jev communication axis tendency.
- */
-@Composable
-fun JevAxisBalanceBar(
-    tendency: JevAxisTendencySummary,
-    modifier: Modifier = Modifier
-) {
-    val count = minOf(tendency.labels.size, tendency.percents.size)
-    if (count == 0) return
-
-    val safePercents = remember(tendency) {
-        (0 until count).map { tendency.percents[it].coerceAtLeast(0) }
-    }
-    val sum = remember(safePercents) { safePercents.sum() }
-    val fractions = safePercents.mapIndexed { idx, pct ->
-        val target = if (sum > 0) pct.toFloat() / sum.toFloat() else 1f / count.toFloat()
-        val animated by animateFloatAsState(
-            targetValue = target,
-            animationSpec = spring(dampingRatio = 0.80f, stiffness = Spring.StiffnessMediumLow),
-            label = "jevAxisSeg_$idx"
-        )
-        animated
-    }
-
-    val isDark = LocalTypeFreeKeyboardPalette.current.isDark
-    val segmentColors = listOf(
-        if (isDark) TypeFreeEmeraldLight else TypeFreeEmerald,
-        MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.76f else 0.82f),
-        TypeFreeAmber,
-        MaterialTheme.colorScheme.outline
-    )
-
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(7.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = tendency.groupTitle,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = "${tendency.sampleCount} 次参考",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-
-        Canvas(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(9.dp)
-        ) {
-            val nonZeroIndices = (0 until count).filter { fractions[it] > 0.005f }
-            val radius = CornerRadius(size.height / 2f, size.height / 2f)
-            if (nonZeroIndices.isEmpty()) {
-                drawRoundRect(
-                    color = segmentColors.last().copy(alpha = 0.3f),
-                    size = size,
-                    cornerRadius = radius
-                )
-                return@Canvas
-            }
-
-            val gap = 2.5.dp.toPx()
-            val totalGap = gap * (nonZeroIndices.size - 1)
-            val usableW = (size.width - totalGap).coerceAtLeast(1f)
-            val activeSum = nonZeroIndices.sumOf { fractions[it].toDouble() }.toFloat().coerceAtLeast(0.001f)
-            var cursorX = 0f
-
-            nonZeroIndices.forEachIndexed { pos, segIdx ->
-                val segW = if (pos == nonZeroIndices.lastIndex) {
-                    (size.width - cursorX).coerceAtLeast(0f)
-                } else {
-                    (usableW * (fractions[segIdx] / activeSum)).coerceAtLeast(4.dp.toPx())
-                }
-                drawRoundRect(
-                    color = segmentColors[segIdx % segmentColors.size],
-                    topLeft = Offset(cursorX, 0f),
-                    size = Size(segW, size.height),
-                    cornerRadius = radius
-                )
-                cursorX += segW + gap
-            }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            for (i in 0 until count) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(segmentColors[i % segmentColors.size])
-                    )
-                    Text(
-                        text = "${tendency.labels[i]} ${safePercents[i]}%",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
             }
         }
     }

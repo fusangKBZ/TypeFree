@@ -232,17 +232,6 @@ class DirectCommandEngine(
                 )
             }
 
-            "oai" -> {
-                listOf(
-                    EnhancedCandidate(
-                        displayText = "[✦ Jev 军师润色]",
-                        commitText = "",
-                        codeHint = "252dp平滑联动",
-                        action = CommitAction.Command(DirectCommandType.OPEN_JEV_COPILOT)
-                    )
-                )
-            }
-
             "odz" -> {
                 val singleOn = currentSingleCharMode()
                 val label = if (singleOn) "关闭单字模式" else "开启单字模式"

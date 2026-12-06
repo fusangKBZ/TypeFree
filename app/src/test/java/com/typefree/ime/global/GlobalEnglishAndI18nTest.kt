@@ -13,10 +13,6 @@ import com.typefree.ime.i18n.AppLang
 import com.typefree.ime.i18n.AppStrings
 import com.typefree.ime.ime.EnglishSmartTyper
 import com.typefree.ime.ime.ImeLogic
-import com.typefree.ime.ime.jev.ChatTopology
-import com.typefree.ime.ime.jev.JevDomainProfile
-import com.typefree.ime.ime.jev.JevResponseParser
-import com.typefree.ime.ime.jev.JevRoleMode
 import com.typefree.ime.network.PromptBuilder
 import com.typefree.ime.ui.screens.ApiConfigBackupHelper
 import org.junit.Assert.assertEquals
@@ -362,15 +358,14 @@ class GlobalEnglishAndI18nTest {
     }
 
     @Test
-    fun `PromptBuilder English static constants, selector parity, and JevResponseParser English XML compatibility`() {
+    fun `PromptBuilder English static constants and selector parity`() {
         val enPromptFields = listOf(
             "DICTATE_SYSTEM_PROMPT_EN",
             "HELP_ME_WRITE_SYSTEM_PROMPT_EN",
             "ASK_AI_CARD_SYSTEM_PROMPT_EN",
             "SPEAK_TO_EDIT_SYSTEM_PROMPT_EN",
             "TRANSLATE_SYSTEM_PROMPT_EN",
-            "SENTENCE_COMPLETION_SYSTEM_PROMPT_EN",
-            "JEV_COPILOT_SYSTEM_PROMPT_EN"
+            "SENTENCE_COMPLETION_SYSTEM_PROMPT_EN"
         )
         for (fieldName in enPromptFields) {
             val field = PromptBuilder::class.java.getDeclaredField(fieldName)
@@ -412,52 +407,5 @@ class GlobalEnglishAndI18nTest {
         assertSame(PromptBuilder.ASK_AI_CARD_SYSTEM_PROMPT_EN, askSysEn)
         assertTrue(askSysEn.contains("60 words"))
         assertTrue(askUsrEn.contains("<user_query>\nHTTP 429 meaning\n</user_query>"))
-
-        val (jevSysEn, jevUsrEn) = PromptBuilder.buildJevCopilotPrompts(
-            domainProfile = JevDomainProfile.IM_CHAT,
-            targetAppName = "WhatsApp",
-            chatContextMessages = listOf("[Them]: Can you also squeeze the iOS redesign into Friday's sprint?"),
-            userBottomLine = "No capacity this week, earliest is next Wednesday",
-            chatTopology = ChatTopology(isGroupChat = false, roleMode = JevRoleMode.PRIVATE_1V1),
-            isChineseLocale = false
-        )
-        assertSame(PromptBuilder.JEV_COPILOT_SYSTEM_PROMPT_EN, jevSysEn)
-        assertTrue(jevSysEn.contains("<jev>"))
-        assertTrue(jevSysEn.contains("<weights>W1,W2,W3</weights>"))
-        assertTrue(jevSysEn.contains("<route>"))
-        assertTrue(jevUsrEn.contains("Host App: WhatsApp"))
-        assertTrue(jevUsrEn.contains("<user_bottom_line>"))
-
-        // Verify JevResponseParser parses English multi-word labels, tag, subtext, weights & route without CJK 8-char truncation
-        val simulatedEnglishXml = """
-            <think>1. 1v1 Direct -> 2. Route B -> 3. Lv.6 scope creep -> 4. Warm cushion / Firm boundary / Action lock-in</think>
-            <jev>
-            <lv>6</lv>
-            <tag>Scope Creep Probe</tag>
-            <subtext>Testing if you'll absorb extra iOS redesign work into Friday's deadline without pushing back on timeline.</subtext>
-            <opt label="Graceful Pivot">Friday's sprint is fully locked on our end, so I can't squeeze the iOS redesign in this week — happy to kick it off first thing Wednesday.</opt>
-            <opt label="Firm Boundary">No bandwidth left for Friday's cut, earliest I can take on the iOS redesign is next Wednesday.</opt>
-            <opt label="Dry Wit">Only if we invent a 36-hour Thursday — Friday is maxed out, let's slot iOS redesign for Wednesday morning?</opt>
-            <weights>28,54,18</weights>
-            <route>B</route>
-            </jev>
-        """.trimIndent()
-
-        val parsed = JevResponseParser.parse(simulatedEnglishXml)
-        assertEquals(6, parsed.level)
-        assertEquals("Scope Creep Probe", parsed.tag)
-        assertTrue(parsed.subtext.contains("without pushing back on timeline."))
-        assertEquals("B", parsed.routeCode)
-        assertEquals(3, parsed.options.size)
-        assertEquals("Firm Boundary", parsed.options[0].label)
-        assertEquals(54, parsed.options[0].probability)
-        assertTrue(parsed.options[0].isTopRecommended)
-        assertEquals("Graceful Pivot", parsed.options[1].label)
-        assertEquals("Dry Wit", parsed.options[2].label)
-        assertEquals(100, parsed.options.sumOf { it.probability })
-
-        val preview = JevResponseParser.parseStreamingPreview(simulatedEnglishXml)
-        assertNotNull(preview)
-        assertEquals("Firm Boundary", preview!!.options[0].label)
     }
 }

@@ -322,7 +322,7 @@ class TypeFreeAccessibilityService : AccessibilityService() {
     /**
      * Strictly on-demand snapshot of visible chat/screen messages in the active window.
      * Never called from [onAccessibilityEvent]; only invoked when the user explicitly
-     * taps `✍️` (`HELP_ME_WRITE`) or `✦ 军师` (`JEV_COPILOT`) and all privacy & package gates pass.
+     * taps `✍️` (`HELP_ME_WRITE`) and all privacy & package gates pass.
      */
     fun captureVisibleChatContextOnDemand(
         expectedPackage: String,
@@ -331,7 +331,6 @@ class TypeFreeAccessibilityService : AccessibilityService() {
         isIncognitoMode: Boolean,
         isPasswordInput: Boolean,
         ignoreChatContextForTurn: Boolean,
-        forJevCopilot: Boolean = false,
         isFullScreenPeek: Boolean = false
     ): CapturedChatContext {
         return try {
@@ -339,27 +338,15 @@ class TypeFreeAccessibilityService : AccessibilityService() {
             val activePkg = root.packageName?.toString().orEmpty()
             // Wall 2: Full-screen password node circuit-breaker before reading any text
             val hasPasswordNode = hasAnyVisiblePasswordNodeInTree(root)
-            val gateAllowed = if (forJevCopilot) {
-                ChatScreenContextExtractor.shouldAllowJevContextCapture(
-                    settings = settings,
-                    isIncognitoMode = isIncognitoMode,
-                    isPasswordInput = isPasswordInput,
-                    ignoreChatContextForTurn = ignoreChatContextForTurn,
-                    activeWindowPackage = activePkg,
-                    targetInputPackage = expectedPackage,
-                    hasVisiblePasswordNode = hasPasswordNode
-                )
-            } else {
-                ChatScreenContextExtractor.shouldAllowChatContextCapture(
-                    settings = settings,
-                    isIncognitoMode = isIncognitoMode,
-                    isPasswordInput = isPasswordInput,
-                    ignoreChatContextForTurn = ignoreChatContextForTurn,
-                    activeWindowPackage = activePkg,
-                    targetInputPackage = expectedPackage,
-                    hasVisiblePasswordNode = hasPasswordNode
-                )
-            }
+            val gateAllowed = ChatScreenContextExtractor.shouldAllowChatContextCapture(
+                settings = settings,
+                isIncognitoMode = isIncognitoMode,
+                isPasswordInput = isPasswordInput,
+                ignoreChatContextForTurn = ignoreChatContextForTurn,
+                activeWindowPackage = activePkg,
+                targetInputPackage = expectedPackage,
+                hasVisiblePasswordNode = hasPasswordNode
+            )
             if (!gateAllowed) {
                 return CapturedChatContext()
             }
@@ -430,7 +417,6 @@ class TypeFreeAccessibilityService : AccessibilityService() {
         isIncognitoMode: Boolean,
         isPasswordInput: Boolean,
         ignoreChatContextForTurn: Boolean,
-        forJevCopilot: Boolean = false,
         existingMessages: List<String> = emptyList(),
         redactionSession: RedactionSession? = null,
         isFullScreenPeek: Boolean = false
@@ -443,27 +429,15 @@ class TypeFreeAccessibilityService : AccessibilityService() {
         } ?: return null
         val activePkg = root.packageName?.toString().orEmpty()
         val hasPasswordNode = hasAnyVisiblePasswordNodeInTree(root)
-        val gateAllowed = if (forJevCopilot) {
-            ChatScreenContextExtractor.shouldAllowJevContextCapture(
-                settings = settings,
-                isIncognitoMode = isIncognitoMode,
-                isPasswordInput = isPasswordInput,
-                ignoreChatContextForTurn = ignoreChatContextForTurn,
-                activeWindowPackage = activePkg,
-                targetInputPackage = expectedPackage,
-                hasVisiblePasswordNode = hasPasswordNode
-            )
-        } else {
-            ChatScreenContextExtractor.shouldAllowChatContextCapture(
-                settings = settings,
-                isIncognitoMode = isIncognitoMode,
-                isPasswordInput = isPasswordInput,
-                ignoreChatContextForTurn = ignoreChatContextForTurn,
-                activeWindowPackage = activePkg,
-                targetInputPackage = expectedPackage,
-                hasVisiblePasswordNode = hasPasswordNode
-            )
-        }
+        val gateAllowed = ChatScreenContextExtractor.shouldAllowChatContextCapture(
+            settings = settings,
+            isIncognitoMode = isIncognitoMode,
+            isPasswordInput = isPasswordInput,
+            ignoreChatContextForTurn = ignoreChatContextForTurn,
+            activeWindowPackage = activePkg,
+            targetInputPackage = expectedPackage,
+            hasVisiblePasswordNode = hasPasswordNode
+        )
         if (!gateAllowed ||
             hasPasswordNode ||
             isIncognitoMode ||
@@ -659,10 +633,6 @@ class TypeFreeAccessibilityService : AccessibilityService() {
                     context = this@TypeFreeAccessibilityService,
                     sourceNodes = combinedNodes
                 )
-                val resolvedTopology = ChatScreenContextExtractor.inferTopologyFromFormattedMessages(
-                    messages = redactedMergedMessages,
-                    existingTopology = fusedExtracted.topology
-                )
 
                 val shouldDrop = ImagePrivacyGuard.shouldDropScreenshot(
                     chatContextSendScreenshot = settings.chatContextSendScreenshot,
@@ -678,7 +648,6 @@ class TypeFreeAccessibilityService : AccessibilityService() {
                         height = 0,
                         mergedMessages = redactedMergedMessages,
                         redactionSession = mergedRedactionSession,
-                        topology = resolvedTopology,
                         rawHeaderNodes = finalHeaderNodes,
                         screenWidth = rawBitmap.width,
                         screenHeight = rawBitmap.height
@@ -715,7 +684,6 @@ class TypeFreeAccessibilityService : AccessibilityService() {
                     height = if (b64.isNotBlank()) outHeight else 0,
                     mergedMessages = redactedMergedMessages,
                     redactionSession = mergedRedactionSession,
-                    topology = resolvedTopology,
                     rawHeaderNodes = finalHeaderNodes,
                     screenWidth = rawBitmap.width,
                     screenHeight = rawBitmap.height
@@ -743,7 +711,6 @@ class TypeFreeAccessibilityService : AccessibilityService() {
         isIncognitoMode: Boolean,
         isPasswordInput: Boolean,
         ignoreChatContextForTurn: Boolean,
-        forJevCopilot: Boolean = false,
         redactionSession: RedactionSession? = null
     ): Triple<String, Int, Int>? {
         val outcome = captureChatViewportOutcomeOnDemand(
@@ -752,7 +719,6 @@ class TypeFreeAccessibilityService : AccessibilityService() {
             isIncognitoMode = isIncognitoMode,
             isPasswordInput = isPasswordInput,
             ignoreChatContextForTurn = ignoreChatContextForTurn,
-            forJevCopilot = forJevCopilot,
             redactionSession = redactionSession
         ) ?: return null
         if (outcome.screenshotJpegBase64.isBlank()) return null
@@ -910,34 +876,21 @@ class TypeFreeAccessibilityService : AccessibilityService() {
             isIncognitoMode: Boolean,
             isPasswordInput: Boolean,
             ignoreChatContextForTurn: Boolean,
-            forJevCopilot: Boolean = false,
             isFullScreenPeek: Boolean = false
         ): CapturedChatContext {
             val sim = debugSimulatedNodesForTest
             if (sim != null) {
                 val (simWindowPkg, simNodes) = sim
                 val hasPasswordNode = ChatScreenContextExtractor.hasAnyVisiblePasswordNode(simNodes)
-                val gateAllowed = if (forJevCopilot) {
-                    ChatScreenContextExtractor.shouldAllowJevContextCapture(
-                        settings = settings,
-                        isIncognitoMode = isIncognitoMode,
-                        isPasswordInput = isPasswordInput,
-                        ignoreChatContextForTurn = ignoreChatContextForTurn,
-                        activeWindowPackage = simWindowPkg,
-                        targetInputPackage = expectedPackage,
-                        hasVisiblePasswordNode = hasPasswordNode
-                    )
-                } else {
-                    ChatScreenContextExtractor.shouldAllowChatContextCapture(
-                        settings = settings,
-                        isIncognitoMode = isIncognitoMode,
-                        isPasswordInput = isPasswordInput,
-                        ignoreChatContextForTurn = ignoreChatContextForTurn,
-                        activeWindowPackage = simWindowPkg,
-                        targetInputPackage = expectedPackage,
-                        hasVisiblePasswordNode = hasPasswordNode
-                    )
-                }
+                val gateAllowed = ChatScreenContextExtractor.shouldAllowChatContextCapture(
+                    settings = settings,
+                    isIncognitoMode = isIncognitoMode,
+                    isPasswordInput = isPasswordInput,
+                    ignoreChatContextForTurn = ignoreChatContextForTurn,
+                    activeWindowPackage = simWindowPkg,
+                    targetInputPackage = expectedPackage,
+                    hasVisiblePasswordNode = hasPasswordNode
+                )
                 if (!gateAllowed) {
                     return CapturedChatContext()
                 }
@@ -993,7 +946,6 @@ class TypeFreeAccessibilityService : AccessibilityService() {
                 isIncognitoMode = isIncognitoMode,
                 isPasswordInput = isPasswordInput,
                 ignoreChatContextForTurn = ignoreChatContextForTurn,
-                forJevCopilot = forJevCopilot,
                 isFullScreenPeek = isFullScreenPeek
             )
         }
@@ -1004,7 +956,6 @@ class TypeFreeAccessibilityService : AccessibilityService() {
             isIncognitoMode: Boolean,
             isPasswordInput: Boolean,
             ignoreChatContextForTurn: Boolean,
-            forJevCopilot: Boolean = false,
             existingMessages: List<String> = emptyList(),
             redactionSession: RedactionSession? = null,
             isFullScreenPeek: Boolean = false
@@ -1015,27 +966,15 @@ class TypeFreeAccessibilityService : AccessibilityService() {
                 val simPkg = debugSimulatedNodesForTest?.first ?: expectedPackage
                 val simNodes = debugSimulatedNodesForTest?.second.orEmpty()
                 val hasPasswordNode = ChatScreenContextExtractor.hasAnyVisiblePasswordNode(simNodes)
-                val gateAllowed = if (forJevCopilot) {
-                    ChatScreenContextExtractor.shouldAllowJevContextCapture(
-                        settings = settings,
-                        isIncognitoMode = isIncognitoMode,
-                        isPasswordInput = isPasswordInput,
-                        ignoreChatContextForTurn = ignoreChatContextForTurn,
-                        activeWindowPackage = simPkg,
-                        targetInputPackage = expectedPackage,
-                        hasVisiblePasswordNode = hasPasswordNode
-                    )
-                } else {
-                    ChatScreenContextExtractor.shouldAllowChatContextCapture(
-                        settings = settings,
-                        isIncognitoMode = isIncognitoMode,
-                        isPasswordInput = isPasswordInput,
-                        ignoreChatContextForTurn = ignoreChatContextForTurn,
-                        activeWindowPackage = simPkg,
-                        targetInputPackage = expectedPackage,
-                        hasVisiblePasswordNode = hasPasswordNode
-                    )
-                }
+                val gateAllowed = ChatScreenContextExtractor.shouldAllowChatContextCapture(
+                    settings = settings,
+                    isIncognitoMode = isIncognitoMode,
+                    isPasswordInput = isPasswordInput,
+                    ignoreChatContextForTurn = ignoreChatContextForTurn,
+                    activeWindowPackage = simPkg,
+                    targetInputPackage = expectedPackage,
+                    hasVisiblePasswordNode = hasPasswordNode
+                )
                 if (!gateAllowed) {
                     return null
                 }
@@ -1100,10 +1039,6 @@ class TypeFreeAccessibilityService : AccessibilityService() {
                     context = null,
                     sourceNodes = combinedNodes
                 )
-                val resolvedTopology = ChatScreenContextExtractor.inferTopologyFromFormattedMessages(
-                    messages = redactedMerged,
-                    existingTopology = fusedExtracted.topology
-                )
                 val effectiveHighRisk = mergedSession.hasHighRiskCredentials ||
                     redactionSession?.hasHighRiskCredentials == true
                 val dropShot = ImagePrivacyGuard.shouldDropScreenshot(
@@ -1123,7 +1058,6 @@ class TypeFreeAccessibilityService : AccessibilityService() {
                     height = if (finalShot.isNotBlank()) 960 else 0,
                     mergedMessages = redactedMerged,
                     redactionSession = mergedSession.copy(hasHighRiskCredentials = effectiveHighRisk),
-                    topology = resolvedTopology,
                     rawHeaderNodes = simHeaderNodes,
                     screenWidth = 1080,
                     screenHeight = 2400
@@ -1136,7 +1070,6 @@ class TypeFreeAccessibilityService : AccessibilityService() {
                 isIncognitoMode = isIncognitoMode,
                 isPasswordInput = isPasswordInput,
                 ignoreChatContextForTurn = ignoreChatContextForTurn,
-                forJevCopilot = forJevCopilot,
                 existingMessages = existingMessages,
                 redactionSession = redactionSession,
                 isFullScreenPeek = isFullScreenPeek
@@ -1149,7 +1082,6 @@ class TypeFreeAccessibilityService : AccessibilityService() {
             isIncognitoMode: Boolean,
             isPasswordInput: Boolean,
             ignoreChatContextForTurn: Boolean,
-            forJevCopilot: Boolean = false,
             redactionSession: RedactionSession? = null
         ): Triple<String, Int, Int>? {
             val outcome = captureChatViewportOutcomeIfAvailable(
@@ -1158,7 +1090,6 @@ class TypeFreeAccessibilityService : AccessibilityService() {
                 isIncognitoMode = isIncognitoMode,
                 isPasswordInput = isPasswordInput,
                 ignoreChatContextForTurn = ignoreChatContextForTurn,
-                forJevCopilot = forJevCopilot,
                 redactionSession = redactionSession
             ) ?: return null
             if (outcome.screenshotJpegBase64.isBlank()) return null

@@ -41,7 +41,6 @@ import com.typefree.ime.ime.VoicePhase
 import com.typefree.ime.ime.chrome.BottomCornerUtilityIcons
 import com.typefree.ime.ime.chrome.ErrorContextBanner
 import com.typefree.ime.ime.chrome.SubPanelHeaderBridgeBar
-import com.typefree.ime.ime.chrome.SubPanelModeSwitchTrack
 import com.typefree.ime.ime.chrome.SubPanelVoiceTriggerRow
 import com.typefree.ime.ui.AppDestinations
 import com.typefree.ime.ui.components.TypeFreeIcons
@@ -286,7 +285,6 @@ fun HelpMeWritePanel(
     amplitudes: List<Float> = emptyList(),
     elapsedMs: Long,
     onClose: () -> Unit,
-    onOpenJevCopilot: () -> Unit = {},
     onAcceptChatContextDisclosure: () -> Unit = {},
     onDeclineChatContextDisclosure: () -> Unit = {},
     onToggleIgnoreChatContext: () -> Unit = {},
@@ -339,12 +337,29 @@ fun HelpMeWritePanel(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    SubPanelModeSwitchTrack(
-                        isJevActive = false,
-                        jevEnabled = settings.jevCopilotEnabled,
-                        onSelectHelpMeWrite = {},
-                        onSelectJevCopilot = onOpenJevCopilot
-                    )
+                    Row(
+                        modifier = Modifier
+                            .height(28.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(palette.primaryMicSolid)
+                            .padding(horizontal = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.5.dp)
+                    ) {
+                        Icon(
+                            imageVector = TypeFreeIcons.VoicePen,
+                            contentDescription = tr("帮写", "Help Write", "幫寫"),
+                            tint = palette.onPrimaryMic,
+                            modifier = Modifier.size(11.dp)
+                        )
+                        Text(
+                            text = tr("帮写", "Help Write", "幫寫"),
+                            color = palette.onPrimaryMic,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
 
                     if (hasDraft) {
                         // 当有草稿时显示翡翠绿微标「已读草稿 · N字」
@@ -399,7 +414,7 @@ fun HelpMeWritePanel(
                                 maxLines = 1
                             )
                         }
-                    } else if (!settings.jevCopilotEnabled) {
+                    } else {
                         Text(
                             text = tr("Help me write · 帮我写", "Help Me Write", "Help me write · 幫我寫"),
                             color = palette.keyTextPrimary,

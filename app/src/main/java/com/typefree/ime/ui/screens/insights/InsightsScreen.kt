@@ -74,11 +74,9 @@ import com.typefree.ime.data.VoiceIntentMode
 import com.typefree.ime.data.stats.AppSceneShareItem
 import com.typefree.ime.data.stats.InsightsSnapshot
 import com.typefree.ime.data.stats.IntentShareItem
-import com.typefree.ime.data.stats.JevStyleDnaItem
 import com.typefree.ime.data.stats.MilestoneItem
 import com.typefree.ime.data.stats.SchemeShareItem
 import com.typefree.ime.data.stats.StatsTimeRange
-import com.typefree.ime.ime.jev.memory.StyleFeatureKey
 import com.typefree.ime.ui.components.ContinuousRoundedCornerShape
 import com.typefree.ime.ui.components.RollingDigitCounter
 import com.typefree.ime.ui.components.SmoothDisclosure
@@ -103,7 +101,6 @@ fun InsightsScreen(
     onOpenPrivacySettings: () -> Unit,
     onOpenStylesSettings: () -> Unit,
     onOpenPlayground: () -> Unit,
-    onOpenJevMemory: () -> Unit,
     onOpenApiUsage: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -323,13 +320,7 @@ fun InsightsScreen(
                     )
                 }
 
-                // 7. Jev Communication Persona & Style DNA Card
-                JevStyleDnaCard(
-                    snapshot = snapshot,
-                    onOpenJevMemory = onOpenJevMemory
-                )
-
-                // 8. Lexicon & Habitual Word Chains Card (Anti-peek blur)
+                // 7. Lexicon & Habitual Word Chains Card (Anti-peek blur)
                 LexiconAndWordChainsCard(snapshot = snapshot)
 
                 // 9. Lifetime Milestones Wall
@@ -420,7 +411,7 @@ private fun InsightsColdStartCard(
             )
 
             Text(
-                text = "当你开口说话或敲击键盘时，TypeFree 会在本机记录纯数字的表达节奏、语音与键盘比例，以及 Jev 军师的语体偏好——不保存任何原文，无痕与密码框自动零计数。",
+                text = "当你开口说话或敲击键盘时，TypeFree 会在本机记录纯数字的表达节奏以及语音与键盘比例——不保存任何原文，无痕与密码框自动零计数。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -1245,7 +1236,6 @@ private fun ScenesAndIntentsCard(
         VoiceIntentMode.HELP_ME_WRITE -> helpWriteColor
         VoiceIntentMode.SPEAK_TO_EDIT -> TypeFreeAmber
         VoiceIntentMode.TRANSLATE -> Color(0xFF0EA5E9)
-        VoiceIntentMode.JEV_COPILOT -> TypeFreeRose
     }
 
     InsightsCard {
@@ -1453,171 +1443,6 @@ private fun AppSceneBarRow(
                     .clip(CircleShape)
                     .background(barColor.copy(alpha = 0.85f))
             )
-        }
-    }
-}
-
-@Composable
-private fun JevStyleDnaCard(
-    snapshot: InsightsSnapshot,
-    onOpenJevMemory: () -> Unit
-) {
-    val isDark = LocalTypeFreeKeyboardPalette.current.isDark
-    val emerald = if (isDark) TypeFreeEmeraldLight else TypeFreeEmerald
-    var selectedDnaKey by remember { mutableStateOf<StyleFeatureKey?>(null) }
-    val expandedItem: JevStyleDnaItem? = remember(snapshot.jevDnaItems, selectedDnaKey) {
-        selectedDnaKey?.let { key -> snapshot.jevDnaItems.firstOrNull { it.key == key } }
-    }
-
-    InsightsCard {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "✦ Jev 沟通人格与语体 DNA",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = if (snapshot.jevSessionCount > 0 || snapshot.jevTotalInteractions > 0) {
-                        "${snapshot.jevSessionCount} 个关系档案 · ${snapshot.jevTotalInteractions} 次互动沉淀"
-                    } else {
-                        "在对话中呼出 Jev 军师后，将自动在端侧学习你的语体 DNA"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .clickable(onClick = onOpenJevMemory)
-                    .padding(horizontal = 6.dp, vertical = 3.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "管理",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(15.dp)
-                )
-            }
-        }
-
-        if (snapshot.jevDnaItems.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(ContinuousRoundedCornerShape(14.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-                    .padding(12.dp)
-            ) {
-                Text(
-                    text = "尚未形成显著语体标签。多采纳几次 Jev 军师建议，它会记住你偏爱的直接度、标点松弛度与回复节奏。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    lineHeight = 18.sp
-                )
-            }
-        } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalFadeEdge(startFadeWidth = 6.dp, endFadeWidth = 18.dp)
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                snapshot.jevDnaItems.forEach { item ->
-                    val isSelected = selectedDnaKey == item.key
-                    val accent = if (item.isActive) emerald else TypeFreeAmber
-                    val chipText = if (item.isActive) {
-                        "✓ ${item.title}"
-                    } else {
-                        "${item.title} · 观察中 ${item.currentCount}/${item.requiredCount}"
-                    }
-                    Surface(
-                        onClick = {
-                            selectedDnaKey = if (isSelected) null else item.key
-                        },
-                        shape = CircleShape,
-                        color = accent.copy(alpha = if (isSelected) 0.22f else 0.12f),
-                        border = BorderStroke(
-                            width = if (isSelected) 1.3.dp else 0.8.dp,
-                            color = accent.copy(alpha = if (isSelected) 0.78f else 0.38f)
-                        )
-                    ) {
-                        Text(
-                            text = chipText,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-            }
-
-            SmoothDisclosure(expanded = expandedItem != null) {
-                expandedItem?.let { dna ->
-                    val accent = if (dna.isActive) emerald else TypeFreeAmber
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(ContinuousRoundedCornerShape(14.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
-                            .border(0.6.dp, accent.copy(alpha = 0.35f), ContinuousRoundedCornerShape(14.dp))
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = dna.title + if (dna.isManualOverride) " · 手动锁定" else "",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = if (dna.isActive) {
-                                    "已生效 · 倾向 ${dna.emaPercent}%"
-                                } else {
-                                    "观察中 ${dna.currentCount}/${dna.requiredCount}"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = accent
-                            )
-                        }
-                        Text(
-                            text = dna.explanation,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            lineHeight = 18.sp
-                        )
-                    }
-                }
-            }
-        }
-
-        snapshot.jevAxisTendency?.let { tendency ->
-            HorizontalDivider(
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
-            )
-            JevAxisBalanceBar(tendency = tendency)
         }
     }
 }

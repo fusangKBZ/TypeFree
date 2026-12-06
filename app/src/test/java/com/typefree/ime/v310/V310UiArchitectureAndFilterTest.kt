@@ -121,7 +121,7 @@ class V310UiArchitectureAndFilterTest {
     }
 
     @Test
-    fun imeUiAction_supportsUnifiedDispatchAndReservedJevCopilotAction() {
+    fun imeUiAction_supportsUnifiedDispatch() {
         val actions: List<ImeUiAction> = listOf(
             ImeUiAction.StartVoiceRecording,
             ImeUiAction.StopVoiceRecording,
@@ -129,10 +129,8 @@ class V310UiArchitectureAndFilterTest {
             ImeUiAction.TriggerUndo,
             ImeUiAction.OpenHelpMeWrite,
             ImeUiAction.ToggleWhisperMode,
-            ImeUiAction.SelectTab(KeyboardTabMode.QWERTY),
-            ImeUiAction.OpenJevCopilot
+            ImeUiAction.SelectTab(KeyboardTabMode.QWERTY)
         )
-        assertTrue(actions.contains(ImeUiAction.OpenJevCopilot))
         val selectQwerty = actions.filterIsInstance<ImeUiAction.SelectTab>().first()
         assertEquals(KeyboardTabMode.QWERTY, selectQwerty.tab)
     }

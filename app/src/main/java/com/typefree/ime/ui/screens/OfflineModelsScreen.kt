@@ -1576,7 +1576,7 @@ fun OfflineModelsScreen(
                                 }
                                 Text(
                                     text = if (offlineConfig.slmSlotOn) {
-                                        "按主接管 / 断网兜底能力矩阵路由，不静默降级你已配好的云端专用军师"
+                                        "按主接管 / 断网兜底能力矩阵路由，兼顾离线可用性与云端生成质量"
                                     } else {
                                         "离线大脑槽位已关闭 · 文本任务将交由云端或直出，权重文件保留"
                                     },
@@ -2135,8 +2135,6 @@ private fun taskShortName(task: AiTask): String = when (task) {
     AiTask.TEXT_TRANSFORM -> "文本润色"
     AiTask.TRANSLATE -> "翻译"
     AiTask.HELP_ME_WRITE -> "帮我写"
-    AiTask.JEV_COPILOT -> "离线军师(纯文本)"
-    AiTask.BUBBLE_COPILOT -> "悬浮军师"
     AiTask.ASK_AI_CARD -> "问AI"
     AiTask.NOTE_TRANSCRIBE -> "笔记转写"
 }

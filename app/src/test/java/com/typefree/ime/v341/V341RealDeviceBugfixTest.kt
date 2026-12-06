@@ -1,16 +1,9 @@
 package com.typefree.ime.v341
 
-import com.typefree.ime.bubble.CapturedChatContext
 import com.typefree.ime.bubble.ChatScreenContextExtractor
 import com.typefree.ime.bubble.ChatSpeaker
 import com.typefree.ime.bubble.RawScreenTextNode
-import com.typefree.ime.data.DefaultPresets
 import com.typefree.ime.ime.KeyboardMetrics
-import com.typefree.ime.ime.jev.ChatTopology
-import com.typefree.ime.ime.jev.JevDomainProfile
-import com.typefree.ime.ime.jev.JevResponseParser
-import com.typefree.ime.ime.jev.JevRoleMode
-import com.typefree.ime.network.PromptBuilder
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -161,12 +154,6 @@ class V341RealDeviceBugfixTest {
             assertFalse("Must never leak self nickname 'Balthazar' into messages: $line", line.contains("Balthazar"))
             assertFalse("Must never leak role badge '群主' into messages: $line", line.contains("群主"))
         }
-        assertTrue(extracted.topology.isGroupChat)
-        assertEquals(1971, extracted.topology.groupMemberCount)
-        assertEquals(listOf("群友A", "群友B"), extracted.topology.distinctOtherSenders)
-        assertEquals(1, extracted.topology.recentSelfTurns)
-        assertEquals(JevRoleMode.GROUP_INVOLVED_PARTY, extracted.topology.roleMode)
-        assertEquals("群聊局势", extracted.effectiveBadgeTitle)
     }
 
     @Test
@@ -278,96 +265,6 @@ class V341RealDeviceBugfixTest {
         assertEquals("All 3 bubbles must be preserved without Bubble 2 getting swallowed into Bubble 3", 3, extractedMulti.messageCount)
         assertEquals("[群友A(凉意)] 这个方案本地跑很稳", extractedMulti.formattedMessages[0])
         assertEquals("[对方] 不对，同步是要单独配对象存储的", extractedMulti.formattedMessages[1])
-    }
-
-    @Test
-    fun feishuAndEnterpriseWorkplaceApps_resolveToBusinessAndGroupCollabBadges_andInjectAntiNicknamePromptGuards() {
-        val feishu1v1 = CapturedChatContext(
-            packageName = "com.ss.android.lark",
-            appName = "飞书",
-            topology = ChatTopology(isGroupChat = false)
-        )
-        val feishuGroup = CapturedChatContext(
-            packageName = "com.ss.android.lark",
-            appName = "飞书",
-            topology = ChatTopology(isGroupChat = true, groupMemberCount = 18)
-        )
-        val dingTalk1v1 = CapturedChatContext(
-            packageName = "com.alibaba.android.rimet",
-            appName = "钉钉",
-            topology = ChatTopology(isGroupChat = false)
-        )
-        val weChat1v1 = CapturedChatContext(
-            packageName = "com.tencent.mm",
-            appName = "微信",
-            topology = ChatTopology(isGroupChat = false)
-        )
-        val weChatGroup = CapturedChatContext(
-            packageName = "com.tencent.mm",
-            appName = "微信",
-            topology = ChatTopology(isGroupChat = true, groupMemberCount = 8)
-        )
-
-        assertEquals("商务协同", feishu1v1.effectiveBadgeTitle)
-        assertEquals("群聊协同", feishuGroup.effectiveBadgeTitle)
-        assertEquals("商务协同", dingTalk1v1.effectiveBadgeTitle)
-        assertEquals("私聊社交", weChat1v1.effectiveBadgeTitle)
-        assertEquals("群聊局势", weChatGroup.effectiveBadgeTitle)
-
-        val (sysPrompt, feishuUserPrompt) = PromptBuilder.buildJevCopilotPrompts(
-            domainProfile = JevDomainProfile.fromPackage("com.ss.android.lark"),
-            targetAppName = "飞书",
-            targetPackageName = "com.ss.android.lark",
-            chatContextMessages = listOf("[对方] 周一前把排期对齐一下"),
-            hasChatScreenshot = true,
-            style = DefaultPresets.defaultStyles().first(),
-            chatTopology = ChatTopology(isGroupChat = false)
-        )
-        assertTrue(feishuUserPrompt.contains("战术域：商务协同"))
-        assertTrue(feishuUserPrompt.contains("权责归属、排期推进"))
-        assertTrue(feishuUserPrompt.contains("严禁将长句式群昵称误当成聊天台词"))
-        assertTrue(sysPrompt.contains("严禁把任何人的昵称当作聊天内容去回复或接梗"))
-    }
-
-    @Test
-    fun jevResponseParser_preservesFullSubtextUpTo96Chars_andJevPanelFixesInlineBadgeGlyphClipping() {
-        val fullSubtext = "对方多次在会话中追问具体问题卡点但始终未获正面回应，当前沟通耐心已逼近临界阈值，需先精准回溯遗漏问题再推进后续排期闭环。"
-        assertTrue("Test subtext should exceed legacy 46-char limit (${fullSubtext.length})", fullSubtext.length > 46)
-        val rawXml = """
-            <jev>
-            <lv>6</lv>
-            <tag>追问未果显焦躁</tag>
-            <subtext>$fullSubtext</subtext>
-            <opt label="回溯重点">刚漏看上面那条了，卡点主要在离线索引同步这块，我把复现步骤整理发你。</opt>
-            <opt label="顺势接球">抱歉刚在处理线上单子，你是说思源单机版那122万块数据的导入耗时吗？</opt>
-            <opt label="策略追问">你那边现在报错的是本地检索卡顿，还是跨端同步超时？</opt>
-            <weights>39,33,28</weights>
-            </jev>
-        """.trimIndent()
-
-        val parsed = JevResponseParser.parse(rawXml)
-        assertEquals(fullSubtext, parsed.subtext)
-        assertEquals("追问未果显焦躁", parsed.tag)
-        assertEquals(39, parsed.options[0].probability)
-
-        val root = resolveProjectRoot()
-        val jevPanelSource = File(root, "app/src/main/java/com/typefree/ime/ime/panels/JevCopilotPanel.kt").readText()
-        assertTrue(
-            "JevCopilotPanel must measure exact badge width via rememberTextMeasurer",
-            jevPanelSource.contains("rememberTextMeasurer()")
-        )
-        assertTrue(
-            "JevCopilotPanel must disable Android font padding inside inline badges to prevent bottom glyph clipping",
-            jevPanelSource.contains("PlatformTextStyle(includeFontPadding = false)")
-        )
-        assertTrue(
-            "JevCopilotPanel must use compact '⛶ 深读' pill so 360dp headers never crush",
-            jevPanelSource.contains("\"⛶ 深读\"")
-        )
-        assertFalse(
-            "JevCopilotPanel must never use TextOverflow.Ellipsis",
-            jevPanelSource.contains("TextOverflow.Ellipsis")
-        )
     }
 
     @Test

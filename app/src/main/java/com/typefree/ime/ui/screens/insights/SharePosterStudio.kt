@@ -740,7 +740,6 @@ fun SharePosterCard(
                     SharePosterModule.HEATMAP -> PosterHeatmapModule(snapshot, palette)
                     SharePosterModule.MONTHLY_TREND -> PosterMonthlyTrendModule(snapshot, palette)
                     SharePosterModule.RHYTHM_24H -> PosterRhythm24hModule(snapshot, palette)
-                    SharePosterModule.JEV_DNA -> PosterJevDnaModule(snapshot, palette)
                     SharePosterModule.SCENES -> PosterScenesModule(snapshot, palette, hideAppNames)
                     SharePosterModule.MILESTONES -> PosterMilestonesModule(snapshot, palette)
                 }
@@ -1304,114 +1303,6 @@ private fun PosterRhythm24hModule(
                         fontSize = 9.sp,
                         color = palette.textSecondary
                     )
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun PosterJevDnaModule(
-    snapshot: InsightsSnapshot,
-    palette: PosterPalette
-) {
-    PosterSectionCard(palette) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "✦ Jev 沟通语体 DNA",
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.textSecondary
-                )
-                if (snapshot.jevTotalInteractions > 0) {
-                    Text(
-                        text = "${snapshot.jevTotalInteractions} 次互动沉淀",
-                        fontSize = 10.5.sp,
-                        color = palette.accent
-                    )
-                }
-            }
-
-            if (snapshot.jevDnaItems.isEmpty()) {
-                Text(
-                    text = "端侧语体模型观察积累中",
-                    fontSize = 11.5.sp,
-                    color = palette.textSecondary
-                )
-            } else {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    snapshot.jevDnaItems.take(5).forEach { dna ->
-                        val badgeColor = if (dna.isActive) palette.accent else palette.amberAccent
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(badgeColor.copy(alpha = 0.16f))
-                                .border(0.6.dp, badgeColor.copy(alpha = 0.45f), CircleShape)
-                                .padding(horizontal = 9.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                text = if (dna.isActive) "✓ ${dna.title}" else "${dna.title} · 观察中",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = palette.textPrimary
-                            )
-                        }
-                    }
-                }
-            }
-
-            snapshot.jevAxisTendency?.let { tendency ->
-                val count = minOf(tendency.labels.size, tendency.percents.size)
-                if (count > 0) {
-                    val segColors = listOf(palette.accent, palette.keyBar, palette.amberAccent)
-                    val total = (0 until count).sumOf { tendency.percents[it].coerceAtLeast(0) }
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Canvas(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(7.dp)
-                        ) {
-                            val r = CornerRadius(size.height / 2f, size.height / 2f)
-                            val gap = 2.dp.toPx()
-                            val usable = (size.width - gap * (count - 1)).coerceAtLeast(1f)
-                            var x = 0f
-                            for (i in 0 until count) {
-                                val pct = tendency.percents[i].coerceAtLeast(0)
-                                val frac = if (total > 0) pct.toFloat() / total.toFloat() else 1f / count
-                                val w = if (i == count - 1) (size.width - x).coerceAtLeast(0f) else usable * frac
-                                if (w > 1f) {
-                                    drawRoundRect(
-                                        color = segColors[i % segColors.size],
-                                        topLeft = Offset(x, 0f),
-                                        size = Size(w, size.height),
-                                        cornerRadius = r
-                                    )
-                                    x += w + gap
-                                }
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            for (i in 0 until count) {
-                                Text(
-                                    text = "${tendency.labels[i]} ${tendency.percents[i]}%",
-                                    fontSize = 10.sp,
-                                    color = palette.textSecondary
-                                )
-                            }
-                        }
-                    }
                 }
             }
         }

@@ -70,7 +70,6 @@ data class TopBarLeftSlotState(
     val showClipboardQuickPaste: Boolean,
     val showVoicePenPill: Boolean,
     val voicePenLabel: String,
-    val showJevCopilotPill: Boolean = false,
     val showClipboardButton: Boolean = true,
     val showStyleBadge: Boolean = false,
     val showQwertyHoldVoiceCapsule: Boolean = false
@@ -80,7 +79,6 @@ data class QwertyTopBarLayoutPlan(
     val bannerTakesOverMiddle: Boolean,
     val showClipboardIconButton: Boolean,
     val showRightAskAi: Boolean,
-    val showRightJevCopilot: Boolean,
     val showRightVoicePen: Boolean,
     val showLeftInlineBanner: Boolean
 )
@@ -88,19 +86,18 @@ data class QwertyTopBarLayoutPlan(
 data class QwertyMiddleAiPillPlan(
     val showAskAi: Boolean,
     val showRewrite: Boolean,
-    val showJevCopilot: Boolean,
     val showHelpWrite: Boolean = false
 )
 
 /**
- * Pure policy for TypeFree v3.4.0 Top Bar slot priority & intent convergence:
+ * Pure policy for TypeFree Top Bar slot priority & intent convergence:
  * 1. When [hasUndoSnapshot] is true, [TopBarUndoIconButton] is ALWAYS kept visible so a fresh
  *    clipboard banner never swallows the 1-tap Undo safety net.
- * 2. A permanent 26.dp [TopBarClipboardIconButton] (`[📋]`) is always exposed when not composing
+ * 2. A permanent 34.dp [TopBarClipboardIconButton] (`[📋]`) is always exposed when not composing
  *    for 1-tap clipboard access, with a green notification dot when [hasFreshClipboardBanner] is true.
  * 3. The AI Tone Style badge (`💼 职场▾`) is ONLY shown in [KeyboardTabMode.VOICE] (hidden in QWERTY).
- * 4. In [KeyboardTabMode.QWERTY] idle state, the right cluster converges to `[✦ 军师]` + `[✍️ 帮写/改写]`
- *    + dark primary `[🎤 语音]` capsule (tap `< 220ms` switches to Voice panel; hold `>= 220ms` dictates in-place).
+ * 4. In [KeyboardTabMode.QWERTY] idle state, the middle lane surfaces `[🔍 问AI]` / `[✍️ 帮写/改写]`
+ *    contextually without cluttering idle typing.
  */
 object TopBarSlotPolicy {
     fun resolveLeftSlots(
@@ -109,7 +106,6 @@ object TopBarSlotPolicy {
         hasUndoSnapshot: Boolean,
         hasFreshClipboardBanner: Boolean,
         hasActiveSelection: Boolean,
-        jevCopilotEnabled: Boolean = true,
         lang: AppLang = AppLang.ZH_CN
     ): TopBarLeftSlotState {
         val penLabel = if (hasActiveSelection) {
@@ -123,7 +119,6 @@ object TopBarSlotPolicy {
                 showClipboardQuickPaste = false,
                 showVoicePenPill = false,
                 voicePenLabel = penLabel,
-                showJevCopilotPill = false,
                 showClipboardButton = false,
                 showStyleBadge = false,
                 showQwertyHoldVoiceCapsule = false
@@ -131,14 +126,11 @@ object TopBarSlotPolicy {
         }
         val showVoicePen = activeTab == KeyboardTabMode.QWERTY ||
             (activeTab != KeyboardTabMode.VOICE && hasActiveSelection)
-        val showJevPill = jevCopilotEnabled &&
-            (activeTab == KeyboardTabMode.QWERTY || activeTab == KeyboardTabMode.VOICE)
         return TopBarLeftSlotState(
             showUndoButton = hasUndoSnapshot,
             showClipboardQuickPaste = hasFreshClipboardBanner,
             showVoicePenPill = showVoicePen,
             voicePenLabel = penLabel,
-            showJevCopilotPill = showJevPill,
             showClipboardButton = true,
             showStyleBadge = activeTab == KeyboardTabMode.VOICE,
             showQwertyHoldVoiceCapsule = activeTab == KeyboardTabMode.QWERTY
@@ -233,7 +225,6 @@ object TopBarSlotPolicy {
         hasPriorityBanner: Boolean,
         isClipboardBannerActive: Boolean,
         wantAskAi: Boolean,
-        wantJevCopilot: Boolean,
         wantVoicePen: Boolean
     ): QwertyTopBarLayoutPlan {
         // When a fresh clipboard paste banner takes over the middle, hide the redundant
@@ -252,20 +243,17 @@ object TopBarSlotPolicy {
                 bannerTakesOverMiddle = canShowBanner,
                 showClipboardIconButton = if (canShowBanner) effectiveClipboardIcon else showClipboardButton,
                 showRightAskAi = false,
-                showRightJevCopilot = false,
                 showRightVoicePen = false,
                 showLeftInlineBanner = canShowBanner
             )
         }
 
         var showAskAi = wantAskAi
-        var showJev = wantJevCopilot
         val showPen = wantVoicePen
 
         fun rightClusterWidth(): Float {
             var w = WIDTH_VOICE_CAPSULE_DP
             if (showPen) w += WIDTH_RIGHT_PILL_SLOT_DP
-            if (showJev) w += WIDTH_RIGHT_PILL_SLOT_DP
             if (showAskAi) w += WIDTH_RIGHT_PILL_SLOT_DP
             return w
         }
@@ -274,15 +262,11 @@ object TopBarSlotPolicy {
         if (leftFixedWidth + rightClusterWidth() > availableWidthDp && showAskAi) {
             showAskAi = false
         }
-        if (leftFixedWidth + rightClusterWidth() > availableWidthDp && showJev) {
-            showJev = false
-        }
 
         return QwertyTopBarLayoutPlan(
             bannerTakesOverMiddle = false,
             showClipboardIconButton = showClipboardButton,
             showRightAskAi = showAskAi,
-            showRightJevCopilot = showJev,
             showRightVoicePen = showPen,
             showLeftInlineBanner = false
         )
@@ -299,8 +283,8 @@ object TopBarSlotPolicy {
     /**
      * Resolves context-aware middle-lane AI capsules for the QWERTY idle top bar:
      * - Yields immediately to higher-priority transient banners (voice, clipboard, learned/quick toast).
-     * - Without selection: surfaces `[🔍 问AI]` only when [wantAskAi] is true (keeps bar empty otherwise).
-     * - With selection: prioritizes `[✍️ 改写]` + `[✦ 军师]`, plus `[🔍 问AI]` when width permits.
+     * - Without selection: surfaces `[🔍 问AI]` / `[✍️ 帮写]` only when eligible (keeps bar clean otherwise).
+     * - With selection: prioritizes `[✍️ 改写]`, plus `[🔍 问AI]` when width permits.
      */
     fun resolveQwertyMiddleAiPills(
         availableWidthDp: Float,
@@ -310,14 +294,12 @@ object TopBarSlotPolicy {
         hasPriorityBanner: Boolean,
         hasActiveSelection: Boolean,
         wantAskAi: Boolean,
-        wantJevCopilot: Boolean,
         wantHelpWrite: Boolean = false
     ): QwertyMiddleAiPillPlan {
         if (hasPriorityBanner) {
             return QwertyMiddleAiPillPlan(
                 showAskAi = false,
                 showRewrite = false,
-                showJevCopilot = false,
                 showHelpWrite = false
             )
         }
@@ -346,27 +328,21 @@ object TopBarSlotPolicy {
             return QwertyMiddleAiPillPlan(
                 showAskAi = showAsk,
                 showRewrite = false,
-                showJevCopilot = false,
                 showHelpWrite = showHelp
             )
         }
 
         var showRewrite = true
-        var showJev = wantJevCopilot
         var showAsk = wantAskAi
 
         fun totalWidth(): Float {
             val count = (if (showRewrite) 1 else 0) +
-                (if (showJev) 1 else 0) +
                 (if (showAsk) 1 else 0)
             return if (count == 0) 0f else count * WIDTH_MIDDLE_AI_PILL_DP + (count - 1) * WIDTH_MIDDLE_AI_PILL_GAP_DP
         }
 
         if (totalWidth() > middleBudget && showAsk) {
             showAsk = false
-        }
-        if (totalWidth() > middleBudget && showJev) {
-            showJev = false
         }
         if (totalWidth() > middleBudget && showRewrite) {
             showRewrite = false
@@ -375,7 +351,6 @@ object TopBarSlotPolicy {
         return QwertyMiddleAiPillPlan(
             showAskAi = showAsk,
             showRewrite = showRewrite,
-            showJevCopilot = showJev,
             showHelpWrite = false
         )
     }
@@ -424,7 +399,6 @@ fun TypeFreeTopBar(
     onPasteClipboardText: (String) -> Unit,
     onDismissFreshClipboardBanner: () -> Unit = {},
     onToggleManualIncognito: () -> Unit = {},
-    onOpenJevCopilot: () -> Unit = {},
     onOpenAskAiCard: () -> Unit = {},
     onToggleClipboard: () -> Unit = {},
     onStartVoiceDictation: () -> Unit = {},
@@ -448,7 +422,6 @@ fun TypeFreeTopBar(
         uiState.undoSnapshot,
         freshClip,
         uiState.rawSelectedText,
-        settings.jevCopilotEnabled,
         appLang
     ) {
         TopBarSlotPolicy.resolveLeftSlots(
@@ -457,7 +430,6 @@ fun TypeFreeTopBar(
             hasUndoSnapshot = uiState.undoSnapshot != null,
             hasFreshClipboardBanner = freshClip != null,
             hasActiveSelection = uiState.rawSelectedText.isNotBlank(),
-            jevCopilotEnabled = settings.jevCopilotEnabled,
             lang = appLang
         )
     }
@@ -519,7 +491,6 @@ fun TypeFreeTopBar(
                 hasPriorityBanner = hasPriorityBanner,
                 isClipboardBannerActive = isClipboardBannerActive,
                 wantAskAi = wantAskAi,
-                wantJevCopilot = slotState.showJevCopilotPill,
                 wantVoicePen = slotState.showVoicePenPill
             )
         } else {
@@ -532,7 +503,6 @@ fun TypeFreeTopBar(
         }
         val allowInlineBanner = if (isQwertyRightCluster) true else (qwertyPlan?.showLeftInlineBanner ?: true)
         val hasActiveSelection = uiState.rawSelectedText.isNotBlank()
-        val isPasswordInput = ImeLogic.isPasswordEditorInputType(uiState.currentInputType)
         val middleAiPlan = if (isQwertyRightCluster) {
             TopBarSlotPolicy.resolveQwertyMiddleAiPills(
                 availableWidthDp = maxWidth.value,
@@ -542,7 +512,6 @@ fun TypeFreeTopBar(
                 hasPriorityBanner = hasPriorityBanner,
                 hasActiveSelection = hasActiveSelection,
                 wantAskAi = wantAskAi,
-                wantJevCopilot = settings.jevCopilotEnabled && !isPasswordInput,
                 wantHelpWrite = wantHelpWrite
             )
         } else {
@@ -581,11 +550,7 @@ fun TypeFreeTopBar(
                 )
             }
 
-            // In VOICE / TRANSLATE / ToolPanel mode, render [✦ 军师] and [✍️ 帮写/改写] on the left
-            if (!isQwertyRightCluster && slotState.showJevCopilotPill) {
-                TopBarJevCopilotPill(onClick = onOpenJevCopilot)
-            }
-
+            // In VOICE / TRANSLATE / ToolPanel mode, render [✍️ 帮写/改写] on the left
             if (!isQwertyRightCluster && slotState.showVoicePenPill) {
                 TopBarVoicePenPill(
                     label = slotState.voicePenLabel,
@@ -869,7 +834,7 @@ fun TypeFreeTopBar(
             } else if (
                 isQwertyRightCluster &&
                 middleAiPlan != null &&
-                (middleAiPlan.showRewrite || middleAiPlan.showJevCopilot || middleAiPlan.showAskAi || middleAiPlan.showHelpWrite)
+                (middleAiPlan.showRewrite || middleAiPlan.showAskAi || middleAiPlan.showHelpWrite)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -881,9 +846,6 @@ fun TypeFreeTopBar(
                             isHighlighted = true,
                             onClick = onOpenHelpMeWrite
                         )
-                    }
-                    if (middleAiPlan.showJevCopilot) {
-                        TopBarJevCopilotPill(onClick = onOpenJevCopilot)
                     }
                     if (middleAiPlan.showAskAi) {
                         TopBarAskAiPill(
@@ -1074,42 +1036,6 @@ fun TopBarAskAiPill(
         Text(
             text = label,
             color = fgColor,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            maxLines = 1
-        )
-    }
-}
-
-@Composable
-private fun TopBarJevCopilotPill(
-    onClick: () -> Unit
-) {
-    val palette = LocalTypeFreeKeyboardPalette.current
-    Row(
-        modifier = Modifier
-            .height(28.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(palette.keyCapBg)
-            .border(
-                width = 1.dp,
-                color = palette.keyBorder,
-                shape = RoundedCornerShape(14.dp)
-            )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp)
-    ) {
-        Icon(
-            imageVector = TypeFreeIcons.CopilotStar,
-            contentDescription = tr("军师", "Copilot", "軍師"),
-            tint = palette.keyTextPrimary,
-            modifier = Modifier.size(11.dp)
-        )
-        Text(
-            text = tr("军师", "Copilot", "軍師"),
-            color = palette.keyTextPrimary,
             fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
             maxLines = 1

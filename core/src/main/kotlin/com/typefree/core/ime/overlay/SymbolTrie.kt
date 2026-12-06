@@ -103,11 +103,6 @@ class SymbolTrie(
                         "type: \"undo_last_commit\"$labelPart"
                     CommitAction.RepeatLastCommit ->
                         "type: \"repeat_last_commit\"$labelPart"
-                    is CommitAction.Command -> if (act.commandType == DirectCommandType.OPEN_JEV_COPILOT) {
-                        "type: \"open_jev_copilot\"$labelPart"
-                    } else {
-                        "type: \"plain\", text: ${quoteYaml(item.displayText)}$labelPart"
-                    }
                     is CommitAction.PlainText ->
                         "type: \"plain\", text: ${quoteYaml(act.text)}$labelPart"
                     else ->
@@ -246,12 +241,6 @@ class SymbolTrie(
                                     displayText = "↻重复",
                                     label = label.ifEmpty { "重复上屏" },
                                     action = CommitAction.RepeatLastCommit
-                                )
-                                "open_jev_copilot" -> OverlaySymbolEntry(
-                                    key = key,
-                                    displayText = "✦军师",
-                                    label = label.ifEmpty { "Jev军师" },
-                                    action = CommitAction.Command(DirectCommandType.OPEN_JEV_COPILOT)
                                 )
                                 else -> {
                                     val text = props["text"].orEmpty()

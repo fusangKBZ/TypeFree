@@ -29,7 +29,6 @@ import com.typefree.ime.data.stats.StatsTimeRange
 import com.typefree.ime.data.stats.TokenFeatureKeys
 import com.typefree.ime.data.stats.TokenUsage
 import com.typefree.ime.data.stats.TrigramBackupItem
-import com.typefree.ime.ime.jev.JevDomainProfile
 import com.typefree.ime.network.AiPipelineEngine
 import com.typefree.ime.ui.screens.ApiConfigBackupHelper
 import kotlinx.coroutines.runBlocking
@@ -206,39 +205,18 @@ class V391TokenUsageAndFullBackupTest {
     }
 
     @Test
-    fun `OpenAI streaming sends stream_options include_usage and falls back cleanly on HTTP 400 with estimation`() = runBlocking {
-        AiPipelineEngine.clearUnsupportedThinkingCache()
-        val capturedBodies = mutableListOf<String>()
-        var callCount = 0
+    fun `OpenAI chat without usage metadata falls back cleanly to token estimation`() = runBlocking {
         val mockHttp = OkHttpClient.Builder()
             .addInterceptor(Interceptor { chain ->
                 val req = chain.request()
-                val buf = Buffer()
-                req.body?.writeTo(buf)
-                val reqStr = buf.readUtf8()
-                capturedBodies.add(reqStr)
-                callCount++
-                if (callCount == 1 && reqStr.contains("stream_options")) {
-                    Response.Builder()
-                        .request(req)
-                        .protocol(Protocol.HTTP_1_1)
-                        .code(400)
-                        .message("Bad Request")
-                        .body("""{"error":{"message":"unknown field stream_options"}}""".toResponseBody("application/json".toMediaType()))
-                        .build()
-                } else {
-                    val sse = """
-                        data: {"choices":[{"delta":{"content":"<lv>2</lv><tag>友好协商</tag><subtext>对方正常沟通</subtext><opt label=\"直接回应\">好的，下午三点见。</opt><opt label=\"温和确认\">收到，三点我准时到。</opt><opt label=\"轻松接话\">没问题，一会见！</opt>"}}]}
-                        data: [DONE]
-                    """.trimIndent()
-                    Response.Builder()
-                        .request(req)
-                        .protocol(Protocol.HTTP_1_1)
-                        .code(200)
-                        .message("OK")
-                        .body(sse.toResponseBody("text/event-stream".toMediaType()))
-                        .build()
-                }
+                val body = """{"choices":[{"message":{"content":"好的，下午三点见。"}}]}"""
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
             })
             .build()
 
@@ -253,23 +231,17 @@ class V391TokenUsageAndFullBackupTest {
                 thinkingMode = ThinkingMode.DISABLED
             )
         )
-        val res = engine.runJevCopilot(
+        val res = engine.runAskAiCardQuery(
             settings = settings,
-            activeStyle = DefaultPresets.defaultStyles().first(),
-            targetAppName = "微信",
-            domainProfile = JevDomainProfile.IM_CHAT,
-            chatContextMessages = listOf("对方: 下午三点聊一下方案？"),
-            onPartialResult = {}
+            query = "下午三点开会准备什么？",
+            targetAppName = "微信"
         )
         assertTrue(res.isSuccess)
-        assertEquals(2, capturedBodies.size)
-        assertTrue(capturedBodies[0].contains("include_usage"))
-        assertFalse(capturedBodies[1].contains("stream_options"))
-        val jevResult = res.getOrThrow().first
-        assertNotNull(jevResult.tokenUsage)
-        assertTrue(jevResult.tokenUsage!!.isEstimated)
-        assertTrue(jevResult.tokenUsage!!.totalTokens > 0L)
-        assertEquals("custom-proxy-chat", jevResult.modelName)
+        val out = res.getOrThrow()
+        assertNotNull(out.tokenUsage)
+        assertTrue(out.tokenUsage!!.isEstimated)
+        assertTrue(out.tokenUsage!!.totalTokens > 0L)
+        assertEquals("custom-proxy-chat", out.modelName)
     }
 
     @Test
@@ -376,7 +348,7 @@ class V391TokenUsageAndFullBackupTest {
         store.recordTokenUsage(
             usage = TokenUsage(promptTokens = 500L, cachedTokens = 0L, completionTokens = 150L, reasoningTokens = 0L, isEstimated = true),
             modelName = "gemini-3.5-flash-lite",
-            featureKey = TokenFeatureKeys.JEV_COPILOT,
+            featureKey = TokenFeatureKeys.ASK_AI,
             nowMs = nowMs
         )
         // Incognito MUST short-circuit cleanly
@@ -605,6 +577,5 @@ class V391TokenUsageAndFullBackupTest {
         assertEquals("qwen-turbo-latest", outcome.settings.llmConfig.model)
         assertEquals("sk-legacy-key", outcome.settings.llmConfig.apiKey)
         assertFalse(outcome.mergeSummary.hasExtendedData)
-        assertNull(outcome.memorySummary)
     }
 }

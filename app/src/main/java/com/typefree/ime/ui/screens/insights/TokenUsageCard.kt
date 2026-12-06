@@ -164,7 +164,7 @@ fun TokenUsageObservabilityCard(
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
                 ) {
                     Text(
-                        text = "当前时间范围暂无模型 Token 或语音转写记录。发起语音润色、帮我写、军师、问 AI 或下方连通性实测后，这里会自动统计真实用量。",
+                        text = "当前时间范围暂无模型 Token 或语音转写记录。发起语音润色、帮我写、问 AI 或下方连通性实测后，这里会自动统计真实用量。",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         lineHeight = 19.sp,

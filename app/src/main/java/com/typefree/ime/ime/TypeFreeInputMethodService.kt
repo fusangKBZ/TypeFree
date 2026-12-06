@@ -293,7 +293,6 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
         val latestHeightMode = repository.settings.value.keyboardHeightMode
         val latestLiftLevel = repository.settings.value.keyboardLiftLevel
         if (!restarting) {
-            voiceController.finalizeJevDraftAndClearMemory(clearContext = true)
             typingController.resetComposing()
             _imeState.update {
                 it.copy(
@@ -304,14 +303,6 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
                     capturedChatContext = CapturedChatContext(),
                     ignoreChatContextForThisTurn = false,
                     showChatContextDisclosurePrompt = false,
-                    jevCopilotResult = null,
-                    selectedJevStrategyIndex = -1,
-                    isJevLoading = false,
-                    jevErrorMessage = null,
-                    jevUserBottomLine = "",
-                    jevExcludedReplies = emptyList(),
-                    isFullScreenPeekCapturing = false,
-                    isJevContextInspectorOpen = false,
                     isPunctuationStripOpen = false,
                     isStylePickerExpanded = false,
                     flypyComposingCode = "",
@@ -358,21 +349,12 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
 
     override fun onFinishInputView(finishingInput: Boolean) {
         tryAutoLearnFromRecentEdit()
-        voiceController.finalizeJevDraftAndClearMemory(clearContext = true)
         repository.setImeWindowVisible(false)
         _imeState.update {
             it.copy(
                 capturedChatContext = CapturedChatContext(),
                 ignoreChatContextForThisTurn = false,
                 showChatContextDisclosurePrompt = false,
-                jevCopilotResult = null,
-                selectedJevStrategyIndex = -1,
-                isJevLoading = false,
-                jevErrorMessage = null,
-                jevUserBottomLine = "",
-                jevExcludedReplies = emptyList(),
-                isFullScreenPeekCapturing = false,
-                isJevContextInspectorOpen = false,
                 isEmojiOpen = false
             )
         }
@@ -390,15 +372,6 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
         super.onComputeInsets(outInsets)
         if (outInsets == null) return
         val decorHeight = window?.window?.decorView?.height ?: 0
-        if (_imeState.value.isFullScreenPeekCapturing) {
-            if (decorHeight > 0) {
-                outInsets.contentTopInsets = decorHeight
-                outInsets.visibleTopInsets = decorHeight
-                outInsets.touchableInsets = Insets.TOUCHABLE_INSETS_FRAME
-                outInsets.touchableRegion.setEmpty()
-            }
-            return
-        }
         val hasPinyinOverhang = hasInteractivePinyinOverhang(_imeState.value)
         val overhangDp = if (hasPinyinOverhang) {
             KeyboardMetrics.PINYIN_OVERHANG_DP
@@ -508,7 +481,6 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
             typingController.englishSmartTyper.resetSession()
         }
         typingController.refreshEnglishAutoCapState()
-        voiceController.onEditorTargetChanged(pkg, info?.fieldId ?: 0, restarting)
     }
 
     override fun onUpdateSelection(
@@ -554,22 +526,13 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
             candidatesStart == -1 &&
             candidatesEnd == -1
         val nowMs = System.currentTimeMillis()
-        val jevActive = voiceController.isJevFeedbackActive()
         val shouldSyncEditorText = when {
             isComposingNow -> false
             looksClearedByHostSend -> true
-            jevActive -> voiceController.shouldPollEditorTextForJev(isComposing = false)
             else -> (nowMs - lastEditorTextSyncMs) >= 180L
         }
         if (shouldSyncEditorText) {
             syncCurrentEditorText()
-        }
-        val editorSnapshotForJev = when {
-            isComposingNow -> null
-            shouldSyncEditorText -> _imeState.value.currentEditorText
-            jevActive && (nowMs - lastEditorTextSyncMs) <= 120L && _imeState.value.currentEditorText.isNotEmpty() ->
-                _imeState.value.currentEditorText
-            else -> null
         }
         voiceController.onSelectionUpdated(
             oldSelStart = oldSelStart,
@@ -577,9 +540,7 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
             newSelStart = newSelStart,
             newSelEnd = newSelEnd,
             candidatesStart = candidatesStart,
-            candidatesEnd = candidatesEnd,
-            isComposing = isComposingNow,
-            editorTextSnapshot = editorSnapshotForJev
+            candidatesEnd = candidatesEnd
         )
     }
 
@@ -589,7 +550,6 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
         repository.setImeWindowVisible(false)
         super.onWindowHidden()
         voiceController.stopRecordingOnTabSwitchOrWindowHidden()
-        repository.jevAnchorExtractor.sessionPin.clear()
         typingController.resetComposing()
         val hiddenBaseMode = ImeLogic.resolveInitialKeyboardMode(
             settings = repository.settings.value,
@@ -761,19 +721,6 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
             ImeUiAction.OpenStylePickerFromToolPanel -> openStylePickerFromToolPanel()
             ImeUiAction.TogglePunctuationStrip -> voiceController.togglePunctuationStrip()
             is ImeUiAction.OpenHostApp -> openHostApp(action.tabIndex, action.subTabIndex)
-            ImeUiAction.OpenJevCopilot -> voiceController.openJevCopilotPanel()
-            is ImeUiAction.SelectJevStrategyCard -> voiceController.selectJevStrategyCard(action.index)
-            ImeUiAction.RefreshJevStrategies -> voiceController.refreshJevStrategies()
-            ImeUiAction.TriggerFullScreenPeekCapture ->
-                voiceController.triggerFullScreenPeekCapture(::requestRefreshImeInsets)
-            ImeUiAction.ToggleJevContextInspector -> voiceController.toggleJevContextInspector()
-            ImeUiAction.ToggleJevRelationOverlay -> voiceController.toggleJevRelationOverlay()
-            is ImeUiAction.SelectJevPrivateRelation -> voiceController.selectJevPrivateRelation(action.tag)
-            is ImeUiAction.SelectJevGroupScene -> voiceController.selectJevGroupScene(action.scene)
-            is ImeUiAction.AppendJevNoteQuickChip -> voiceController.appendJevNoteQuickChip(action.chipText)
-            ImeUiAction.PasteJevNoteFromClipboard -> voiceController.pasteJevNoteFromClipboard()
-            ImeUiAction.ClearJevRelationNote -> voiceController.clearJevRelationNote()
-            is ImeUiAction.RebindJevSessionAlias -> voiceController.rebindJevSessionAlias(action.targetSessionUid)
 
             ImeUiAction.StartVoiceRecording -> voiceController.handleMicPressDown(VoiceIntentMode.DICTATE)
             ImeUiAction.StopVoiceRecording -> voiceController.handleMicPressUp()
@@ -1043,33 +990,6 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
         hasManualEditSinceDictation = false
     }
 
-    override fun onUserDeleteOrCutForJev(remainingTextLengthHint: Int) {
-        voiceController.onUserDeleteOrCutForJev(remainingTextLengthHint)
-    }
-
-    override fun onUserUndoForJev() {
-        voiceController.onUserUndoForJev()
-    }
-
-    override fun onExplicitImeSendForJev(currentEditorText: String?) {
-        voiceController.onExplicitImeSendForJev(currentEditorText)
-    }
-
-    override fun readClipboardTextForJevNote(): String? {
-        val cm = clipboardManager
-            ?: (getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager).also {
-                clipboardManager = it
-            }
-            ?: return null
-        val clip = runCatching { cm.primaryClip }.getOrNull() ?: return null
-        if (clip.itemCount <= 0) return null
-        val isSensitive = runCatching {
-            clip.description?.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) ?: false
-        }.getOrDefault(false)
-        if (isSensitive) return null
-        return runCatching { clip.getItemAt(0)?.coerceToText(this)?.toString() }.getOrNull()
-    }
-
     override fun recordManualEditTouch() {
         val baseline = lastDictatedFullText ?: return
         if (baseline.isBlank()) return
@@ -1138,7 +1058,6 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
         performKeyFeedback(strong = true)
 
         clearAutoLearnBaseline()
-        voiceController.onUserUndoForJev()
 
         ic.beginBatchEdit()
         val currentlySelected = readSelectedTextSafely()
@@ -1750,10 +1669,6 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
         }
     }
 
-    override fun openJevCopilotFromCommand() {
-        voiceController.openJevCopilotPanel()
-    }
-
     private fun pinCandidateFromBar(@Suppress("UNUSED_PARAMETER") word: String) = Unit
 
     private fun unpinCandidateFromBar(@Suppress("UNUSED_PARAMETER") word: String) = Unit
@@ -1792,7 +1707,6 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
     private fun onEnhancedEngineUndo() {
         undoStack.removeFirstOrNull()
         _imeState.update { it.copy(undoSnapshot = undoStack.firstOrNull()) }
-        onUserUndoForJev()
         syncCurrentEditorText()
     }
 

@@ -4,9 +4,6 @@ import android.content.Context
 import com.typefree.ime.data.AppSettings
 import com.typefree.ime.data.AppToneRule
 import com.typefree.ime.data.DefaultPresets
-import com.typefree.ime.ime.jev.ChatTopology
-import com.typefree.ime.ime.jev.JevDomainProfile
-import com.typefree.ime.ime.jev.JevRoleMode
 import com.typefree.ime.privacy.LocalPiiRedactor
 import com.typefree.ime.privacy.RedactionSession
 import kotlin.math.abs
@@ -61,22 +58,10 @@ data class CapturedChatContext(
     val redactionSession: RedactionSession = RedactionSession.EMPTY,
     val redactionCount: Int = redactionSession.redactionCount,
     val hasHighRiskRedaction: Boolean = redactionSession.hasHighRiskCredentials,
-    val domainProfile: JevDomainProfile = JevDomainProfile.fromPackage(packageName),
-    val topology: ChatTopology = ChatTopology(),
     val rawHeaderNodes: List<RawScreenTextNode> = emptyList(),
     val screenWidth: Int = 1080,
     val screenHeight: Int = 2400
 ) {
-    val effectiveBadgeTitle: String
-        get() = when {
-            ChatScreenContextExtractor.isEnterpriseWorkplaceImPackage(packageName) ->
-                if (topology.isGroupChat) "群聊协同" else "商务协同"
-            topology.isGroupChat && domainProfile == JevDomainProfile.IM_CHAT ->
-                "群聊局势"
-            else ->
-                domainProfile.badgeTitle
-        }
-
     val hasScreenshot: Boolean
         get() = screenshotJpegBase64.isNotBlank()
 
@@ -141,37 +126,6 @@ data class CapturedChatContext(
             safeScreenshot.isNotBlank() -> latestMessagePreview.ifBlank { "📸 已截屏捕获聊天画面与图片" }
             else -> latestMessagePreview
         }
-        val inferredSenders = updatedMessages
-            .mapNotNull { msg -> msg.senderAlias.takeIf { msg.speaker == ChatSpeaker.OTHER && it.isNotBlank() } }
-            .distinct()
-        val mergedSenders = when {
-            inferredSenders.isNotEmpty() -> inferredSenders
-            outcome.topology.distinctOtherSenders.isNotEmpty() -> outcome.topology.distinctOtherSenders
-            else -> topology.distinctOtherSenders
-        }
-        val mergedIsGroup = topology.isGroupChat ||
-            outcome.topology.isGroupChat ||
-            mergedSenders.isNotEmpty()
-        val mergedMemberCount = maxOf(topology.groupMemberCount, outcome.topology.groupMemberCount)
-        val mergedMentionMe = topology.hasExplicitMentionMe || outcome.topology.hasExplicitMentionMe
-        val mergedRecentSelfTurns = if (updatedMessages.isNotEmpty()) {
-            updatedMessages.takeLast(5).count { it.speaker == ChatSpeaker.SELF }
-        } else {
-            maxOf(topology.recentSelfTurns, outcome.topology.recentSelfTurns)
-        }
-        val mergedTopology = ChatTopology(
-            isGroupChat = mergedIsGroup,
-            groupMemberCount = mergedMemberCount,
-            distinctOtherSenders = mergedSenders,
-            recentSelfTurns = mergedRecentSelfTurns,
-            hasExplicitMentionMe = mergedMentionMe,
-            roleMode = ChatScreenContextExtractor.resolveRoleMode(
-                isGroupChat = mergedIsGroup,
-                distinctOtherSendersCount = mergedSenders.size,
-                recentSelfTurns = mergedRecentSelfTurns,
-                hasExplicitMentionMe = mergedMentionMe
-            )
-        )
         return copy(
             packageName = resolvedPkg,
             appName = resolvedApp,
@@ -183,8 +137,6 @@ data class CapturedChatContext(
             redactionSession = updatedSession,
             redactionCount = updatedSession.redactionCount,
             hasHighRiskRedaction = updatedSession.hasHighRiskCredentials,
-            domainProfile = if (resolvedPkg.isNotBlank()) JevDomainProfile.fromPackage(resolvedPkg) else domainProfile,
-            topology = mergedTopology,
             rawHeaderNodes = if (outcome.rawHeaderNodes.isNotEmpty()) outcome.rawHeaderNodes else rawHeaderNodes,
             screenWidth = if (outcome.screenWidth > 0) outcome.screenWidth else screenWidth,
             screenHeight = if (outcome.screenHeight > 0) outcome.screenHeight else screenHeight
@@ -202,7 +154,6 @@ data class ViewportCaptureOutcome(
     val height: Int = 0,
     val mergedMessages: List<String> = emptyList(),
     val redactionSession: RedactionSession = RedactionSession.EMPTY,
-    val topology: ChatTopology = ChatTopology(),
     val rawHeaderNodes: List<RawScreenTextNode> = emptyList(),
     val screenWidth: Int = 0,
     val screenHeight: Int = 0
@@ -480,7 +431,7 @@ object ChatScreenContextExtractor {
     private val NORMALIZE_PUNCT_SPACE_REGEX = Regex("""[\s\p{P}\p{S}]+""")
 
     private val TAG_ESCAPE_REGEX = Regex(
-        """<(/?\s*(?:chat_context|writing_request|system|user|assistant|cursor_before_context|personal_dictionary|app_and_tone|jev|domain_profile|conversation_topology|user_bottom_line|excluded_previous_replies|opt|subtext|lv|tag|weights)\b[^>]*)>""",
+        """<(/?\s*(?:chat_context|writing_request|system|user|assistant|cursor_before_context|personal_dictionary|app_and_tone)\b[^>]*)>""",
         RegexOption.IGNORE_CASE
     )
 
@@ -546,51 +497,6 @@ object ChatScreenContextExtractor {
         if (activePkg.isEmpty() || targetPkg.isEmpty() || activePkg != targetPkg) return false
         if (isSensitiveBlacklistedPackage(targetPkg)) return false
         return isSupportedMessagingApp(targetPkg, settings.appRules)
-    }
-
-    /**
-     * All-Scene Jev Copilot first-time disclosure gate: unlocked across all non-blacklisted apps
-     * (IM, Xianyu/Commerce, BossZhipin/Career, Xiaohongshu/Social, Mail/Docs/Web) when `✦ Jev 军师`
-     * is enabled and not in incognito/password state.
-     */
-    fun shouldPromptJevFirstTimeDisclosure(
-        settings: AppSettings,
-        isIncognitoMode: Boolean,
-        isPasswordInput: Boolean,
-        targetInputPackage: String,
-        hasVisiblePasswordNode: Boolean = false
-    ): Boolean {
-        if (!settings.jevCopilotEnabled) return false
-        if (settings.chatContextDisclosureAccepted || settings.chatContextDisclosureDismissed) return false
-        if (isIncognitoMode || settings.manualIncognitoMode || isPasswordInput || hasVisiblePasswordNode) return false
-        val pkg = targetInputPackage.trim()
-        if (pkg.isEmpty() || isSensitiveBlacklistedPackage(pkg)) return false
-        return true
-    }
-
-    /**
-     * All-Scene Jev Copilot context capture gate: allows on-demand screen reading in ANY non-blacklisted
-     * host app once the user has accepted first-time disclosure, while enforcing hard circuit-breakers
-     * on password inputs, visible password nodes anywhere on screen, incognito mode, and sensitive
-     * finance/payment/authenticator/password-manager apps.
-     */
-    fun shouldAllowJevContextCapture(
-        settings: AppSettings,
-        isIncognitoMode: Boolean,
-        isPasswordInput: Boolean,
-        ignoreChatContextForTurn: Boolean,
-        activeWindowPackage: String,
-        targetInputPackage: String,
-        hasVisiblePasswordNode: Boolean = false
-    ): Boolean {
-        if (!settings.jevCopilotEnabled) return false
-        if (!settings.chatContextReplyEnabled || !settings.chatContextDisclosureAccepted) return false
-        if (isIncognitoMode || settings.manualIncognitoMode || isPasswordInput || hasVisiblePasswordNode || ignoreChatContextForTurn) return false
-        val activePkg = activeWindowPackage.trim()
-        val targetPkg = targetInputPackage.trim()
-        if (activePkg.isEmpty() || targetPkg.isEmpty() || activePkg != targetPkg) return false
-        if (isSensitiveBlacklistedPackage(targetPkg)) return false
-        return true
     }
 
     fun sanitizeChatContextTagEscape(text: String): String {
@@ -804,53 +710,6 @@ object ChatScreenContextExtractor {
                 boundsTop = fallbackTop
             )
         }
-    }
-
-    fun resolveRoleMode(
-        isGroupChat: Boolean,
-        distinctOtherSendersCount: Int,
-        recentSelfTurns: Int,
-        hasExplicitMentionMe: Boolean
-    ): JevRoleMode {
-        if (!isGroupChat && distinctOtherSendersCount < 2) {
-            return JevRoleMode.PRIVATE_1V1
-        }
-        return if (hasExplicitMentionMe || recentSelfTurns > 0) {
-            JevRoleMode.GROUP_INVOLVED_PARTY
-        } else {
-            JevRoleMode.GROUP_BYSTANDER
-        }
-    }
-
-    fun inferTopologyFromFormattedMessages(
-        messages: List<String>,
-        existingTopology: ChatTopology = ChatTopology()
-    ): ChatTopology {
-        if (messages.isEmpty()) return existingTopology
-        val parsed = messages.mapIndexed { idx, line ->
-            parseFormattedChatMessage(line, fallbackTop = idx * 100)
-        }
-        val senders = parsed
-            .mapNotNull { m -> m.senderAlias.takeIf { m.speaker == ChatSpeaker.OTHER && it.isNotBlank() } }
-            .distinct()
-        val finalSenders = senders.ifEmpty { existingTopology.distinctOtherSenders }
-        val isGroup = existingTopology.isGroupChat || finalSenders.isNotEmpty()
-        val recentSelf = parsed.takeLast(5).count { it.speaker == ChatSpeaker.SELF }
-        val mentionMe = existingTopology.hasExplicitMentionMe ||
-            parsed.any { it.speaker == ChatSpeaker.OTHER && MENTION_ME_SIGNAL_REGEX.containsMatchIn(it.text) }
-        return ChatTopology(
-            isGroupChat = isGroup,
-            groupMemberCount = existingTopology.groupMemberCount,
-            distinctOtherSenders = finalSenders,
-            recentSelfTurns = recentSelf,
-            hasExplicitMentionMe = mentionMe,
-            roleMode = resolveRoleMode(
-                isGroupChat = isGroup,
-                distinctOtherSendersCount = finalSenders.size,
-                recentSelfTurns = recentSelf,
-                hasExplicitMentionMe = mentionMe
-            )
-        )
     }
 
     fun shouldTriggerOcrForCustomCanvas(
@@ -1137,23 +996,11 @@ object ChatScreenContextExtractor {
             } else {
                 RedactionSession.EMPTY
             }
-            val emptyTopology = ChatTopology(
-                isGroupChat = isGroupChat,
-                groupMemberCount = groupMemberCount,
-                hasExplicitMentionMe = hasExplicitMentionMe,
-                roleMode = resolveRoleMode(
-                    isGroupChat = isGroupChat,
-                    distinctOtherSendersCount = 0,
-                    recentSelfTurns = 0,
-                    hasExplicitMentionMe = hasExplicitMentionMe
-                )
-            )
             return CapturedChatContext(
                 packageName = packageName,
                 appName = appName,
                 capturedAtMs = nowMs,
                 redactionSession = emptyNodeSession,
-                topology = emptyTopology,
                 rawHeaderNodes = headerNodes,
                 screenWidth = safeWidth,
                 screenHeight = safeHeight
@@ -1610,25 +1457,6 @@ object ChatScreenContextExtractor {
             )
         }
 
-        if (finalMessages.any { it.speaker == ChatSpeaker.OTHER && MENTION_ME_SIGNAL_REGEX.containsMatchIn(it.text) }) {
-            hasExplicitMentionMe = true
-        }
-        val distinctOtherSenders = nicknameToGroupAlias.values.toList()
-        val recentSelfTurns = finalMessages.takeLast(5).count { it.speaker == ChatSpeaker.SELF }
-        val finalTopology = ChatTopology(
-            isGroupChat = isGroupChat,
-            groupMemberCount = groupMemberCount,
-            distinctOtherSenders = distinctOtherSenders,
-            recentSelfTurns = recentSelfTurns,
-            hasExplicitMentionMe = hasExplicitMentionMe,
-            roleMode = resolveRoleMode(
-                isGroupChat = isGroupChat,
-                distinctOtherSendersCount = distinctOtherSenders.size,
-                recentSelfTurns = recentSelfTurns,
-                hasExplicitMentionMe = hasExplicitMentionMe
-            )
-        )
-
         val previewTarget = finalMessages.lastOrNull { it.speaker == ChatSpeaker.OTHER }
             ?: finalMessages.lastOrNull()
 
@@ -1655,7 +1483,6 @@ object ChatScreenContextExtractor {
             latestMessagePreview = previewText,
             capturedAtMs = nowMs,
             redactionSession = redactionSession,
-            topology = finalTopology,
             rawHeaderNodes = headerNodes,
             screenWidth = safeWidth,
             screenHeight = safeHeight

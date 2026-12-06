@@ -6,11 +6,6 @@ import com.typefree.ime.bubble.RawScreenTextNode
 import com.typefree.ime.bubble.TypeFreeAccessibilityService
 import com.typefree.ime.bubble.ViewportOcrExtractor
 import com.typefree.ime.data.AppSettings
-import com.typefree.ime.data.DefaultPresets
-import com.typefree.ime.ime.jev.JevDomainProfile
-import com.typefree.ime.ime.jev.JevResponseParser
-import com.typefree.ime.ime.jev.JevStrategyOption
-import com.typefree.ime.network.PromptBuilder
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -19,110 +14,6 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
-
-class JevResponseParserTest {
-
-    @Test
-    fun fig2RealDeviceRegression_nestedOptTagsAndCurlyQuotes_neverLeakXmlIntoReplyText() {
-        val rawModelOutput = """
-            <jev>
-            <lv>5</lv>
-            <tag>排期追问协同</tag>
-            <subtext>对方希望确认排查进展与明确时间节点</subtext>
-            <opt label="同步安排">收到，下午我们先内部过一下。</opt>
-            <opt><opt label="主动承接">好的，效果问题我们一起排查，今天下班前给结论。</opt></opt>
-            <opt><opt label=“推进闭环” prob="18%">好的，我拉个小群把技术和产品对齐一下。</opt></opt>
-            </jev>
-        """.trimIndent()
-
-        val result = JevResponseParser.parse(rawModelOutput)
-        assertEquals(3, result.options.size)
-        assertEquals(listOf("同步安排", "主动承接", "推进闭环"), result.options.map { it.label })
-
-        for (opt in result.options) {
-            assertFalse(
-                "replyText must never contain <opt tag leak: ${opt.replyText}",
-                opt.replyText.contains("<opt", ignoreCase = true)
-            )
-            assertFalse(
-                "replyText must never contain </opt> tag leak: ${opt.replyText}",
-                opt.replyText.contains("</opt", ignoreCase = true)
-            )
-            assertFalse(
-                "replyText must never contain <jev> tag leak: ${opt.replyText}",
-                opt.replyText.contains("<jev", ignoreCase = true)
-            )
-        }
-        assertEquals("收到，下午我们先内部过一下。", result.options[0].replyText)
-        assertEquals("好的，效果问题我们一起排查，今天下班前给结论。", result.options[1].replyText)
-        assertEquals("好的，我拉个小群把技术和产品对齐一下。", result.options[2].replyText)
-        assertEquals(100, result.options.sumOf { it.probability })
-    }
-
-    @Test
-    fun cleanOptionText_stripsResidualMalformedOrUnclosedOptFragments() {
-        val dirty = """<opt label="主动承接">“好的，我们马上跟进处理”</opt><opt label="残缺"""
-        val cleaned = JevResponseParser.cleanOptionText(dirty)
-        assertEquals("好的，我们马上跟进处理", cleaned)
-        assertFalse(cleaned.contains("<opt"))
-        assertFalse(cleaned.contains("</opt>"))
-    }
-
-    @Test
-    fun probabilityNormalization_handlesNormal_OutOfOrder_HighFlatScores_andDefaultFallback() {
-        // 1. Normal calibrated 60 / 25 / 15
-        val normalXml = """
-            <jev>
-            <lv>4</lv><tag>日常对齐</tag><subtext>确认时间</subtext>
-            <opt label="周全给台阶" prob="60">没问题，我们先按周三节点推进，有变动随时对齐。</opt>
-            <opt label="干练直给" prob="25">好，周三前搞定。</opt>
-            <opt label="严谨闭环" prob="15">收到，周三 18:00 前提交初版并群内同步。</opt>
-            </jev>
-        """.trimIndent()
-        val normalRes = JevResponseParser.parse(normalXml)
-        assertEquals(listOf(60, 25, 15), normalRes.options.map { it.probability })
-        assertEquals(100, normalRes.options.sumOf { it.probability })
-
-        // 2. Out-of-order 20 / 55 / 25 -> auto-sorted descending to 55 / 25 / 20
-        val outOfOrderXml = """
-            <jev>
-            <lv>5</lv><tag>价格博弈</tag><subtext>试探底价</subtext>
-            <opt label="让步备选" prob="20">那各退一步820顺丰到付。</opt>
-            <opt label="首推稳拿" prob="55">诚心要的话850包顺丰，今晚就能寄出。</opt>
-            <opt label="硬守底线" prob="25">实在价850不刀哈，成色充新。</opt>
-            </jev>
-        """.trimIndent()
-        val sortedRes = JevResponseParser.parse(outOfOrderXml)
-        assertEquals(listOf(55, 25, 20), sortedRes.options.map { it.probability })
-        assertEquals(listOf("首推稳拿", "硬守底线", "让步备选"), sortedRes.options.map { it.label })
-        assertEquals(100, sortedRes.options.sumOf { it.probability })
-
-        // 3. Unnormalized high flat scores 95 / 90 / 85 -> sharpened & normalized, sum == 100
-        val highFlatOptions = listOf(
-            JevStrategyOption(label = "策略A", replyText = "回复A", probability = 95),
-            JevStrategyOption(label = "策略B", replyText = "回复B", probability = 90),
-            JevStrategyOption(label = "策略C", replyText = "回复C", probability = 85)
-        )
-        val sharpened = JevResponseParser.normalizeAndSortOptions(highFlatOptions)
-        assertEquals(100, sharpened.sumOf { it.probability })
-        assertTrue(
-            "Sharpened top pick (${sharpened[0].probability}%) should clearly lead 3rd pick (${sharpened[2].probability}%)",
-            sharpened[0].probability - sharpened[2].probability >= 20
-        )
-        assertTrue(sharpened[0].probability > sharpened[1].probability)
-        assertTrue(sharpened[1].probability > sharpened[2].probability)
-
-        // 4. Omitted prob fallback -> 56 / 28 / 16
-        val omittedOptions = listOf(
-            JevStrategyOption(label = "一", replyText = "A", probability = 0),
-            JevStrategyOption(label = "二", replyText = "B", probability = 0),
-            JevStrategyOption(label = "三", replyText = "C", probability = 0)
-        )
-        val fallbackRes = JevResponseParser.normalizeAndSortOptions(omittedOptions)
-        assertEquals(listOf(56, 28, 16), fallbackRes.map { it.probability })
-        assertEquals(100, fallbackRes.sumOf { it.probability })
-    }
-}
 
 class ChatScreenContextExtractorTest {
 
@@ -304,7 +195,6 @@ class ChatScreenContextExtractorTest {
         TypeFreeAccessibilityService.debugSimulatedScreenshotBase64ForTest = "SIMULATED_JPEG_BASE64"
 
         val textOnlySettings = AppSettings(
-            jevCopilotEnabled = true,
             chatContextReplyEnabled = true,
             chatContextDisclosureAccepted = true,
             chatContextSendScreenshot = false
@@ -314,8 +204,7 @@ class ChatScreenContextExtractorTest {
             settings = textOnlySettings,
             isIncognitoMode = false,
             isPasswordInput = false,
-            ignoreChatContextForTurn = false,
-            forJevCopilot = true
+            ignoreChatContextForTurn = false
         )
         assertNotNull(outcomeTextOnly)
         assertEquals("", outcomeTextOnly!!.screenshotJpegBase64)
@@ -349,8 +238,7 @@ class ChatScreenContextExtractorTest {
             settings = screenshotEnabledSettings,
             isIncognitoMode = false,
             isPasswordInput = false,
-            ignoreChatContextForTurn = false,
-            forJevCopilot = true
+            ignoreChatContextForTurn = false
         )
         assertNotNull(outcomeHighRisk)
         assertTrue(outcomeHighRisk!!.redactionSession.hasHighRiskCredentials)
@@ -381,39 +269,6 @@ class ChatScreenContextExtractorTest {
         assertTrue(gradleKts.contains("TYPEFREE_VERSION_NAME"))
         assertTrue(gradleKts.contains("com.google.mlkit:text-recognition-chinese:16.0.1"))
 
-        assertEquals(JevDomainProfile.IM_CHAT, JevDomainProfile.fromPackage("com.alibaba.aliding"))
         assertTrue(ChatScreenContextExtractor.isSupportedMessagingApp("com.alibaba.aliding"))
-    }
-}
-
-class PromptBuilderTest {
-
-    @Test
-    fun buildJevCopilotPrompts_removesTimesThreeShorthand_andEnforcesProbAndDualStateDifferentiation() {
-        val (sysPrompt, userPrompt) = PromptBuilder.buildJevCopilotPrompts(
-            domainProfile = JevDomainProfile.IM_CHAT,
-            targetAppName = "QQ",
-            chatContextMessages = listOf("[对方] 不对百度除了ocr之外是屎"),
-            hasChatScreenshot = false,
-            userBottomLine = "跟他说我们下午一起排查效果问题",
-            style = DefaultPresets.defaultStyles().first()
-        )
-
-        assertFalse("System prompt must not contain ×3 shorthand", sysPrompt.contains("×3"))
-        assertFalse("User prompt must not contain ×3 shorthand", userPrompt.contains("×3"))
-
-        // Explicit 3-line <opt label="..."> template + post-hoc <weights>W1,W2,W3</weights> in both prompts
-        assertEquals(3, Regex("""<opt\s+label=""").findAll(sysPrompt).count())
-        assertEquals(3, Regex("""<opt\s+label=""").findAll(userPrompt).count())
-        assertTrue(sysPrompt.contains("<weights>W1,W2,W3</weights>"))
-        assertTrue(userPrompt.contains("<weights>W1,W2,W3</weights>"))
-        assertTrue(sysPrompt.contains("相加严格等于 100"))
-
-        // Dual-state differentiation iron law
-        assertTrue(sysPrompt.contains("当未提供 <user_bottom_line>"))
-        assertTrue(sysPrompt.contains("立场方向"))
-        assertTrue(sysPrompt.contains("当已提供 <user_bottom_line>"))
-        assertTrue(sysPrompt.contains("说话分寸与长短颗粒度"))
-        assertTrue(sysPrompt.contains("严禁同义词复读"))
     }
 }

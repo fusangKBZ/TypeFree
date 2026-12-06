@@ -52,7 +52,6 @@ import com.typefree.ime.ime.panels.ArcTranslateFullPanel
 import com.typefree.ime.ime.panels.AskAiCardPanel
 import com.typefree.ime.ime.panels.EmojiKeyboardPanel
 import com.typefree.ime.ime.panels.HelpMeWritePanel
-import com.typefree.ime.ime.panels.JevCopilotPanel
 import com.typefree.ime.ime.panels.RealtimeTranslatePanel
 import com.typefree.ime.ime.panels.SpeakToEditPanel
 import com.typefree.ime.ime.panels.VoiceMainPanel
@@ -176,12 +175,10 @@ fun KeyboardScreen(
     )
 
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .alpha(if (uiState.isFullScreenPeekCapturing) 0f else 1f)
+        modifier = Modifier.fillMaxWidth()
     ) {
         // Top overhang above the 1.dp divider: 14-key interactive Pinyin row (36.dp) or Preedit Capsule (28.dp)
-        val showPinyinOverhang = !uiState.isFullScreenPeekCapturing && isActiveQwertyGrid && uiState.isFlypyComposing && uiState.activeInputScheme == InputScheme.RIME_DOUBLE_PINYIN_FLYPY_14 && (uiState.t9Syllables.size > 1 || uiState.lockedSyllables.isNotEmpty())
+        val showPinyinOverhang = isActiveQwertyGrid && uiState.isFlypyComposing && uiState.activeInputScheme == InputScheme.RIME_DOUBLE_PINYIN_FLYPY_14 && (uiState.t9Syllables.size > 1 || uiState.lockedSyllables.isNotEmpty())
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -191,7 +188,7 @@ fun KeyboardScreen(
         ) {
             if (showPinyinOverhang) {
                 Flypy14PinyinOverhangBar(uiState.lockedSyllables, uiState.t9Syllables, { onAction(ImeUiAction.SelectT9Syllable(it)) }, { onAction(ImeUiAction.UnlockFlypy14Syllable(it)) })
-            } else if (!uiState.isFullScreenPeekCapturing && isActiveQwertyGrid && uiState.isFlypyComposing) {
+            } else if (isActiveQwertyGrid && uiState.isFlypyComposing) {
                 FloatingPreeditCapsule(
                     composingCode = uiState.flypyComposingCode,
                     preeditDisplay = uiState.preeditDisplay,
@@ -203,7 +200,7 @@ fun KeyboardScreen(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(if (uiState.isFullScreenPeekCapturing) androidx.compose.ui.graphics.Color.Transparent else palette.keyboardCanvas)
+                .background(palette.keyboardCanvas)
                 .navigationBarsPadding()
                 .height(metrics.frameHeight)
         ) {
@@ -259,15 +256,6 @@ fun KeyboardScreen(
                     }
 
                     uiState.tabMode == KeyboardTabMode.VOICE &&
-                        resolvedSubPanel == VoiceSubPanel.JEV_COPILOT -> {
-                        JevCopilotPanel(
-                            uiState = uiState,
-                            settings = settings,
-                            onAction = onAction
-                        )
-                    }
-
-                    uiState.tabMode == KeyboardTabMode.VOICE &&
                         resolvedSubPanel == VoiceSubPanel.ASK_AI_CARD -> {
                         AskAiCardPanel(
                             uiState = uiState,
@@ -284,7 +272,6 @@ fun KeyboardScreen(
                             amplitudes = amplitudes,
                             elapsedMs = elapsedMs,
                             onClose = onCloseSubPanel,
-                            onOpenJevCopilot = { onAction(ImeUiAction.OpenJevCopilot) },
                             onAcceptChatContextDisclosure = onAcceptChatContextDisclosure,
                             onDeclineChatContextDisclosure = onDeclineChatContextDisclosure,
                             onToggleIgnoreChatContext = onToggleIgnoreChatContext,
@@ -403,7 +390,6 @@ fun KeyboardScreen(
                                         onPasteClipboardText = onPasteClipboardText,
                                         onDismissFreshClipboardBanner = { onAction(ImeUiAction.DismissFreshClipboardBanner) },
                                         onToggleManualIncognito = onToggleManualIncognito,
-                                        onOpenJevCopilot = { onAction(ImeUiAction.OpenJevCopilot) },
                                         onToggleClipboard = {
                                             if (uiState.isClipboardOpen) onCloseClipboard() else onOpenClipboard()
                                         },
@@ -449,7 +435,6 @@ fun KeyboardScreen(
                                         onToggleLiveWrite = onToggleLiveWrite,
                                         onToggleWhisperMode = onToggleWhisperMode,
                                         onOpenHelpMeWrite = onOpenHelpMeWrite,
-                                        onOpenJevCopilot = { onAction(ImeUiAction.OpenJevCopilot) },
                                         onToggleManualIncognito = onToggleManualIncognito,
                                         onToggleSingleCharMode = { onAction(ImeUiAction.ToggleSingleCharMode) },
                                         onOpenDictionary = { onOpenHostApp(AppDestinations.TAB_KEYBOARD) },

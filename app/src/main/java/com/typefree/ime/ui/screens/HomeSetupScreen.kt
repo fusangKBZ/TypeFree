@@ -358,11 +358,10 @@ fun HomeSetupScreen(
         }
     }
     var historyFilterDateKey by rememberSaveable { mutableStateOf<Int?>(null) }
-    var showJevMemoryDialog by remember { mutableStateOf(false) }
-    val weekSnapshot = remember(settings, history, statsRev, showInsightsPage, showJevMemoryDialog) {
+    val weekSnapshot = remember(settings, history, statsRev, showInsightsPage) {
         repository.computeInsightsSnapshot(StatsTimeRange.DAYS_7)
     }
-    val allSnapshot = remember(settings, history, statsRev, showInsightsPage, showJevMemoryDialog) {
+    val allSnapshot = remember(settings, history, statsRev, showInsightsPage) {
         repository.computeInsightsSnapshot(StatsTimeRange.ALL)
     }
 
@@ -415,18 +414,11 @@ fun HomeSetupScreen(
                 showInsightsPage = false
                 isPlaygroundSheetOpen = true
             },
-            onOpenJevMemory = { showJevMemoryDialog = true },
             onOpenApiUsage = {
                 showInsightsPage = false
                 onNavigateToVoiceAiSubTab(AppDestinations.SUBTAB_VOICE_API)
             }
         )
-        if (showJevMemoryDialog) {
-            JevMemoryManagementDialog(
-                repository = repository,
-                onDismiss = { showJevMemoryDialog = false }
-            )
-        }
         return
     }
 
@@ -631,7 +623,6 @@ fun HomeSetupScreen(
             readiness = readiness,
             hasPendingOfflineRestore = settings.pendingOfflineRestore != null,
             isAccessibilityReady = isA11yReady,
-            jevCopilotEnabled = settings.jevCopilotEnabled,
             onRequestMic = {
                 permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             },
@@ -1786,7 +1777,6 @@ private fun KeyboardSetupWizardCard(
     readiness: ReadinessState,
     hasPendingOfflineRestore: Boolean = false,
     isAccessibilityReady: Boolean = false,
-    jevCopilotEnabled: Boolean = true,
     onRequestMic: () -> Unit,
     onOpenAppSettings: () -> Unit,
     onOpenImeSettings: () -> Unit,
@@ -2033,14 +2023,14 @@ private fun KeyboardSetupWizardCard(
             WizardStepItem(
                 stepNumber = 4,
                 title = tr(
-                    "进阶可选 · 开启无障碍服务（✦ 军师读屏 / 悬浮球）",
-                    "Optional · Accessibility (✦ Copilot Context / Floating Bubble)",
-                    "進階可選 · 開啟無障礙服務（✦ 軍師讀屏 / 懸浮球）"
+                    "进阶可选 · 开启无障碍服务（悬浮语音球）",
+                    "Optional · Accessibility (Floating Voice Bubble)",
+                    "進階可選 · 開啟無障礙服務（懸浮語音球）"
                 ),
                 subtitle = if (isAccessibilityReady) {
-                    tr("无障碍服务已就绪，✦ 军师可按需读取当前聊天上文", "Ready · Copilot can read redacted chat context on demand", "無障礙服務已就緒，✦ 軍師可按需讀取目前聊天上文")
+                    tr("无障碍服务已就绪，悬浮胶囊可在任意应用输入框直接写入文本", "Ready · Floating Bubble can insert text into any app directly", "無障礙服務已就緒，懸浮膠囊可在任意應用輸入框直接寫入文字")
                 } else {
-                    tr("使用「✦ 军师」读屏回复或悬浮胶囊时需要开启；纯打字与基础语音可跳过", "Only needed for Jev Copilot chat context or Floating Bubble; optional for typing & dictation", "使用「✦ 軍師」讀屏回覆或懸浮膠囊時需要開啟；純打字與基礎語音可略過")
+                    tr("使用全局悬浮语音胶囊直接注入文本时需要开启；纯键盘打字与内置语音可跳过", "Only needed for Floating Voice Bubble direct insertion; optional for keyboard typing & voice", "使用全局懸浮語音膠囊直接注入文字時需要開啟；純鍵盤打字與內建語音可略過")
                 },
                 isDone = isAccessibilityReady,
                 buttonLabel = if (isAccessibilityReady) tr("已开启", "Enabled", "已開啟") else tr("去开启", "Enable", "去開啟"),
@@ -2157,12 +2147,10 @@ private fun PersonalizationReportCard(
 ) {
     val appLang = LocalAppLanguage.current
     val interactionSource = remember { MutableInteractionSource() }
-    val topDna = remember(allSnapshot.jevDnaItems) { allSnapshot.jevDnaItems.take(3) }
     val personalLinkMemoryCount = allSnapshot.personalBigramCount + allSnapshot.personalTrigramCount
     val hasEnoughUsageToAutoExpand = (allSnapshot.voiceCount + allSnapshot.keyCommits) >= 5 ||
         allSnapshot.autoLearnedDictCount > 0 ||
-        personalLinkMemoryCount > 0 ||
-        allSnapshot.jevSessionCount > 0
+        personalLinkMemoryCount > 0
     var manualExpanded by rememberSaveable { mutableStateOf(false) }
     val expanded = hasEnoughUsageToAutoExpand || manualExpanded
 
@@ -2243,58 +2231,6 @@ private fun PersonalizationReportCard(
 
             SmoothDisclosure(expanded = expanded) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    // Top 3 Jev Style DNA Chips (Active emerald / Observing amber)
-                    if (topDna.isNotEmpty()) {
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            topDna.forEach { item ->
-                                val accent = if (item.isActive) TypeFreeEmerald else TypeFreeAmber
-                                val chipText = if (item.isActive) {
-                                    "✓ ${item.title}"
-                                } else {
-                                    tr(
-                                        "${item.title} · 观察中 ${item.currentCount}/${item.requiredCount}",
-                                        "${item.title} · Learning ${item.currentCount}/${item.requiredCount}",
-                                        "${item.title} · 觀察中 ${item.currentCount}/${item.requiredCount}"
-                                    )
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = accent.copy(alpha = 0.12f),
-                                    border = BorderStroke(1.dp, accent.copy(alpha = 0.36f))
-                                ) {
-                                    Text(
-                                        text = chipText,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = accent,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(11.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f)
-                        ) {
-                            Text(
-                                text = tr(
-                                    "正在端侧观察你的表达习惯，使用 ✦ Jev 军师或日常输入后将自动提炼专属语体 DNA",
-                                    "Learning your phrasing privately on-device — use Jev Copilot or daily dictation to build your personal Style DNA",
-                                    "正在端側觀察你的表達習慣，使用 ✦ Jev 軍師或日常輸入後將自動提煉專屬語體 DNA"
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 8.dp)
-                            )
-                        }
-                    }
-
                     // 3 Real End-Side Asset Counters
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -2313,9 +2249,9 @@ private fun PersonalizationReportCard(
                             modifier = Modifier.weight(1f)
                         )
                         HeroMiniStatBox(
-                            label = tr("Jev 关系档案", "Copilot Profiles", "Jev 關係檔案"),
-                            value = allSnapshot.jevSessionCount.toString(),
-                            unit = tr("个", "saved", "個"),
+                            label = tr("个人词典", "Dictionary", "個人詞典"),
+                            value = dictionarySize.toString(),
+                            unit = tr("条", "words", "條"),
                             modifier = Modifier.weight(1f)
                         )
                     }

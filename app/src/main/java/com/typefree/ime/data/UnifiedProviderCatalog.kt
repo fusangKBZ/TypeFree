@@ -90,7 +90,7 @@ object UnifiedProviderCatalog {
             id = ID_DEEPSEEK,
             name = "DeepSeek",
             badge = "单 Key 通用 / 润色标杆",
-            summary = "单 Key 支持官方语音识别、二阶段中文润色与快译，以及 ✦ 军师、帮写和 🔍 问AI",
+            summary = "单 Key 支持官方语音识别、二阶段中文润色与快译，以及帮写和 🔍 问AI",
             defaultBaseUrl = "https://api.deepseek.com/v1",
             supportsStt = true,
             supportsLlm = true,
@@ -146,24 +146,6 @@ object UnifiedProviderCatalog {
     val multimodalSuggestedModelsByProvider: Map<String, List<String>> = mapOf(
         ID_GOOGLE to listOf("gemini-3.5-flash-lite", "gemini-2.5-flash", "gemini-3.6-flash", "gemini-3.8-flash"),
         ID_CUSTOM to listOf("gpt-4o-mini-audio-preview", "google/gemini-3.5-flash-lite")
-    )
-
-    val jevSuggestedModelsByProvider: Map<String, List<String>> = mapOf(
-        ID_GOOGLE to listOf("gemini-3.8-flash", "gemini-3.6-flash", "gemini-2.5-pro", "gemini-2.5-flash"),
-        ID_VOLCENGINE to listOf(
-            "doubao-seed-2-1-pro-260915",
-            "doubao-seed-2-0-pro-260215",
-            "doubao-seed-1-6-250615",
-            "doubao-seed-2-1-lite-260915"
-        ),
-        ID_ALIYUN to listOf("qwen-max-latest", "qwen-plus-latest", "qwen-vl-max-latest"),
-        ID_DEEPSEEK to listOf("deepseek-chat", "deepseek-reasoner"),
-        ID_SILICONFLOW to listOf(
-            "deepseek-ai/DeepSeek-V3",
-            "Qwen/Qwen2.5-72B-Instruct",
-            "Qwen/Qwen2.5-VL-72B-Instruct"
-        ),
-        ID_CUSTOM to listOf("gemini-3.8-flash", "claude-sonnet-4-5", "gpt-4o", "deepseek-chat")
     )
 
     fun specFor(providerId: String): UnifiedProviderSpec {
@@ -307,29 +289,12 @@ object UnifiedProviderCatalog {
             merged[sttProvider] = sttCurr.copy(apiKey = nextKey, customBaseUrl = nextUrl)
         }
 
-        // 4. Absorb Jev dedicated LLM config
-        val jevProvider = inferLlmProviderId(settings.jevLlmConfig)
-        val jevCurr = merged[jevProvider] ?: ProviderCredential(jevProvider)
-        if (settings.jevLlmConfig.apiKey.isNotBlank() || (settings.jevUseDedicatedModel && jevProvider == ID_CUSTOM)) {
-            val nextKey = jevCurr.apiKey.ifBlank { settings.jevLlmConfig.apiKey }
-            val nextCustomUrl = if (
-                jevCurr.customBaseUrl.isBlank() &&
-                settings.jevLlmConfig.baseUrl.isNotBlank() &&
-                settings.jevLlmConfig.baseUrl != specFor(jevProvider).defaultBaseUrl
-            ) {
-                settings.jevLlmConfig.baseUrl
-            } else {
-                jevCurr.customBaseUrl
-            }
-            merged[jevProvider] = jevCurr.copy(apiKey = nextKey, customBaseUrl = nextCustomUrl)
-        }
-
         return merged
     }
 
     /**
      * Updates a provider's credential in the unified vault and immediately syncs active
-     * STT / LLM / Multimodal / Jev configs that point to this provider.
+     * STT / LLM / Multimodal configs that point to this provider.
      */
     fun updateProviderCredential(
         settings: AppSettings,
@@ -359,19 +324,11 @@ object UnifiedProviderCatalog {
             settings.multimodalConfig
         }
 
-        val activeJevProvider = inferLlmProviderId(settings.jevLlmConfig)
-        val nextJev = if (activeJevProvider == updated.providerId) {
-            syncLlmWithVault(settings.jevLlmConfig, updated.providerId, updated)
-        } else {
-            settings.jevLlmConfig
-        }
-
         return settings.copy(
             providerVault = vault,
             sttConfig = nextStt,
             llmConfig = nextLlm,
-            multimodalConfig = nextMm,
-            jevLlmConfig = nextJev
+            multimodalConfig = nextMm
         )
     }
 
@@ -498,21 +455,6 @@ object UnifiedProviderCatalog {
                 val asrEndpointUrl = EndpointResolver.resolveSttEndpoint(
                     cred.customBaseUrl.ifBlank { EndpointResolver.DEFAULT_DEEPSEEK_ASR_URL }
                 )
-                val syncedJev = if (!settings.jevUseDedicatedModel &&
-                    (settings.jevLlmConfig.apiKey.isBlank() || inferLlmProviderId(settings.jevLlmConfig) == ID_DEEPSEEK)
-                ) {
-                    settings.jevLlmConfig.copy(
-                        enabled = true,
-                        presetId = "deepseek",
-                        baseUrl = effectiveBaseUrl,
-                        apiKey = cred.apiKey,
-                        model = "deepseek-chat",
-                        temperature = 0.35f,
-                        thinkingMode = ThinkingMode.AUTO
-                    )
-                } else {
-                    settings.jevLlmConfig
-                }
                 val baseUpdated = settings.copy(
                     providerVault = vault,
                     pipelineMode = PipelineMode.DUAL_STAGE,
@@ -523,8 +465,7 @@ object UnifiedProviderCatalog {
                         apiKey = cred.apiKey,
                         model = "deepseek-chat",
                         thinkingMode = ThinkingMode.DISABLED
-                    ),
-                    jevLlmConfig = syncedJev
+                    )
                 )
                 if (!keepExistingThirdPartyStt) {
                     baseUpdated.copy(
@@ -704,46 +645,6 @@ object UnifiedProviderCatalog {
             model = spec.defaultMultimodalModel
         )
         return settings.copy(providerVault = vault, multimodalConfig = nextMm)
-    }
-
-    fun selectJevProvider(settings: AppSettings, providerId: String): AppSettings {
-        val vault = hydrateVaultFromSettings(settings)
-        val cred = vault[providerId] ?: ProviderCredential(providerId)
-        val spec = specFor(providerId)
-        val presetId = when (providerId) {
-            ID_GOOGLE -> "gemini_llm"
-            ID_ALIYUN -> "aliyun_bailian"
-            ID_VOLCENGINE -> "doubao"
-            ID_SILICONFLOW -> "siliconflow_llm"
-            ID_DEEPSEEK -> "deepseek"
-            else -> "openai_llm"
-        }
-        val baseUrl = if (spec.supportsCustomBaseUrl && cred.customBaseUrl.isNotBlank()) {
-            cred.customBaseUrl
-        } else {
-            spec.defaultBaseUrl
-        }
-        val key = if (providerId == ID_VOLCENGINE) {
-            cred.apiKey.ifBlank { cred.sttApiKey }
-        } else {
-            cred.apiKey
-        }
-        val defaultJevModel = jevSuggestedModelsByProvider[providerId]?.firstOrNull()
-            ?: spec.defaultLlmModel.ifBlank { "gemini-3.8-flash" }
-        val nextJev = settings.jevLlmConfig.copy(
-            enabled = true,
-            presetId = presetId,
-            baseUrl = baseUrl,
-            apiKey = key,
-            model = defaultJevModel,
-            temperature = 0.35f,
-            thinkingMode = ThinkingMode.AUTO
-        )
-        return settings.copy(
-            providerVault = vault,
-            jevUseDedicatedModel = true,
-            jevLlmConfig = nextJev
-        )
     }
 
     private fun syncSttWithVault(

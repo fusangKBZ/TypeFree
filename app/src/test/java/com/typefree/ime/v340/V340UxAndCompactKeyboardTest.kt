@@ -265,8 +265,7 @@ class V340UxAndCompactKeyboardTest {
             isComposing = false,
             hasUndoSnapshot = true,
             hasFreshClipboardBanner = true,
-            hasActiveSelection = false,
-            jevCopilotEnabled = true
+            hasActiveSelection = false
         )
         assertTrue(qwertySlots.showUndoButton)
         assertTrue(qwertySlots.showClipboardButton)
@@ -280,8 +279,7 @@ class V340UxAndCompactKeyboardTest {
             isComposing = false,
             hasUndoSnapshot = false,
             hasFreshClipboardBanner = false,
-            hasActiveSelection = false,
-            jevCopilotEnabled = true
+            hasActiveSelection = false
         )
         assertTrue(voiceSlots.showClipboardButton)
         assertTrue("VOICE mode must show the AI Tone Style badge", voiceSlots.showStyleBadge)
@@ -295,34 +293,14 @@ class V340UxAndCompactKeyboardTest {
     }
 
     @Test
-    fun v340SourceArchitectureGuards_jevZeroEllipsis_voiceNoDuplicateJev_andKeyboardScreenUnder650Lines() {
+    fun v340SourceArchitectureGuards_voiceCleanCluster_andKeyboardScreenUnder650Lines() {
         val root = resolveProjectRoot()
 
-        // 1. JevCopilotPanel.kt must not truncate replyText with TextOverflow.Ellipsis or render BottomCornerUtilityIcons
-        val jevFile = File(root, "app/src/main/java/com/typefree/ime/ime/panels/JevCopilotPanel.kt")
-        val jevSource = jevFile.readText()
-        assertFalse(
-            "JevCopilotPanel.kt must not contain TextOverflow.Ellipsis",
-            jevSource.contains("TextOverflow.Ellipsis")
-        )
-        assertFalse(
-            "JevCopilotPanel.kt must not contain BottomCornerUtilityIcons",
-            jevSource.contains("BottomCornerUtilityIcons")
-        )
-        assertTrue(
-            "JevCopilotPanel.kt must use InlineTextContent for first-line inline strategy pill wrapping",
-            jevSource.contains("InlineTextContent")
-        )
-        assertTrue(
-            "JevCopilotPanel.kt must wrap strategy cards in verticalScroll",
-            jevSource.contains("verticalScroll(rememberScrollState())")
-        )
-
-        // 2. VoiceMainPanel.kt must not duplicate the Jev Copilot pill in the bottom-left cluster
+        // 1. VoiceMainPanel.kt must not render CopilotStar pill in the bottom-left cluster
         val voiceFile = File(root, "app/src/main/java/com/typefree/ime/ime/panels/VoiceMainPanel.kt")
         val voiceSource = voiceFile.readText()
         assertFalse(
-            "VoiceMainPanel.kt must not render duplicate CopilotStar pill in bottom-left key cluster",
+            "VoiceMainPanel.kt must not render CopilotStar pill in bottom-left key cluster",
             voiceSource.contains("TypeFreeIcons.CopilotStar")
         )
 
