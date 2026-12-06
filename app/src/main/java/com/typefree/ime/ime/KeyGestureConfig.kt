@@ -1,5 +1,6 @@
 package com.typefree.ime.ime
 
+import androidx.compose.runtime.Immutable
 import java.util.Locale
 
 enum class KeyGestureActionType {
@@ -11,6 +12,7 @@ enum class KeyGestureActionType {
     EDITOR_SHORTCUT
 }
 
+@Immutable
 data class KeyGestureBinding(
     val type: KeyGestureActionType,
     val text: String = "",
@@ -88,6 +90,7 @@ data class KeyGestureBinding(
     }
 }
 
+@Immutable
 data class KeyGestureProfile(
     val swipeUpMap: Map<Char, KeyGestureBinding>,
     val longPressMap: Map<Char, KeyGestureBinding>

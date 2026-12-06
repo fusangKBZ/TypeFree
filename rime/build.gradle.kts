@@ -17,12 +17,31 @@ android {
 
         externalNativeBuild {
             cmake {
-                cppFlags += listOf("-std=c++17", "-O2")
+                cppFlags += listOf("-std=c++17", "-O2", "-ffunction-sections", "-fdata-sections")
+                cFlags += listOf("-O2", "-ffunction-sections", "-fdata-sections")
                 arguments += listOf(
+                    "-DCMAKE_BUILD_TYPE=Release",
                     "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
-                    "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,-z,max-page-size=16384"
+                    "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,-z,max-page-size=16384 -Wl,--gc-sections -Wl,--strip-all"
                 )
                 targets("rime", "rime_jni")
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            externalNativeBuild {
+                cmake {
+                    arguments += listOf("-DCMAKE_BUILD_TYPE=Release")
+                }
+            }
+        }
+        release {
+            externalNativeBuild {
+                cmake {
+                    arguments += listOf("-DCMAKE_BUILD_TYPE=Release")
+                }
             }
         }
     }

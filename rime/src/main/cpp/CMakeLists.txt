@@ -10,7 +10,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 if(ANDROID)
-  add_link_options("LINKER:--build-id=none" "LINKER:--strip-debug" "LINKER:--gc-sections")
+  add_link_options("LINKER:--build-id=none" "LINKER:--strip-all" "LINKER:--gc-sections")
 elseif(APPLE)
   set(CMAKE_MACOSX_RPATH ON)
 endif()
@@ -84,6 +84,9 @@ endif()
 
 # Build thin JNI bridge (librime_jni.so / librime_jni.dylib) over librime C API + C++17 NEON neural reranker
 add_library(rime_jni SHARED rime_jni.cpp neural_reranker.cpp)
+if(ANDROID)
+  target_compile_options(rime_jni PRIVATE -fvisibility=hidden -ffunction-sections -fdata-sections)
+endif()
 target_include_directories(rime_jni PRIVATE
   "${CMAKE_BINARY_DIR}/librime/src"
   "${CMAKE_SOURCE_DIR}/librime/src"

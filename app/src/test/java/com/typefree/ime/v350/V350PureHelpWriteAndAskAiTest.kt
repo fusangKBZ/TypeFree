@@ -4,7 +4,6 @@ import android.text.InputType
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import com.typefree.ime.bubble.TypeFreeAccessibilityService
-import com.typefree.ime.bubble.ViewportOcrExtractor
 import com.typefree.ime.data.AppRepository
 import com.typefree.ime.data.AppSettings
 import com.typefree.ime.data.DefaultPresets
@@ -55,7 +54,6 @@ class V350PureHelpWriteAndAskAiTest {
     fun tearDown() {
         TypeFreeAccessibilityService.debugSimulatedNodesForTest = null
         TypeFreeAccessibilityService.debugSimulatedScreenshotBase64ForTest = null
-        ViewportOcrExtractor.debugSimulatedOcrNodesForTest = null
     }
 
     private class FakeImeHost(

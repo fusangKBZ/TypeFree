@@ -1,5 +1,6 @@
 package com.typefree.ime.data
 
+import androidx.compose.runtime.Immutable
 import com.typefree.core.offline.OfflineMode
 import com.typefree.core.offline.OfflineModelConfigData
 import com.typefree.core.offline.PendingOfflineRestore
@@ -129,6 +130,7 @@ data class ModelProbeResult(
     val isSuccess: Boolean get() = latencyMs != null && errorSummary == null
 }
 
+@Immutable
 data class SttConfig(
     val presetId: String = "siliconflow",
     val protocol: SttProtocol = SttProtocol.OPENAI_HTTP,
@@ -140,6 +142,7 @@ data class SttConfig(
     val language: String = "" // "" = 自动识别, "zh", "en", "ja"
 )
 
+@Immutable
 data class LlmConfig(
     val enabled: Boolean = true,
     val presetId: String = "deepseek",
@@ -150,6 +153,7 @@ data class LlmConfig(
     val thinkingMode: ThinkingMode = ThinkingMode.DISABLED
 )
 
+@Immutable
 data class MultimodalConfig(
     val presetId: String = "gemini",
     val protocol: MultimodalProtocol = MultimodalProtocol.GEMINI_NATIVE,
@@ -168,6 +172,7 @@ data class ProviderCredential(
     val customBaseUrl: String = ""
 )
 
+@Immutable
 data class SnippetEntry(
     val id: String = UUID.randomUUID().toString(),
     val title: String,
@@ -365,6 +370,7 @@ object ApiPresets {
     )
 }
 
+@Immutable
 data class ToneStyle(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
@@ -374,6 +380,7 @@ data class ToneStyle(
     val isBuiltIn: Boolean = false
 )
 
+@Immutable
 data class AppToneRule(
     val id: String = UUID.randomUUID().toString(),
     val packageName: String,
@@ -382,6 +389,7 @@ data class AppToneRule(
     val enabled: Boolean = true
 )
 
+@Immutable
 data class DictionaryEntry(
     val id: String = UUID.randomUUID().toString(),
     val term: String,
@@ -411,6 +419,7 @@ data class HistoryRecord(
     val executionSource: String = ""
 )
 
+@Immutable
 data class ClipboardEntry(
     val id: String = UUID.randomUUID().toString(),
     val text: String,
@@ -431,6 +440,7 @@ const val DEFAULT_NATURAL_CONTINUATION_LIMIT = 3
 const val MAX_NATURAL_CONTINUATION_LIMIT = 8
 val NATURAL_CONTINUATION_LIMIT_OPTIONS = listOf(1, 2, 3, 5, 8)
 
+@Immutable
 data class OfflineModelConfig(
     val mode: OfflineMode = OfflineMode.OFF,
     val asrSlotOn: Boolean = true,
@@ -449,6 +459,7 @@ data class OfflineModelConfig(
     )
 }
 
+@Immutable
 data class AppSettings(
     val pipelineMode: PipelineMode = PipelineMode.DUAL_STAGE,
     val sttConfig: SttConfig = SttConfig(),

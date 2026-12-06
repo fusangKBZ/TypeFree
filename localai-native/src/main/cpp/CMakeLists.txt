@@ -61,7 +61,9 @@ target_link_libraries(typefree_slm_jni PRIVATE
 target_link_options(typefree_slm_jni PRIVATE
     "-Wl,-z,max-page-size=16384"
     "-Wl,-z,common-page-size=16384"
+    "-Wl,--build-id=none"
     "-Wl,--gc-sections"
+    "-Wl,--strip-all"
 )
 
 target_compile_options(typefree_slm_jni PRIVATE

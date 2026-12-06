@@ -21,6 +21,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -30,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -531,14 +535,31 @@ fun CandidateStrip(
 ) {
     val palette = LocalTypeFreeKeyboardPalette.current
     val metrics = LocalKeyboardMetrics.current
-    val scrollState = rememberScrollState()
-
-    LaunchedEffect(composingCode, preeditDisplay, candidates.firstOrNull()?.text, activeSyllable, syllableFilterOptions) {
-        scrollState.scrollTo(0)
+    val listState = rememberLazyListState()
+    var expandedMenuIndex by remember { mutableStateOf<Int?>(null) }
+    val tailCandidates = remember(candidates) {
+        if (candidates.size > 1) candidates.subList(1, minOf(candidates.size, 40)) else emptyList()
     }
 
-    LaunchedEffect(scrollState.value, scrollState.maxValue, hasMoreCandidates) {
-        if (hasMoreCandidates && scrollState.maxValue > 0 && scrollState.value >= scrollState.maxValue - 48) {
+    LaunchedEffect(composingCode, preeditDisplay, candidates.firstOrNull()?.text, activeSyllable, syllableFilterOptions) {
+        expandedMenuIndex = null
+        if (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0) {
+            listState.scrollToItem(0)
+        }
+    }
+
+    val nearEnd by remember(hasMoreCandidates) {
+        derivedStateOf {
+            if (!hasMoreCandidates) false
+            else {
+                val layout = listState.layoutInfo
+                val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
+                layout.totalItemsCount > 0 && lastVisible >= layout.totalItemsCount - 3
+            }
+        }
+    }
+    LaunchedEffect(nearEnd) {
+        if (nearEnd) {
             onRequestMoreCandidates()
         }
     }
@@ -578,28 +599,38 @@ fun CandidateStrip(
                 isFirst = true,
                 codetableEnhancerActive = codetableEnhancerActive,
                 isPinned = firstCand.text in pinnedWordsForCurrentCode,
+                menuExpanded = expandedMenuIndex == 0,
+                onOpenMenu = { expandedMenuIndex = 0 },
+                onDismissMenu = { expandedMenuIndex = null },
                 onClick = { onSelectCandidate(0) },
                 onPin = { onPinCandidate(firstCand.text) },
                 onUnpin = { onUnpinCandidate(firstCand.text) },
                 onBlock = { onBlockCandidate(firstCand.text) }
             )
 
-            // 2. Scrollable 2..N candidates across remaining full width
-            Row(
+            // 2. Lazily composed 2..N candidates across remaining full width (only visible ~6-8 items laid out per keystroke)
+            LazyRow(
+                state = listState,
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxHeight()
-                    .horizontalScroll(scrollState),
+                    .fillMaxHeight(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                candidates.drop(1).take(39).forEachIndexed { offsetIdx, cand ->
+                itemsIndexed(
+                    items = tailCandidates,
+                    key = { idx, cand -> "${idx + 1}_${cand.text}_${cand.codeHint}" },
+                    contentType = { _, _ -> "candidate_chip" }
+                ) { offsetIdx, cand ->
                     val actualIdx = offsetIdx + 1
                     CandidateChipItem(
                         cand = cand,
                         isFirst = false,
                         codetableEnhancerActive = codetableEnhancerActive,
                         isPinned = cand.text in pinnedWordsForCurrentCode,
+                        menuExpanded = expandedMenuIndex == actualIdx,
+                        onOpenMenu = { expandedMenuIndex = actualIdx },
+                        onDismissMenu = { expandedMenuIndex = null },
                         onClick = { onSelectCandidate(actualIdx) },
                         onPin = { onPinCandidate(cand.text) },
                         onUnpin = { onUnpinCandidate(cand.text) },
@@ -701,13 +732,15 @@ private fun CandidateChipItem(
     isFirst: Boolean,
     codetableEnhancerActive: Boolean = false,
     isPinned: Boolean = false,
+    menuExpanded: Boolean = false,
+    onOpenMenu: () -> Unit = {},
+    onDismissMenu: () -> Unit = {},
     onClick: () -> Unit,
     onPin: () -> Unit = {},
     onUnpin: () -> Unit = {},
     onBlock: () -> Unit = {}
 ) {
     val palette = LocalTypeFreeKeyboardPalette.current
-    var menuExpanded by remember { mutableStateOf(false) }
     val longPressEnabled = codetableEnhancerActive && cand.text.isNotBlank() && !cand.text.startsWith("[")
 
     Box {
@@ -723,11 +756,7 @@ private fun CandidateChipItem(
                 )
                 .combinedClickable(
                     onClick = onClick,
-                    onLongClick = if (longPressEnabled) {
-                        { menuExpanded = true }
-                    } else {
-                        null
-                    }
+                    onLongClick = if (longPressEnabled) onOpenMenu else null
                 )
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -765,14 +794,16 @@ private fun CandidateChipItem(
             }
         }
 
-        CandidateActionDropdownMenu(
-            expanded = menuExpanded,
-            isPinned = isPinned,
-            onDismiss = { menuExpanded = false },
-            onPin = onPin,
-            onUnpin = onUnpin,
-            onBlock = onBlock
-        )
+        if (menuExpanded) {
+            CandidateActionDropdownMenu(
+                expanded = true,
+                isPinned = isPinned,
+                onDismiss = onDismissMenu,
+                onPin = onPin,
+                onUnpin = onUnpin,
+                onBlock = onBlock
+            )
+        }
     }
 }
 
@@ -785,6 +816,7 @@ private fun CandidateActionDropdownMenu(
     onUnpin: () -> Unit,
     onBlock: () -> Unit
 ) {
+    if (!expanded) return
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss

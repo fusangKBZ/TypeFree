@@ -21,8 +21,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -75,11 +77,16 @@ fun KeyboardScreen(
     isAutoMatched: Boolean,
     amplitudeProvider: () -> Float = { 0f },
     amplitudes: List<Float> = emptyList(),
-    elapsedMs: Long,
+    elapsedMs: Long = 0L,
     didPauseMedia: Boolean = false,
     clipboardItems: List<ClipboardEntry> = emptyList(),
     pinnedClipboardItems: List<ClipboardEntry> = emptyList(),
     smartClipboardItems: List<ClipboardEntry> = emptyList(),
+    amplitudesFlow: StateFlow<List<Float>>? = null,
+    elapsedMsFlow: StateFlow<Long>? = null,
+    clipboardItemsFlow: StateFlow<List<ClipboardEntry>>? = null,
+    pinnedClipboardItemsFlow: StateFlow<List<ClipboardEntry>>? = null,
+    smartClipboardItemsFlow: StateFlow<List<ClipboardEntry>>? = null,
     onAction: (ImeUiAction) -> Unit = {},
     onToggleWhisperMode: () -> Unit = { onAction(ImeUiAction.ToggleWhisperMode) },
     onSelectTabMode: (KeyboardTabMode) -> Unit = { onAction(ImeUiAction.SelectTab(it)) },
@@ -226,10 +233,13 @@ fun KeyboardScreen(
             ) {
                 when {
                     uiState.isClipboardOpen -> {
+                        val liveItems = clipboardItemsFlow?.collectAsState()?.value ?: clipboardItems
+                        val livePinned = pinnedClipboardItemsFlow?.collectAsState()?.value ?: pinnedClipboardItems
+                        val liveSmart = smartClipboardItemsFlow?.collectAsState()?.value ?: smartClipboardItems
                         ClipboardKeyboardPanel(
-                            items = clipboardItems,
-                            pinnedItems = pinnedClipboardItems,
-                            smartItems = smartClipboardItems,
+                            items = liveItems,
+                            pinnedItems = livePinned,
+                            smartItems = liveSmart,
                             clipboardEnabled = settings.clipboardEnabled,
                             selectedEditorText = uiState.rawSelectedText,
                             currentEditorText = uiState.currentEditorText,
@@ -265,12 +275,14 @@ fun KeyboardScreen(
 
                     uiState.tabMode == KeyboardTabMode.VOICE &&
                         resolvedSubPanel == VoiceSubPanel.HELP_ME_WRITE -> {
+                        val liveAmps = amplitudesFlow?.collectAsState()?.value ?: amplitudes
+                        val liveElapsed = elapsedMsFlow?.collectAsState()?.value ?: elapsedMs
                         HelpMeWritePanel(
                             uiState = uiState,
                             settings = settings,
                             amplitudeProvider = amplitudeProvider,
-                            amplitudes = amplitudes,
-                            elapsedMs = elapsedMs,
+                            amplitudes = liveAmps,
+                            elapsedMs = liveElapsed,
                             onClose = onCloseSubPanel,
                             onAcceptChatContextDisclosure = onAcceptChatContextDisclosure,
                             onDeclineChatContextDisclosure = onDeclineChatContextDisclosure,
@@ -295,11 +307,13 @@ fun KeyboardScreen(
 
                     uiState.tabMode == KeyboardTabMode.VOICE &&
                         resolvedSubPanel == VoiceSubPanel.SPEAK_TO_EDIT -> {
+                        val liveAmps = amplitudesFlow?.collectAsState()?.value ?: amplitudes
+                        val liveElapsed = elapsedMsFlow?.collectAsState()?.value ?: elapsedMs
                         SpeakToEditPanel(
                             uiState = uiState,
                             amplitudeProvider = amplitudeProvider,
-                            amplitudes = amplitudes,
-                            elapsedMs = elapsedMs,
+                            amplitudes = liveAmps,
+                            elapsedMs = liveElapsed,
                             onDismissSelection = onDismissSpeakToEdit,
                             onSwitchToQwerty = { onSelectTabMode(KeyboardTabMode.QWERTY) },
                             onOpenClipboard = onOpenClipboard,
@@ -419,11 +433,12 @@ fun KeyboardScreen(
                         ) {
                             when {
                                 uiState.isToolPanelOpen -> {
+                                    val liveClipCount = clipboardItemsFlow?.collectAsState()?.value?.size ?: clipboardItems.size
                                     KeyboardToolPanel(
                                         uiState = uiState,
                                         settings = settings,
                                         activeStyle = activeStyle,
-                                        clipboardCount = clipboardItems.size,
+                                        clipboardCount = liveClipCount,
                                         onOpenClipboard = onOpenClipboard,
                                         onToggleHeightExpanded = onToggleToolPanelHeight,
                                         onSelectHeightLevel = onSelectKeyboardHeightLevel,
@@ -515,12 +530,14 @@ fun KeyboardScreen(
                                 }
 
                                 else -> {
+                                    val liveAmps = amplitudesFlow?.collectAsState()?.value ?: amplitudes
+                                    val liveElapsed = elapsedMsFlow?.collectAsState()?.value ?: elapsedMs
                                     RealtimeTranslatePanel(
                                         uiState = uiState,
                                         settings = settings,
                                         amplitudeProvider = amplitudeProvider,
-                                        amplitudes = amplitudes,
-                                        elapsedMs = elapsedMs,
+                                        amplitudes = liveAmps,
+                                        elapsedMs = liveElapsed,
                                         onSelectLanguage = onSelectTranslateLanguage,
                                         onStartRecording = { onMicPressDown(VoiceIntentMode.TRANSLATE) },
                                         onReleaseRecording = onMicPressUp,
@@ -589,6 +606,7 @@ fun KeyboardScreen(
 
             // Full-panel Hold & Swipe-Up Arc Translate Overlay (`Release to translate`)
             if (uiState.isArcTranslateActive) {
+                val liveAmps = amplitudesFlow?.collectAsState()?.value ?: amplitudes
                 ArcTranslateFullPanel(
                     targets = settings.translationTargets.ifEmpty {
                         DefaultPresets.defaultTranslationTargets()
@@ -599,7 +617,7 @@ fun KeyboardScreen(
                     startedFromHandsFree = uiState.arcStartedFromHandsFree,
                     isCancelHovered = uiState.isArcCancelHovered,
                     amplitudeProvider = amplitudeProvider,
-                    amplitudes = amplitudes,
+                    amplitudes = liveAmps,
                     onHideKeyboard = onHideKeyboard,
                     onSwitchKeyboard = onSwitchKeyboard
                 )

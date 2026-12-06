@@ -2,6 +2,7 @@ package com.typefree.ime.ime
 
 import android.text.InputType
 import android.view.inputmethod.EditorInfo
+import androidx.compose.runtime.Immutable
 import com.typefree.ime.bubble.CapturedChatContext
 import com.typefree.ime.data.AppSettings
 import com.typefree.ime.data.ClipboardEntry
@@ -16,6 +17,7 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+@Immutable
 sealed interface VoicePhase {
     data object Idle : VoicePhase
 
@@ -53,6 +55,7 @@ enum class VoiceSubPanel {
     ASK_AI_CARD
 }
 
+@Immutable
 data class AskAiTurn(
     val query: String,
     val answer: String = "",
@@ -72,28 +75,33 @@ enum class LiveWriteUiStatus {
     FROZEN
 }
 
+@Immutable
 data class UndoSnapshot(
     val replacedOriginalText: String,
     val insertedTextLength: Int
 )
 
+@Immutable
 data class EnterActionInfo(
     val label: String,
     val performEditorActionId: Int?
 )
 
+@Immutable
 data class QuickEditChip(
     val id: String,
     val label: String,
     val instruction: String
 )
 
+@Immutable
 data class HelpWritePromptPreset(
     val id: String,
     val label: String,
     val instruction: String
 )
 
+@Immutable
 data class ArcWheelSlots(
     val leftLanguage: String?,
     val centerLanguage: String,
@@ -106,6 +114,7 @@ data class InitialKeyboardResolution(
     val isPasswordOverride: Boolean
 )
 
+@Immutable
 data class ImeUiState(
     val voicePhase: VoicePhase = VoicePhase.Idle,
     val tabMode: KeyboardTabMode = KeyboardTabMode.QWERTY,

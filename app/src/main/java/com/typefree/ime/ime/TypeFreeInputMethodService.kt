@@ -620,12 +620,6 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
     override fun KeyboardContent() {
         val settings by repository.settings.collectAsState()
         val uiState by imeState.collectAsState()
-        val clipboardItems by repository.clipboardItems.collectAsState()
-        val pinnedClipboardItems by repository.clipboardPinnedItems.collectAsState()
-        val smartClipboardItems by repository.clipboardSmartItems.collectAsState()
-        val amplitudes by audioRecorder.amplitudes.collectAsState()
-        val elapsedMs by audioRecorder.elapsedMs.collectAsState()
-        val didPauseMedia by audioRecorder.didPauseExternalMedia.collectAsState()
         val configuration = LocalConfiguration.current
         val serviceLandscape by serviceLandscapeState.collectAsState()
         val hasPinyinOverhang = hasInteractivePinyinOverhang(uiState)
@@ -685,19 +679,20 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
                     LocalDensity provides lockedImeDensity,
                     LocalKeyboardMetrics provides keyboardMetrics
                 ) {
+                    val stableOnAction = remember { ::handleImeUiAction }
+                    val stableAmplitudeProvider = remember { { audioRecorder.amplitudes.value.lastOrNull() ?: 0f } }
                     KeyboardScreen(
                         uiState = uiState,
                         settings = settings,
                         activeStyle = activeStyle,
                         isAutoMatched = isAutoMatched,
-                        amplitudeProvider = { audioRecorder.amplitudes.value.lastOrNull() ?: 0f },
-                        amplitudes = amplitudes,
-                        elapsedMs = elapsedMs,
-                        didPauseMedia = didPauseMedia,
-                        clipboardItems = clipboardItems,
-                        pinnedClipboardItems = pinnedClipboardItems,
-                        smartClipboardItems = smartClipboardItems,
-                        onAction = ::handleImeUiAction
+                        amplitudeProvider = stableAmplitudeProvider,
+                        amplitudesFlow = audioRecorder.amplitudes,
+                        elapsedMsFlow = audioRecorder.elapsedMs,
+                        clipboardItemsFlow = repository.clipboardItems,
+                        pinnedClipboardItemsFlow = repository.clipboardPinnedItems,
+                        smartClipboardItemsFlow = repository.clipboardSmartItems,
+                        onAction = stableOnAction
                     )
                 }
             }

@@ -9,7 +9,6 @@ import com.typefree.ime.audio.WavAudioRecorder
 import com.typefree.ime.bubble.CapturedChatContext
 import com.typefree.ime.bubble.ChatScreenContextExtractor
 import com.typefree.ime.bubble.TypeFreeAccessibilityService
-import com.typefree.ime.bubble.ViewportCaptureOutcome
 import com.typefree.ime.data.AppSettings
 import com.typefree.ime.data.DefaultPresets
 import com.typefree.ime.data.HistoryRecord
@@ -48,19 +47,9 @@ class VoiceController(
         ignoreChatContextForTurn: Boolean
     ) -> CapturedChatContext = { pkg, app, s, inc, pwd, ign ->
         TypeFreeAccessibilityService.captureChatContextIfAvailable(pkg, app, s, inc, pwd, ign)
-    },
-    private val chatScreenshotCaptureProvider: suspend (
-        expectedPackage: String,
-        settings: AppSettings,
-        isIncognitoMode: Boolean,
-        isPasswordInput: Boolean,
-        ignoreChatContextForTurn: Boolean
-    ) -> Triple<String, Int, Int>? = { pkg, s, inc, pwd, ign ->
-        TypeFreeAccessibilityService.captureChatScreenshotIfAvailable(pkg, s, inc, pwd, ign)
     }
 ) {
     private var activePipelineJob: Job? = null
-    private var chatScreenshotJob: Job? = null
     private var activeStreamingSession: StreamingAsrSession? = null
     private var streamingPreviewJob: Job? = null
     private var handsFreeSilenceJob: Job? = null
@@ -157,66 +146,6 @@ class VoiceController(
         }
     }
 
-    private fun triggerChatViewportScreenshotCapture(
-        expectedPackage: String,
-        appName: String,
-        settings: AppSettings,
-        isIncognitoMode: Boolean,
-        isPasswordInput: Boolean
-    ) {
-        chatScreenshotJob?.cancel()
-        chatScreenshotJob = host.scope.launch {
-            val baseSnap = host.stateFlow.value.capturedChatContext
-            val outcome = runCatching {
-                TypeFreeAccessibilityService.captureChatViewportOutcomeIfAvailable(
-                    expectedPackage = expectedPackage,
-                    settings = settings,
-                    isIncognitoMode = isIncognitoMode,
-                    isPasswordInput = isPasswordInput,
-                    ignoreChatContextForTurn = false,
-                    existingMessages = baseSnap.formattedMessages,
-                    redactionSession = baseSnap.redactionSession
-                )
-            }.getOrNull() ?: runCatching {
-                val legacyShot = chatScreenshotCaptureProvider(
-                    expectedPackage,
-                    settings,
-                    isIncognitoMode,
-                    isPasswordInput,
-                    false
-                )
-                if (legacyShot != null && legacyShot.first.isNotBlank()) {
-                    ViewportCaptureOutcome(
-                        screenshotJpegBase64 = legacyShot.first,
-                        width = legacyShot.second,
-                        height = legacyShot.third,
-                        mergedMessages = baseSnap.formattedMessages,
-                        redactionSession = baseSnap.redactionSession
-                    )
-                } else {
-                    null
-                }
-            }.getOrNull()
-
-            if (outcome != null && (outcome.screenshotJpegBase64.isNotBlank() || outcome.mergedMessages.isNotEmpty())) {
-                host.stateFlow.update { curr ->
-                    if (curr.voiceSubPanel == VoiceSubPanel.HELP_ME_WRITE) {
-                        val baseCtx = curr.capturedChatContext
-                        curr.copy(
-                            capturedChatContext = baseCtx.withViewportOutcome(
-                                outcome = outcome,
-                                fallbackPackage = expectedPackage,
-                                fallbackAppName = appName
-                            )
-                        )
-                    } else {
-                        curr
-                    }
-                }
-            }
-        }
-    }
-
     fun acceptChatContextDisclosure() {
         host.performKeyFeedback(strong = false)
         val updatedSettings = host.repository.settings.value.copy(
@@ -248,18 +177,10 @@ class VoiceController(
                 showChatContextDisclosurePrompt = false
             )
         }
-        triggerChatViewportScreenshotCapture(
-            expectedPackage = stateSnap.targetPackage,
-            appName = stateSnap.targetAppName,
-            settings = updatedSettings,
-            isIncognitoMode = stateSnap.isIncognitoMode,
-            isPasswordInput = isPassword
-        )
     }
 
     fun declineChatContextDisclosure() {
         host.performKeyFeedback(strong = false)
-        chatScreenshotJob?.cancel()
         host.repository.updateSettings {
             it.copy(
                 chatContextReplyEnabled = false,
@@ -316,7 +237,6 @@ class VoiceController(
 
     fun closeVoiceSubPanel() {
         host.performKeyFeedback(strong = false)
-        chatScreenshotJob?.cancel()
         if (host.stateFlow.value.voicePhase is VoicePhase.Recording ||
             host.stateFlow.value.voicePhase is VoicePhase.Processing
         ) {
@@ -2165,8 +2085,6 @@ class VoiceController(
         micPressDownTimeMs = 0L
         handsFreeSilenceJob?.cancel()
         handsFreeSilenceJob = null
-        chatScreenshotJob?.cancel()
-        chatScreenshotJob = null
         activeComposer?.cancelSession(rollbackWrittenText = false)
         activeComposer = null
         abortActiveStreamingSession()
