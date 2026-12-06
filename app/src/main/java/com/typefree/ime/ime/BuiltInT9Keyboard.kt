@@ -7,6 +7,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -928,8 +929,7 @@ private fun T9DigitCharKey(
             }
             .padding(T9_CELL_PAD)
     ) {
-        val isLandscape = LocalKeyboardMetrics.current.isLandscape
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
@@ -944,6 +944,7 @@ private fun T9DigitCharKey(
                 .background(if (pressed) palette.capsuleSelectedBg else palette.keyCapBg)
                 .border(0.6.dp, palette.keyBorder.copy(alpha = 0.7f), RoundedCornerShape(T9_KEY_CORNER))
         ) {
+            val isLandscape = LocalKeyboardMetrics.current.isLandscape || (maxHeight > 0.dp && maxHeight < 42.dp)
             // Subtle digit badge: TopCenter in portrait, TopEnd in landscape so main letters stay vertically centered
             Text(
                 text = spec.digit,

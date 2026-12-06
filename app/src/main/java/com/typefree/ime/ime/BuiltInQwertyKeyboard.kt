@@ -15,6 +15,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -359,7 +360,8 @@ fun BuiltInQwertyKeyboard(
     val showUppercaseKeycap = isFlypyChineseMode || isUpperCase
     val hasActiveFlypyComposing = isFlypyChineseMode && flypyComposingCode.isNotEmpty()
     val hasFiveRows = !isSymbolLayer && showNumberRow
-    val rowVPad = if (hasFiveRows) KEY_CELL_VPAD_5ROW else KEY_CELL_VPAD_4ROW
+    val isLandscapeMetrics = LocalKeyboardMetrics.current.isLandscape
+    val rowVPad = if (isLandscapeMetrics) 1.5.dp else if (hasFiveRows) KEY_CELL_VPAD_5ROW else KEY_CELL_VPAD_4ROW
     val letterFontSize = if (showUppercaseKeycap) 18.5.sp else 20.5.sp
     val letterFontWeight = if (showUppercaseKeycap) FontWeight.Medium else FontWeight.Normal
 
@@ -1220,7 +1222,7 @@ private fun QwertyCharKey(
             },
         contentAlignment = visualAlignment
     ) {
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxHeight()
                 .fillMaxWidth(visualWidthFraction)
@@ -1230,6 +1232,7 @@ private fun QwertyCharKey(
                     keyCapSizePx = coords.size
                 }
         ) {
+            val isLandscape = LocalKeyboardMetrics.current.isLandscape || (maxHeight > 0.dp && maxHeight < 38.dp)
             TactileKeycapSurface(
                 isPressed = isPressed,
                 cornerRadius = cornerRadius,
@@ -1237,7 +1240,6 @@ private fun QwertyCharKey(
                 borderColor = palette.keyBorder.copy(alpha = if (palette.isDark) 0.58f else 0.50f),
                 shadowColor = palette.keyShadow
             ) {
-                val isLandscape = LocalKeyboardMetrics.current.isLandscape
                 val hasTopCenterBadge = topCenterBadge && !swipeUpBadge.isNullOrEmpty()
                 if (!swipeUpBadge.isNullOrEmpty()) {
                     val useTopCenter = topCenterBadge && !isLandscape
@@ -1286,8 +1288,8 @@ private fun QwertyCharKey(
                     hasTopCenterBadge && !isLandscape -> 3.8.dp
                     else -> 0.dp
                 }
-                val effectiveFontSize = if (isLandscape && fontSize.value >= 18f) {
-                    (fontSize.value * 0.85f).sp
+                val effectiveFontSize = if (isLandscape && fontSize.value >= 16f) {
+                    (fontSize.value * 0.84f).sp
                 } else {
                     fontSize
                 }
@@ -1296,6 +1298,7 @@ private fun QwertyCharKey(
                     style = TextStyle(
                         color = palette.keyTextPrimary,
                         fontSize = effectiveFontSize,
+                        lineHeight = (effectiveFontSize.value + 1f).sp,
                         fontWeight = fontWeight,
                         platformStyle = PlatformTextStyle(includeFontPadding = false)
                     ),

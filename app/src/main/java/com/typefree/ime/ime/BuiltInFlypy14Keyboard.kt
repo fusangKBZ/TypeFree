@@ -15,6 +15,7 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -206,7 +207,7 @@ fun BuiltInFlypy14Keyboard(
         }
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .onGloballyPositioned { coords ->
@@ -215,6 +216,7 @@ fun BuiltInFlypy14Keyboard(
             }
             .padding(horizontal = 3.dp)
     ) {
+        val isCompactLandscape = LocalKeyboardMetrics.current.isLandscape || (maxHeight > 0.dp && maxHeight < 175.dp)
         Column(
             modifier = Modifier.fillMaxSize(),
             verticalArrangement = Arrangement.spacedBy(0.dp)
@@ -637,7 +639,7 @@ fun BuiltInFlypy14Keyboard(
             Spacer(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(5.dp)
+                    .height(if (isCompactLandscape) 2.dp else 5.dp)
             )
         }
 
@@ -769,7 +771,7 @@ private fun Flypy14LetterKey(
 
     val isPressed = activeGesture != Flypy14Gesture.NONE
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .onGloballyPositioned { coords ->
                 keyPosInWindow = coords.positionInWindow()
@@ -855,6 +857,7 @@ private fun Flypy14LetterKey(
                 vertical = if (isLandscape) 1.5.dp else FLYPY14_CELL_VPAD
             )
     ) {
+        val compactLandscape = isLandscape || (maxHeight > 0.dp && maxHeight < 42.dp)
         val isAccentBorder = activeGesture == Flypy14Gesture.LEFT ||
             activeGesture == Flypy14Gesture.RIGHT ||
             activeGesture == Flypy14Gesture.UP
@@ -866,16 +869,16 @@ private fun Flypy14LetterKey(
             borderColor = if (isAccentBorder) TypeFreeEmerald.copy(alpha = 0.72f) else palette.keyBorder.copy(alpha = 0.50f),
             shadowColor = palette.keyShadow
         ) {
-            // Top numeric / punctuation symbol: TopCenter in portrait, TopEnd in landscape so main letters stay vertically centered
+            // Top numeric / punctuation symbol: TopCenter in portrait, TopEnd in compact landscape so main letters stay vertically centered
             if (spec.topSymbol.isNotEmpty()) {
                 val upActive = activeGesture == Flypy14Gesture.UP
                 Text(
                     text = spec.topSymbol,
                     color = if (upActive) TypeFreeEmerald else palette.keyTextMuted.copy(alpha = 0.75f),
-                    fontSize = if (isLandscape) 8.5.sp else 10.sp,
+                    fontSize = if (compactLandscape) 8.5.sp else 10.sp,
                     fontWeight = if (upActive) FontWeight.Bold else FontWeight.Normal,
                     maxLines = 1,
-                    modifier = if (isLandscape) {
+                    modifier = if (compactLandscape) {
                         Modifier
                             .align(Alignment.TopEnd)
                             .padding(top = 1.dp, end = 5.dp)
@@ -893,8 +896,8 @@ private fun Flypy14LetterKey(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(
-                            top = if (isLandscape) 1.dp else 11.dp,
-                            bottom = if (isLandscape) 1.dp else 2.dp,
+                            top = if (compactLandscape) 0.dp else 11.dp,
+                            bottom = if (compactLandscape) 0.dp else 2.dp,
                             start = 4.dp,
                             end = 4.dp
                         ),
@@ -903,7 +906,7 @@ private fun Flypy14LetterKey(
                     val leftHighlighted = activeGesture == Flypy14Gesture.LEFT
                     val rightHighlighted = activeGesture == Flypy14Gesture.RIGHT
 
-                    if (isLandscape) {
+                    if (compactLandscape) {
                         Row(
                             modifier = Modifier
                                 .weight(1f)
@@ -916,7 +919,8 @@ private fun Flypy14LetterKey(
                             Text(
                                 text = spec.leftChar.uppercaseChar().toString(),
                                 color = if (leftHighlighted) TypeFreeEmerald else palette.keyTextPrimary,
-                                fontSize = 16.5.sp,
+                                fontSize = 15.5.sp,
+                                lineHeight = 16.5.sp,
                                 fontWeight = FontWeight.Normal,
                                 maxLines = 1,
                                 style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
@@ -925,6 +929,7 @@ private fun Flypy14LetterKey(
                                 text = spec.leftHint,
                                 color = if (leftHighlighted) TypeFreeEmerald else palette.keyTextMuted.copy(alpha = 0.62f),
                                 fontSize = 8.5.sp,
+                                lineHeight = 9.5.sp,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 1,
                                 softWrap = false,
@@ -945,7 +950,8 @@ private fun Flypy14LetterKey(
                             Text(
                                 text = spec.rightChar!!.uppercaseChar().toString(),
                                 color = if (rightHighlighted) TypeFreeEmerald else palette.keyTextPrimary,
-                                fontSize = 16.5.sp,
+                                fontSize = 15.5.sp,
+                                lineHeight = 16.5.sp,
                                 fontWeight = FontWeight.Normal,
                                 maxLines = 1,
                                 style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
@@ -954,6 +960,7 @@ private fun Flypy14LetterKey(
                                 text = spec.rightHint,
                                 color = if (rightHighlighted) TypeFreeEmerald else palette.keyTextMuted.copy(alpha = 0.62f),
                                 fontSize = 8.5.sp,
+                                lineHeight = 9.5.sp,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 1,
                                 softWrap = false,
@@ -1021,18 +1028,19 @@ private fun Flypy14LetterKey(
                         }
                     }
                 }
-            } else if (isLandscape) {
+            } else if (compactLandscape) {
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(vertical = 1.dp, horizontal = 4.dp),
+                        .padding(vertical = 0.dp, horizontal = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = spec.leftChar.uppercaseChar().toString(),
                         color = palette.keyTextPrimary,
-                        fontSize = 16.5.sp,
+                        fontSize = 15.5.sp,
+                        lineHeight = 16.5.sp,
                         fontWeight = FontWeight.Normal,
                         maxLines = 1,
                         style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
@@ -1041,6 +1049,7 @@ private fun Flypy14LetterKey(
                         text = spec.leftHint,
                         color = palette.keyTextMuted.copy(alpha = 0.62f),
                         fontSize = 8.5.sp,
+                        lineHeight = 9.5.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         softWrap = false,

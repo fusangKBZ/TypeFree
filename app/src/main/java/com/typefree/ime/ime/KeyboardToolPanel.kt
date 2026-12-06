@@ -12,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,6 +33,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -91,9 +94,12 @@ fun KeyboardToolPanel(
     val appLang = LocalAppLanguage.current
     val s = metrics.elementScale
 
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val isCompactLandscape = metrics.isLandscape || (maxHeight > 0.dp && maxHeight < 175.dp)
+
     Column(
-        modifier = modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy((5f * s).dp)
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(if (isCompactLandscape) 4.dp else (5f * s).dp)
     ) {
         // Inline 5-Level Height Adjustment Strip when "键盘高度" is expanded,
         // or Compact Privacy / Whisper / HelpMeWrite Quick Strip otherwise
@@ -106,6 +112,7 @@ fun KeyboardToolPanel(
                 heightMode = uiState.activeHeightMode,
                 activeLevel = uiState.activeHeightLevel,
                 activeLiftLevel = uiState.activeLiftLevel,
+                isCompactLandscape = isCompactLandscape,
                 onSelectMode = onSelectHeightMode,
                 onSelectLevel = onSelectHeightLevel,
                 onSelectLiftLevel = onSelectLiftLevel
@@ -122,7 +129,7 @@ fun KeyboardToolPanel(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(28.dp)
+                    .height(if (isCompactLandscape) 24.dp else 28.dp)
                     .horizontalScroll(topStripScroll),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -485,6 +492,7 @@ fun KeyboardToolPanel(
             )
         }
     }
+    }
 }
 
 @Composable
@@ -492,6 +500,7 @@ private fun ToolPanelHeightAdjustStrip(
     heightMode: KeyboardHeightMode,
     activeLevel: Int,
     activeLiftLevel: Int,
+    isCompactLandscape: Boolean = false,
     onSelectMode: (KeyboardHeightMode) -> Unit,
     onSelectLevel: (Int) -> Unit,
     onSelectLiftLevel: (Int) -> Unit
@@ -500,11 +509,11 @@ private fun ToolPanelHeightAdjustStrip(
     val isDefault = activeLiftLevel == KeyboardMetrics.DEFAULT_LIFT_LEVEL
     val levels = KeyboardMetrics.ALL_LIFT_LEVELS
 
-    // Unified 34.dp row: 底部垫高 (0dp / 8dp / 16dp / 24dp / 32dp) + 默认
+    // Unified 34.dp (28.dp in landscape) row: 底部垫高 (0dp / 8dp / 16dp / 24dp / 32dp) + 默认
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(34.dp)
+            .height(if (isCompactLandscape) 28.dp else 34.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(palette.capsuleTrackBg)
             .border(1.dp, palette.keyBorder, RoundedCornerShape(10.dp))
@@ -611,15 +620,16 @@ private fun ToolPanelTile(
         else -> palette.keyTextMuted
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .clip(RoundedCornerShape(12.dp))
             .background(bgColor)
             .border(borderWidth, borderColor, RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = (5f * s).dp),
+            .padding(horizontal = 8.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center
     ) {
+        val useHorizontalTile = metrics.isLandscape || (maxHeight > 0.dp && maxHeight < 64.dp)
         if (badgeDot) {
             Box(
                 modifier = Modifier
@@ -631,35 +641,86 @@ private fun ToolPanelTile(
             )
         }
 
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = title,
-                tint = iconTint,
-                modifier = Modifier.size((18f * s).dp)
-            )
-            Spacer(modifier = Modifier.height((3f * s).dp))
-            Text(
-                text = title,
-                color = palette.keyTextPrimary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = subtitle,
-                color = subtitleColor,
-                fontSize = 10.5.sp,
-                fontWeight = if (isToggleEnabled) FontWeight.SemiBold else FontWeight.Normal,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+        if (useHorizontalTile) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = iconTint,
+                    modifier = Modifier.size(18.dp)
+                )
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                ) {
+                    Text(
+                        text = title,
+                        style = TextStyle(
+                            color = palette.keyTextPrimary,
+                            fontSize = 12.sp,
+                            lineHeight = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = subtitle,
+                        style = TextStyle(
+                            color = subtitleColor,
+                            fontSize = 10.sp,
+                            lineHeight = 12.sp,
+                            fontWeight = if (isToggleEnabled) FontWeight.SemiBold else FontWeight.Normal,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false)
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        } else {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = iconTint,
+                    modifier = Modifier.size((18f * s).dp)
+                )
+                Spacer(modifier = Modifier.height((3f * s).dp))
+                Text(
+                    text = title,
+                    style = TextStyle(
+                        color = palette.keyTextPrimary,
+                        fontSize = 12.sp,
+                        lineHeight = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = TextStyle(
+                        color = subtitleColor,
+                        fontSize = 10.5.sp,
+                        lineHeight = 13.sp,
+                        fontWeight = if (isToggleEnabled) FontWeight.SemiBold else FontWeight.Normal,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

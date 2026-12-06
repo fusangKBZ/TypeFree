@@ -1,5 +1,6 @@
 package com.typefree.ime.ime
 
+import android.content.res.Configuration
 import android.inputmethodservice.InputMethodService
 import android.view.View
 import android.view.ViewGroup
@@ -18,6 +19,9 @@ import androidx.savedstate.SavedStateRegistry
 import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Base [InputMethodService] bridging Android IME window lifecycle with Jetpack Compose's
@@ -32,6 +36,18 @@ abstract class ComposeInputMethodService :
     private val lifecycleRegistry = LifecycleRegistry(this)
     private val store = ViewModelStore()
     private val savedStateRegistryController = SavedStateRegistryController.create(this)
+    private val _serviceLandscapeState = MutableStateFlow(false)
+    protected val serviceLandscapeState: StateFlow<Boolean> = _serviceLandscapeState.asStateFlow()
+
+    protected fun refreshLandscapeState(config: Configuration = resources.configuration) {
+        val dm = resources.displayMetrics
+        val isLand = config.orientation == Configuration.ORIENTATION_LANDSCAPE ||
+            (config.screenWidthDp > 0 && config.screenHeightDp > 0 && config.screenWidthDp > config.screenHeightDp) ||
+            (dm.widthPixels > 0 && dm.heightPixels > 0 && dm.widthPixels > dm.heightPixels)
+        if (_serviceLandscapeState.value != isLand) {
+            _serviceLandscapeState.value = isLand
+        }
+    }
 
     override val lifecycle: Lifecycle
         get() = lifecycleRegistry
@@ -63,11 +79,18 @@ abstract class ComposeInputMethodService :
         savedStateRegistryController.performRestore(null)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+        refreshLandscapeState()
         attachViewTreeOwners()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        refreshLandscapeState(newConfig)
     }
 
     override fun onInitializeInterface() {
         super.onInitializeInterface()
+        refreshLandscapeState()
         attachViewTreeOwners()
     }
 
@@ -96,11 +119,13 @@ abstract class ComposeInputMethodService :
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        refreshLandscapeState()
         attachViewTreeOwners()
     }
 
     override fun onWindowShown() {
         super.onWindowShown()
+        refreshLandscapeState()
         attachViewTreeOwners()
         if (lifecycleRegistry.currentState != Lifecycle.State.DESTROYED &&
             lifecycleRegistry.currentState != Lifecycle.State.RESUMED

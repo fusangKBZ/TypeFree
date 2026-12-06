@@ -13,15 +13,19 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.typefree.ime.TypeFreeApp
 import com.typefree.ime.audio.WavAudioRecorder
 import com.typefree.ime.bubble.CapturedChatContext
@@ -663,7 +667,7 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
         val elapsedMs by audioRecorder.elapsedMs.collectAsState()
         val didPauseMedia by audioRecorder.didPauseExternalMedia.collectAsState()
         val configuration = LocalConfiguration.current
-        val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        val serviceLandscape by serviceLandscapeState.collectAsState()
         val hasPinyinOverhang = hasInteractivePinyinOverhang(uiState)
         LaunchedEffect(hasPinyinOverhang) {
             requestRefreshImeInsets()
@@ -672,21 +676,6 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
         val effectiveShowNumberRow = settings.qwertyShowNumberRow &&
             uiState.activeInputScheme != InputScheme.RIME_DOUBLE_PINYIN_FLYPY_14 &&
             uiState.activeInputScheme != InputScheme.RIME_T9_PINYIN
-        val keyboardMetrics = remember(
-            uiState.activeHeightLevel,
-            uiState.activeHeightMode,
-            uiState.activeLiftLevel,
-            effectiveShowNumberRow,
-            isLandscape
-        ) {
-            KeyboardMetrics.fromLevel(
-                level = uiState.activeHeightLevel,
-                isLandscape = isLandscape,
-                heightMode = uiState.activeHeightMode,
-                liftLevel = uiState.activeLiftLevel,
-                showNumberRow = effectiveShowNumberRow
-            )
-        }
 
         val (activeStyle, isAutoMatched) = remember(
             settings,
@@ -701,28 +690,56 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
             Density(density = baseDensity.density, fontScale = 1.0f)
         }
 
-        TypeFreeTheme(
-            themePreference = settings.themePreference,
-            appLanguage = settings.appLanguage
-        ) {
-            CompositionLocalProvider(
-                LocalDensity provides lockedImeDensity,
-                LocalKeyboardMetrics provides keyboardMetrics
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val dm = resources.displayMetrics
+            val shortSidePx = minOf(dm.widthPixels, dm.heightPixels).coerceAtLeast(1)
+            val viewportWidthPx = with(baseDensity) { maxWidth.toPx() }
+            val isLandscape = if (maxWidth > 0.dp) {
+                val wideAspect = maxWidth >= 480.dp && viewportWidthPx >= shortSidePx * 1.30f
+                wideAspect || (serviceLandscape && maxWidth >= 480.dp)
+            } else {
+                serviceLandscape || configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            }
+
+            val keyboardMetrics = remember(
+                uiState.activeHeightLevel,
+                uiState.activeHeightMode,
+                uiState.activeLiftLevel,
+                effectiveShowNumberRow,
+                isLandscape
             ) {
-                KeyboardScreen(
-                    uiState = uiState,
-                    settings = settings,
-                    activeStyle = activeStyle,
-                    isAutoMatched = isAutoMatched,
-                    amplitudeProvider = { audioRecorder.amplitudes.value.lastOrNull() ?: 0f },
-                    amplitudes = amplitudes,
-                    elapsedMs = elapsedMs,
-                    didPauseMedia = didPauseMedia,
-                    clipboardItems = clipboardItems,
-                    pinnedClipboardItems = pinnedClipboardItems,
-                    smartClipboardItems = smartClipboardItems,
-                    onAction = ::handleImeUiAction
+                KeyboardMetrics.fromLevel(
+                    level = uiState.activeHeightLevel,
+                    isLandscape = isLandscape,
+                    heightMode = uiState.activeHeightMode,
+                    liftLevel = uiState.activeLiftLevel,
+                    showNumberRow = effectiveShowNumberRow
                 )
+            }
+
+            TypeFreeTheme(
+                themePreference = settings.themePreference,
+                appLanguage = settings.appLanguage
+            ) {
+                CompositionLocalProvider(
+                    LocalDensity provides lockedImeDensity,
+                    LocalKeyboardMetrics provides keyboardMetrics
+                ) {
+                    KeyboardScreen(
+                        uiState = uiState,
+                        settings = settings,
+                        activeStyle = activeStyle,
+                        isAutoMatched = isAutoMatched,
+                        amplitudeProvider = { audioRecorder.amplitudes.value.lastOrNull() ?: 0f },
+                        amplitudes = amplitudes,
+                        elapsedMs = elapsedMs,
+                        didPauseMedia = didPauseMedia,
+                        clipboardItems = clipboardItems,
+                        pinnedClipboardItems = pinnedClipboardItems,
+                        smartClipboardItems = smartClipboardItems,
+                        onAction = ::handleImeUiAction
+                    )
+                }
             }
         }
     }
