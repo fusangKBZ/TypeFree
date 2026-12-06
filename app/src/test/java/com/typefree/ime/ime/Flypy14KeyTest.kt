@@ -11,6 +11,7 @@ import com.typefree.ime.data.SnippetEntry
 import com.typefree.ime.ime.engine.EngineResult
 import com.typefree.ime.ime.engine.Flypy14KeyHelper
 import com.typefree.ime.ime.engine.Flypy14MixedInputMatcher
+import com.typefree.ime.ime.engine.Flypy14SlotCharIndex
 import com.typefree.ime.ime.engine.KeyInput
 import com.typefree.ime.ime.engine.RimeDataManager
 import com.typefree.ime.ime.engine.RimeInputEngine
@@ -82,6 +83,40 @@ class Flypy14KeyTest {
             "BCJ" to ("BC J" to listOf(
                 RimeCandidate("冰激", "bing ji"),
                 RimeCandidate("表姐", "biao jie")
+            )),
+            "BUGC" to ("BU GC" to listOf(
+                RimeCandidate("你好", "ni hao"),
+                RimeCandidate("不会", "bu hui"),
+                RimeCandidate("你会", "ni hui"),
+                RimeCandidate("不好", "bu hao")
+            )),
+            "BU'GC" to ("BU'GC" to listOf(
+                RimeCandidate("你好", "ni hao"),
+                RimeCandidate("不会", "bu hui"),
+                RimeCandidate("你会", "ni hui"),
+                RimeCandidate("不好", "bu hao")
+            )),
+            "bu'hv" to ("bu'hv" to listOf(
+                RimeCandidate("不会", "bu hui")
+            )),
+            "bu'GC" to ("bu'GC" to listOf(
+                RimeCandidate("不会", "bu hui"),
+                RimeCandidate("不好", "bu hao")
+            )),
+            "ni'hc" to ("ni'hc" to listOf(
+                RimeCandidate("你好", "ni hao")
+            )),
+            "ni'GC" to ("ni'GC" to listOf(
+                RimeCandidate("你好", "ni hao"),
+                RimeCandidate("你会", "ni hui")
+            )),
+            "BUGCmA" to ("BU GC mA" to listOf(
+                RimeCandidate("你好吗", "ni hao ma"),
+                RimeCandidate("你好", "ni hao"),
+                RimeCandidate("不会", "bu hui")
+            )),
+            "ni'hc'mA" to ("ni'hc'mA" to listOf(
+                RimeCandidate("你好吗", "ni hao ma")
             ))
         )
 
@@ -522,5 +557,104 @@ class Flypy14KeyTest {
         assertEquals("🍉", withRecent[0])
         assertEquals("🤡", withRecent[1])
         assertEquals("Recents must be deduped", withRecent.size, withRecent.distinct().size)
+    }
+
+    @Test
+    fun formatSyllableOptionLabel_joinsCombosAndInsertsZeroInitialApostrophe() {
+        assertEquals("ni", Flypy14KeyHelper.formatSyllableOptionLabel("ni"))
+        assertEquals("nihao", Flypy14KeyHelper.formatSyllableOptionLabel("ni hao"))
+        assertEquals("buhui", Flypy14KeyHelper.formatSyllableOptionLabel("bu hui"))
+        assertEquals("nihui", Flypy14KeyHelper.formatSyllableOptionLabel("ni hui"))
+        assertEquals("xi'an", Flypy14KeyHelper.formatSyllableOptionLabel("xi an"))
+        assertEquals("tian'anmen", Flypy14KeyHelper.formatSyllableOptionLabel("tian an men"))
+    }
+
+    @Test
+    fun matchSyllableCombinations_surfacesMultiSyllableCombosForNihcAndUsesAttestedPairs() {
+        val index = Flypy14SlotCharIndex()
+        index.loadBaseAttestationFromLines(
+            sequenceOf(
+                "...",
+                "不会\tbu hui\t850000",
+                "你好\tni hao\t720000",
+                "你会\tni hui\t510000",
+                "不好\tbu hao\t480000"
+            )
+        )
+        val attestedPairs = index.topPinyinPairsForSlotPair('B', 'U', 'G', 'C')
+        assertEquals(listOf("bu hui", "ni hao", "ni hui", "bu hao"), attestedPairs)
+
+        val options = Flypy14KeyHelper.matchSyllableCombinations(
+            tailCode = "BUGC",
+            candidateComments = listOf("ni hao", "bu hui", "ni hui"),
+            attestedTwoSyllablePairs = attestedPairs,
+            preferredSyllable = "ni"
+        )
+        val combos = options.filter { it.contains(' ') }
+        val singles = options.filter { !it.contains(' ') }
+        assertEquals(listOf("nihao", "buhui", "nihui", "buhao"), combos.take(4).map { Flypy14KeyHelper.formatSyllableOptionLabel(it) })
+        assertTrue(singles.containsAll(listOf("ni", "bu", "bi", "nu")))
+        assertEquals("ni", singles.first())
+    }
+
+    @Test
+    fun rimeInputEngine_flypy14MultiSyllableComboLockUnlockAndBackspace() {
+        val client = FakeFlypy14RimeClient()
+        val engine = RimeInputEngine(
+            rimeBridge = client,
+            initialScheme = InputScheme.RIME_DOUBLE_PINYIN_FLYPY_14,
+            externalEnhancedSchemePredicate = { false }
+        )
+
+        for (ch in "BUGC") {
+            engine.onKey(KeyInput.CharKey(ch))
+        }
+        val state1 = engine.state.value
+        assertTrue("Expected 'ni hao' combo in ${state1.t9Syllables}", "ni hao" in state1.t9Syllables)
+        assertTrue("Expected 'bu hui' combo in ${state1.t9Syllables}", "bu hui" in state1.t9Syllables)
+        assertTrue("Expected 'ni hui' combo in ${state1.t9Syllables}", "ni hui" in state1.t9Syllables)
+        assertTrue("Expected single syllable 'ni' in ${state1.t9Syllables}", "ni" in state1.t9Syllables)
+
+        // One-tap lock of multi-syllable combo "bu hui" -> locks both slots as independent segments
+        engine.lockT9Syllable("bu hui")
+        val lockedCombo = engine.state.value
+        assertEquals("bu'hv", lockedCombo.rawCode)
+        assertEquals(listOf("bu", "hui"), lockedCombo.lockedSyllables)
+        assertTrue(lockedCombo.t9Syllables.isEmpty())
+        assertEquals("不会", lockedCombo.candidates.firstOrNull()?.text)
+
+        // Unlocking index 1 ("hui") unlocks only the 2nd syllable back to "bu'GC"
+        engine.unlockFlypy14SyllableAt(1)
+        val unlockedSecond = engine.state.value
+        assertEquals("bu'GC", unlockedSecond.rawCode)
+        assertEquals(listOf("bu"), unlockedSecond.lockedSyllables)
+        assertTrue(unlockedSecond.t9Syllables.containsAll(listOf("hao", "hui", "gao", "gui")))
+
+        // Unlocking index 0 restores both ambiguous slots and multi-syllable combos
+        engine.unlockFlypy14SyllableAt(0)
+        val unlockedAll = engine.state.value
+        assertEquals(emptyList<String>(), unlockedAll.lockedSyllables)
+        assertTrue("ni hao" in unlockedAll.t9Syllables)
+        assertTrue("bu hui" in unlockedAll.t9Syllables)
+
+        // Lock "ni hao" then Backspace unlocks only the trailing locked syllable ("hao")
+        engine.lockT9Syllable("ni hao")
+        assertEquals("ni'hc", engine.state.value.rawCode)
+        engine.onKey(KeyInput.Backspace())
+        assertEquals("ni'GC", engine.state.value.rawCode)
+        assertEquals(listOf("ni"), engine.state.value.lockedSyllables)
+        engine.clear()
+
+        // 3-slot input: locking leading 2-syllable combo keeps the 3rd slot intact
+        for (ch in "BUGCmA") {
+            engine.onKey(KeyInput.CharKey(ch))
+        }
+        val state3 = engine.state.value
+        assertTrue("Expected 3-syllable combo 'ni hao ma' in ${state3.t9Syllables}", "ni hao ma" in state3.t9Syllables)
+        assertTrue("Expected 2-syllable combo 'ni hao' in ${state3.t9Syllables}", "ni hao" in state3.t9Syllables)
+        engine.lockT9Syllable("ni hao")
+        val lockedLeadingTwo = engine.state.value
+        assertEquals("ni'hc'mA", lockedLeadingTwo.rawCode)
+        assertEquals(listOf("ni", "hao"), lockedLeadingTwo.lockedSyllables)
     }
 }

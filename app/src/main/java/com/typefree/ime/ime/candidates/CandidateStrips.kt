@@ -53,6 +53,7 @@ import com.typefree.ime.ime.LocalKeyboardMetrics
 import com.typefree.ime.ime.chrome.TopBarAskAiPill
 import com.typefree.ime.ime.chrome.TopBarToolPanelButton
 import com.typefree.ime.ime.chrome.TopBarVoicePenPill
+import com.typefree.ime.ime.engine.Flypy14KeyHelper
 import com.typefree.ime.ime.flypy.FlypyCandidate
 import com.typefree.ime.ui.components.TypeFreeIcons
 import com.typefree.ime.ui.theme.LocalTypeFreeKeyboardPalette
@@ -438,8 +439,22 @@ fun Flypy14PinyinOverhangBar(
             )
         }
 
-        syllableOptions.forEachIndexed { idx, syl ->
+        val comboOptions = syllableOptions.filter { it.contains(' ') }
+        val singleOptions = syllableOptions.filter { !it.contains(' ') }
+        val orderedOptions = comboOptions + singleOptions
+
+        orderedOptions.forEachIndexed { idx, syl ->
+            if (comboOptions.isNotEmpty() && idx == comboOptions.size) {
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(14.dp)
+                        .background(palette.keyBorder.copy(alpha = 0.85f))
+                )
+            }
+            val isCombo = syl.contains(' ')
             val isLead = lockedSyllables.isEmpty() && idx == 0
+            val displayLabel = Flypy14KeyHelper.formatSyllableOptionLabel(syl)
             Box(
                 modifier = Modifier
                     .height(24.dp)
@@ -451,14 +466,14 @@ fun Flypy14PinyinOverhangBar(
                         shape = RoundedCornerShape(7.dp)
                     )
                     .clickable { onSelectSyllable(syl) }
-                    .padding(horizontal = 10.dp),
+                    .padding(horizontal = if (isCombo) 9.dp else 10.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = syl,
+                    text = displayLabel,
                     style = TextStyle(
                         color = if (isLead) emeraldText else palette.keyTextPrimary,
-                        fontSize = 13.5.sp,
+                        fontSize = if (isCombo && displayLabel.length >= 9) 12.5.sp else 13.5.sp,
                         lineHeight = 15.sp,
                         fontWeight = if (isLead) FontWeight.Bold else FontWeight.SemiBold,
                         platformStyle = PlatformTextStyle(includeFontPadding = false)
@@ -872,12 +887,15 @@ fun CandidateGridOverlay(
                 .weight(1f),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            // Left vertical Pinyin rail (shows locked syllables at top + next syllable options)
+            // Left vertical Pinyin rail (shows locked syllables at top + multi-syllable combos + next syllable options)
             if (syllableFilterOptions.size > 1 || lockedSyllables.isNotEmpty()) {
                 val emeraldText = if (palette.isDark) Color(0xFF6EE7B7) else Color(0xFF047857)
+                val comboOptions = syllableFilterOptions.filter { it.contains(' ') }
+                val singleOptions = syllableFilterOptions.filter { !it.contains(' ') }
+                val orderedRailOptions = comboOptions + singleOptions
                 Column(
                     modifier = Modifier
-                        .width(76.dp)
+                        .width(if (comboOptions.isNotEmpty()) 84.dp else 76.dp)
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(8.dp))
                         .background(palette.keyCapSecondaryBg.copy(alpha = 0.55f))
@@ -905,12 +923,21 @@ fun CandidateGridOverlay(
                             )
                         }
                     }
-                    syllableFilterOptions.forEachIndexed { idx, syl ->
+                    orderedRailOptions.forEachIndexed { idx, syl ->
+                        if (comboOptions.isNotEmpty() && idx == comboOptions.size) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(1.dp)
+                                    .background(palette.keyBorder.copy(alpha = 0.85f))
+                            )
+                        }
                         val isLead = lockedSyllables.isEmpty() && idx == 0
+                        val displayLabel = Flypy14KeyHelper.formatSyllableOptionLabel(syl)
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(38.dp)
+                                .height(36.dp)
                                 .clip(RoundedCornerShape(7.dp))
                                 .background(if (isLead) palette.capsuleSelectedBg else palette.keyCapBg)
                                 .border(
@@ -918,15 +945,17 @@ fun CandidateGridOverlay(
                                     color = if (isLead) TypeFreeEmerald.copy(alpha = 0.55f) else palette.keyBorder,
                                     shape = RoundedCornerShape(7.dp)
                                 )
-                                .clickable { onSelectSyllable(syl) },
+                                .clickable { onSelectSyllable(syl) }
+                                .padding(horizontal = 4.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = syl,
+                                text = displayLabel,
                                 color = if (isLead) emeraldText else palette.keyTextPrimary,
-                                fontSize = 14.5.sp,
+                                fontSize = if (displayLabel.length >= 7) 12.sp else 14.sp,
                                 fontWeight = if (isLead) FontWeight.Bold else FontWeight.SemiBold,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }

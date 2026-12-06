@@ -37,6 +37,8 @@ class Flypy14SlotCharIndex {
 
     private val bridgeWordsCache = ConcurrentHashMap<String, String>()
 
+    private val pinyinPairsCache = ConcurrentHashMap<String, List<String>>()
+
     data class ResolvedBeamInputs(
         val slotCharLists: List<String>,
         val slotPriors: List<FloatArray>,
@@ -176,6 +178,7 @@ class Flypy14SlotCharIndex {
             }
             slotPriorCache.clear()
             bridgeWordsCache.clear()
+            pinyinPairsCache.clear()
             baseAttestedCharPinyins = attested
             baseMaxCountByChar = maxByChar
             baseTwoCharByPinyinPair = twoCharByPair
@@ -342,6 +345,77 @@ class Flypy14SlotCharIndex {
     }
 
     /**
+     * Returns top-[maxPairs] space-separated 2-syllable Pinyin combinations (e.g. `"ni hao"`,
+     * `"bu hui"`, `"ni hui"`) backed by high-frequency 2-char words in `base.dict.yaml`,
+     * ordered by maximum word frequency descending.
+     */
+    fun topPinyinPairsForSlotPair(
+        t0: Char,
+        t1: Char,
+        t2: Char,
+        t3: Char,
+        maxPairs: Int = MAX_PINYIN_PAIRS_PER_SLOT_PAIR
+    ): List<String> {
+        val twoCharMap = baseTwoCharByPinyinPair
+        if (twoCharMap.isEmpty() || maxPairs <= 0) return emptyList()
+        val key = "$t0$t1$t2$t3"
+        if (maxPairs == MAX_PINYIN_PAIRS_PER_SLOT_PAIR) {
+            pinyinPairsCache[key]?.let { return it }
+        }
+
+        val l0 = Flypy14KeyHelper.tokenToLetters(t0)
+        val l1 = Flypy14KeyHelper.tokenToLetters(t1)
+        val l2 = Flypy14KeyHelper.tokenToLetters(t2)
+        val l3 = Flypy14KeyHelper.tokenToLetters(t3)
+        if (l0.isEmpty() || l1.isEmpty() || l2.isEmpty() || l3.isEmpty()) return emptyList()
+
+        val py0List = ArrayList<String>(4)
+        for (a in l0) {
+            for (b in l1) {
+                val py = Flypy14KeyHelper.XIAOHE_CODE_TO_PINYIN["$a$b"] ?: continue
+                if (py !in py0List) py0List.add(py)
+            }
+        }
+        if (py0List.isEmpty()) return emptyList()
+
+        val py1List = ArrayList<String>(4)
+        for (a in l2) {
+            for (b in l3) {
+                val py = Flypy14KeyHelper.XIAOHE_CODE_TO_PINYIN["$a$b"] ?: continue
+                if (py !in py1List) py1List.add(py)
+            }
+        }
+        if (py1List.isEmpty()) return emptyList()
+
+        val bestByPair = ArrayList<Pair<String, Int>>(16)
+        for (py0 in py0List) {
+            for (py1 in py1List) {
+                val pairKey = "$py0 $py1"
+                val entries = twoCharMap[pairKey] ?: continue
+                var bestWt = 0
+                for ((_, wt) in entries) {
+                    if (wt > bestWt) bestWt = wt
+                }
+                if (bestWt > 0) {
+                    bestByPair.add(pairKey to bestWt)
+                }
+            }
+        }
+        val result = if (bestByPair.isEmpty()) {
+            emptyList()
+        } else {
+            bestByPair
+                .sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first })
+                .take(maxPairs)
+                .map { it.first }
+        }
+        if (maxPairs == MAX_PINYIN_PAIRS_PER_SLOT_PAIR) {
+            pinyinPairsCache[key] = result
+        }
+        return result
+    }
+
+    /**
      * Parses a 14-key [rawCode] into per-syllable candidate char lists for neural beam decoding.
      */
     fun resolveSlotsForRawCode(rawCode: String): List<String>? {
@@ -422,6 +496,7 @@ class Flypy14SlotCharIndex {
         const val SOFT_PRIOR_FLOOR: Float = -2.5f
         const val MIN_BRIDGE_WORD_WEIGHT: Int = 100_000
         const val MAX_BRIDGE_WORDS_PER_PAIR: Int = 12
+        const val MAX_PINYIN_PAIRS_PER_SLOT_PAIR: Int = 8
 
         private val EMPTY_PRIORS: FloatArray = FloatArray(0)
 

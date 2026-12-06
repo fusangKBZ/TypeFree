@@ -382,13 +382,18 @@ class RimeInputEngine(
     }
 
     /**
-     * Locks the first ambiguous 14-key Xiaohe slot into an explicit lowercase Xiaohe code
-     * (e.g. `"CAGO"` + `"zhong"` -> `"vs'GO"`, then `"guo"` -> `"vs'go"`), advancing to the next syllable.
+     * Locks one or more consecutive 14-key Xiaohe slots starting from the first ambiguous slot
+     * into explicit lowercase Xiaohe codes (e.g. `"CAGO"` + `"zhong"` -> `"vs'GO"`, or
+     * `"BUGC"` + `"ni hao"` -> `"ni'hc"`), recording each locked syllable individually so users
+     * can unlock or backspace any syllable independently.
      */
     fun lockFlypy14Syllable(syllable: String, nowMillis: Long = System.currentTimeMillis()): EngineResult {
         if (!isFlypy14Mode || currentRawCode.isEmpty()) return EngineResult.Consumed
-        val cleanSyl = syllable.trim().lowercase().filter { it in 'a'..'z' }
-        if (cleanSyl.isEmpty()) return EngineResult.Consumed
+        val requestedSyllables = syllable.trim().lowercase()
+            .split(' ', '\'')
+            .map { part -> part.filter { it in 'a'..'z' } }
+            .filter { it.isNotEmpty() }
+        if (requestedSyllables.isEmpty()) return EngineResult.Consumed
 
         val rimeCtx = rimeBridge.getContext(currentMaxCandidates)
         val (inCompPrefix, tailCode) = T9PinyinHelper.splitRimePreedit(rimeCtx.preedit)
@@ -400,34 +405,55 @@ class RimeInputEngine(
             currentRawCode
         }
 
-        val slot = Flypy14KeyHelper.findFirstAmbiguousSlot(workCode) ?: return EngineResult.Consumed
-        val replacement = Flypy14KeyHelper.resolveReplacementForSlot(cleanSyl, slot.rawTokens)
-            ?: return EngineResult.Consumed
+        val slots = Flypy14KeyHelper.findTrailingSlotsFromFirstAmbiguous(
+            workCode = workCode,
+            maxSlots = requestedSyllables.size
+        )
+        if (slots.size < requestedSyllables.size) return EngineResult.Consumed
 
-        val rawPrefix = workCode.substring(0, slot.startIndex)
+        val replacements = ArrayList<String>(requestedSyllables.size)
+        for (i in requestedSyllables.indices) {
+            val rep = Flypy14KeyHelper.resolveReplacementForSlot(requestedSyllables[i], slots[i].rawTokens)
+                ?: return EngineResult.Consumed
+            replacements.add(rep)
+        }
+
+        val firstSlot = slots.first()
+        val lastSlot = slots[requestedSyllables.lastIndex]
+        val rawPrefix = workCode.substring(0, firstSlot.startIndex)
         val normalizedPrefix = if (rawPrefix.isNotEmpty() && !rawPrefix.endsWith('\'')) {
             "$rawPrefix'"
         } else {
             rawPrefix
         }
-        val rawSuffix = workCode.substring(slot.endIndexExclusive).trimStart('\'')
+        val rawSuffix = workCode.substring(lastSlot.endIndexExclusive).trimStart('\'')
+        val newSegments = ArrayList<Flypy14LockedSegment>(requestedSyllables.size)
         val rebuilt = buildString {
             append(normalizedPrefix)
-            append(replacement)
+            for (i in requestedSyllables.indices) {
+                if (i > 0) append('\'')
+                val segStart = length
+                append(replacements[i])
+                val segEnd = length
+                newSegments.add(
+                    Flypy14LockedSegment(
+                        lockedCode = replacements[i],
+                        origTokens = slots[i].rawTokens,
+                        startIndex = segStart,
+                        endIndex = segEnd,
+                        lockedSyllable = requestedSyllables[i]
+                    )
+                )
+            }
             if (rawSuffix.isNotEmpty()) {
                 append('\'')
                 append(rawSuffix)
             }
         }
 
-        val newSeg = Flypy14LockedSegment(
-            lockedCode = replacement,
-            origTokens = slot.rawTokens,
-            startIndex = normalizedPrefix.length,
-            endIndex = normalizedPrefix.length + replacement.length,
-            lockedSyllable = cleanSyl
-        )
-        flypy14LockedSegments.addLast(newSeg)
+        for (seg in newSegments) {
+            flypy14LockedSegments.addLast(seg)
+        }
         currentRawCode = rebuilt
         rimeBridge.clearComposition()
         rimeBridge.processKeyText(rebuilt)
@@ -1338,12 +1364,39 @@ class RimeInputEngine(
                 pendingCommittedPrefix = t9PendingCommittedPrefix
             ).ifEmpty { currentRawCode }
 
-            val slot = Flypy14KeyHelper.findFirstAmbiguousSlot(tailCode)
+            val trailingSlots = Flypy14KeyHelper.findTrailingSlotsFromFirstAmbiguous(tailCode, maxSlots = 3)
+            val slot = trailingSlots.firstOrNull()
             val commentSyllables = topComment.trim().split(' ').filter { it.isNotBlank() }
             val preferredSyl = if (slot != null) commentSyllables.getOrNull(slot.syllableIndex) else null
             val syllables = if (slot != null) {
-                Flypy14KeyHelper.matchLeadingSyllables(
+                val rankedComments = ArrayList<String>(rerankedFlypy14.size.coerceAtMost(24))
+                for (ic in rerankedFlypy14) {
+                    val origIdx = ic.originalRimeIndex
+                    if (origIdx in rimeCtx.candidates.indices) {
+                        val c = rimeCtx.candidates[origIdx].comment
+                        if (c.isNotBlank()) {
+                            rankedComments.add(c)
+                            if (rankedComments.size >= 24) break
+                        }
+                    }
+                }
+                val attestedPairs = if (trailingSlots.size >= 2 &&
+                    trailingSlots[0].rawTokens.length == 2 &&
+                    trailingSlots[1].rawTokens.length == 2
+                ) {
+                    flypy14SlotCharIndex.topPinyinPairsForSlotPair(
+                        trailingSlots[0].rawTokens[0],
+                        trailingSlots[0].rawTokens[1],
+                        trailingSlots[1].rawTokens[0],
+                        trailingSlots[1].rawTokens[1]
+                    )
+                } else {
+                    emptyList()
+                }
+                Flypy14KeyHelper.matchSyllableCombinations(
                     tailCode = tailCode,
+                    candidateComments = rankedComments,
+                    attestedTwoSyllablePairs = attestedPairs,
                     preferredSyllable = preferredSyl
                 )
             } else {

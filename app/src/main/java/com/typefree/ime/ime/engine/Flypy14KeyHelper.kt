@@ -194,16 +194,26 @@ object Flypy14KeyHelper {
      * (respecting `'` delimiters) and returns the first slot that still contains an uppercase ambiguous token.
      */
     fun findFirstAmbiguousSlot(workCode: String): AmbiguousSlot? {
+        return findTrailingSlotsFromFirstAmbiguous(workCode, maxSlots = 1).firstOrNull()
+    }
+
+    /**
+     * Scans [workCode] into 2-char Xiaohe slots (respecting `'` delimiters) and returns up to
+     * [maxSlots] consecutive slots starting from the first slot containing an ambiguous token.
+     */
+    fun findTrailingSlotsFromFirstAmbiguous(workCode: String, maxSlots: Int = 3): List<AmbiguousSlot> {
+        if (maxSlots <= 0 || workCode.isEmpty()) return emptyList()
         var i = 0
         var sylIdx = 0
         val n = workCode.length
-        while (i < n) {
+        val out = ArrayList<AmbiguousSlot>(maxSlots)
+        var collecting = false
+        while (i < n && out.size < maxSlots) {
             if (workCode[i] == '\'' || workCode[i] == ' ') {
                 i++
                 continue
             }
             val start = i
-            val first = workCode[i]
             val second = if (i + 1 < n && workCode[i + 1] != '\'' && workCode[i + 1] != ' ') {
                 workCode[i + 1]
             } else {
@@ -211,18 +221,178 @@ object Flypy14KeyHelper {
             }
             val end = if (second != null) i + 2 else i + 1
             val slice = workCode.substring(start, end)
-            if (slice.any { isAmbiguousToken(it) }) {
-                return AmbiguousSlot(
-                    startIndex = start,
-                    endIndexExclusive = end,
-                    rawTokens = slice,
-                    syllableIndex = sylIdx
+            if (!collecting && slice.any { isAmbiguousToken(it) }) {
+                collecting = true
+            }
+            if (collecting) {
+                out.add(
+                    AmbiguousSlot(
+                        startIndex = start,
+                        endIndexExclusive = end,
+                        rawTokens = slice,
+                        syllableIndex = sylIdx
+                    )
                 )
             }
             i = end
             sylIdx++
         }
-        return null
+        return out
+    }
+
+    /**
+     * Returns valid Mandarin Pinyin syllables for a single Xiaohe slot (1 or 2 tokens),
+     * ordered by [HIGH_FREQ_RANK] then lexicographically.
+     */
+    fun validSyllablesForSlot(slotTokens: String): List<String> {
+        if (slotTokens.isEmpty()) return emptyList()
+        if (slotTokens.length == 1) {
+            val ch = slotTokens[0]
+            return SINGLE_TOKEN_INITIALS[ch]?.map { it.first }
+                ?: if (ch in 'a'..'z') listOf(ch.toString()) else emptyList()
+        }
+        val c0Choices = tokenToLetters(slotTokens[0])
+        val c1Choices = tokenToLetters(slotTokens[1])
+        val candidates = LinkedHashSet<String>()
+        for (a in c0Choices) {
+            for (b in c1Choices) {
+                val pinyin = XIAOHE_CODE_TO_PINYIN["$a$b"] ?: continue
+                candidates.add(pinyin)
+            }
+        }
+        if (candidates.isEmpty()) return emptyList()
+        return candidates.sortedWith(
+            compareBy<String> { HIGH_FREQ_RANK[it] ?: Int.MAX_VALUE }
+                .thenBy { it }
+        )
+    }
+
+    /**
+     * Formats an internal syllable option for display in the top Pinyin bar:
+     * - Single syllable `"ni"` -> `"ni"`.
+     * - Multi-syllable `"ni hao"` -> `"nihao"`, `"bu hui"` -> `"buhui"`.
+     * - Inserts a standard apostrophe separator before zero-initial vowels (`a`/`o`/`e`) so
+     *   `"xi an"` displays unambiguously as `"xi'an"` instead of `"xian"`.
+     */
+    fun formatSyllableOptionLabel(option: String): String {
+        if (!option.contains(' ')) return option
+        val parts = option.split(' ').filter { it.isNotEmpty() }
+        if (parts.size <= 1) return parts.firstOrNull().orEmpty()
+        return buildString {
+            parts.forEachIndexed { idx, syl ->
+                if (idx > 0 && syl[0] in ZERO_INITIAL_VOWELS) {
+                    append('\'')
+                }
+                append(syl)
+            }
+        }
+    }
+
+    private val ZERO_INITIAL_VOWELS: Set<Char> = setOf('a', 'o', 'e')
+
+    /**
+     * Resolves multi-syllable Pinyin combinations (e.g. `"ni hao"`, `"bu hui"`, `"ni hui"` for
+     * `BUGC`) followed by single-syllable options for the first ambiguous slot (`"ni"`, `"bu"`, ...).
+     * Multi-syllable options are stored space-separated internally for unambiguous locking and
+     * rendered compactly via [formatSyllableOptionLabel].
+     */
+    fun matchSyllableCombinations(
+        tailCode: String,
+        candidateComments: List<String> = emptyList(),
+        attestedTwoSyllablePairs: List<String> = emptyList(),
+        preferredSyllable: String? = null,
+        maxCombos: Int = 6,
+        maxSingleSyllables: Int = 8
+    ): List<String> {
+        val slots = findTrailingSlotsFromFirstAmbiguous(tailCode, maxSlots = 3)
+        if (slots.isEmpty()) return emptyList()
+
+        val singleOptions = matchLeadingSyllables(
+            tailCode = tailCode,
+            preferredSyllable = preferredSyllable,
+            maxResults = maxSingleSyllables
+        )
+        val completeSlots = slots.takeWhile { it.rawTokens.length == 2 }
+        if (completeSlots.size < 2 || maxCombos <= 0) {
+            return singleOptions
+        }
+
+        val s0 = completeSlots[0]
+        val s1 = completeSlots[1]
+        val s2 = completeSlots.getOrNull(2)
+        val valid0 = validSyllablesForSlot(s0.rawTokens)
+        val valid1 = validSyllablesForSlot(s1.rawTokens)
+        if (valid0.isEmpty() || valid1.isEmpty()) {
+            return singleOptions
+        }
+        val valid2 = s2?.let { validSyllablesForSlot(it.rawTokens) }.orEmpty()
+        val valid0Set = valid0.toHashSet()
+        val valid1Set = valid1.toHashSet()
+        val valid2Set = valid2.toHashSet()
+        val baseIdx = s0.syllableIndex
+
+        val combos = LinkedHashSet<String>()
+        val twoSylFromComments = LinkedHashSet<String>()
+        var threeSylCount = 0
+
+        // 1. Prioritize actual Pinyin sequences from ranked Rime candidate comments
+        for (comment in candidateComments) {
+            val syls = comment.trim().lowercase().split(' ').filter { it.isNotBlank() }
+            if (valid2Set.isNotEmpty() && threeSylCount < 2 && syls.size >= baseIdx + 3) {
+                val p0 = syls[baseIdx]
+                val p1 = syls[baseIdx + 1]
+                val p2 = syls[baseIdx + 2]
+                if (p0 in valid0Set && p1 in valid1Set && p2 in valid2Set) {
+                    if (combos.add("$p0 $p1 $p2")) {
+                        threeSylCount++
+                    }
+                }
+            }
+            if (syls.size >= baseIdx + 2) {
+                val p0 = syls[baseIdx]
+                val p1 = syls[baseIdx + 1]
+                if (p0 in valid0Set && p1 in valid1Set) {
+                    twoSylFromComments.add("$p0 $p1")
+                }
+            }
+        }
+        for (pair in twoSylFromComments) {
+            if (combos.size >= maxCombos) break
+            combos.add(pair)
+        }
+
+        // 2. Backfill from attested high-frequency 2-char lexicon pairs
+        if (combos.size < maxCombos) {
+            for (pair in attestedTwoSyllablePairs) {
+                if (combos.size >= maxCombos) break
+                val parts = pair.trim().lowercase().split(' ')
+                if (parts.size == 2 && parts[0] in valid0Set && parts[1] in valid1Set) {
+                    combos.add("${parts[0]} ${parts[1]}")
+                }
+            }
+        }
+
+        // 3. Backfill from frequency-ranked valid (slot0 x slot1) Cartesian combinations
+        if (combos.size < maxCombos) {
+            val fallbackPairs = ArrayList<Pair<String, Int>>(valid0.size * valid1.size)
+            for (p0 in valid0) {
+                val r0 = HIGH_FREQ_RANK[p0] ?: 999
+                for (p1 in valid1) {
+                    val r1 = HIGH_FREQ_RANK[p1] ?: 999
+                    fallbackPairs.add("$p0 $p1" to (r0 + r1))
+                }
+            }
+            fallbackPairs.sortWith(compareBy<Pair<String, Int>> { it.second }.thenBy { it.first })
+            for ((pair, _) in fallbackPairs) {
+                if (combos.size >= maxCombos) break
+                combos.add(pair)
+            }
+        }
+
+        if (combos.size <= 1 && singleOptions.size <= 1) {
+            return singleOptions
+        }
+        return combos.toList() + singleOptions
     }
 
     /**

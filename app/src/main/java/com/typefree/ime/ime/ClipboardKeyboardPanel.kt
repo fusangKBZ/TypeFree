@@ -26,9 +26,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,6 +48,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -127,13 +129,13 @@ fun ClipboardKeyboardPanel(
 
     Column(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        // 1. Top 34.dp Header: Filter Tabs (or BigBang Header) + Actions + Close
+        // 1. Top 30.dp Header: Filter Tabs (or BigBang Header) + Actions + Close
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(34.dp),
+                .height(30.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -146,12 +148,12 @@ fun ClipboardKeyboardPanel(
                 ) {
                     Box(
                         modifier = Modifier
-                            .height(28.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .height(26.dp)
+                            .clip(RoundedCornerShape(13.dp))
                             .background(palette.keyCapBg)
-                            .border(1.dp, palette.keyBorder, RoundedCornerShape(14.dp))
+                            .border(1.dp, palette.keyBorder, RoundedCornerShape(13.dp))
                             .clickable { bigBangEntry = null }
-                            .padding(horizontal = 9.dp),
+                            .padding(horizontal = 8.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -171,7 +173,7 @@ fun ClipboardKeyboardPanel(
                     Text(
                         text = "大爆炸拆词 · 点选词块自由组合粘贴",
                         color = palette.keyTextPrimary,
-                        fontSize = 12.sp,
+                        fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -181,11 +183,11 @@ fun ClipboardKeyboardPanel(
                 // Segmented Filter Track (`全部` | `常用` | `提取`)
                 Row(
                     modifier = Modifier
-                        .height(32.dp)
-                        .clip(RoundedCornerShape(16.dp))
+                        .height(28.dp)
+                        .clip(RoundedCornerShape(14.dp))
                         .background(palette.capsuleTrackBg)
-                        .border(1.dp, palette.keyBorder, RoundedCornerShape(16.dp))
-                        .padding(3.dp),
+                        .border(1.dp, palette.keyBorder, RoundedCornerShape(14.dp))
+                        .padding(2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
@@ -331,7 +333,7 @@ fun ClipboardKeyboardPanel(
                 // Manage Snippets / Settings Icon Button
                 Box(
                     modifier = Modifier
-                        .size(28.dp)
+                        .size(26.dp)
                         .clip(CircleShape)
                         .background(palette.keyCapBg)
                         .border(1.dp, palette.keyBorder, CircleShape)
@@ -342,14 +344,14 @@ fun ClipboardKeyboardPanel(
                         imageVector = TypeFreeIcons.Tune,
                         contentDescription = "剪贴板与常用语设置",
                         tint = palette.keyTextMuted,
-                        modifier = Modifier.size(14.dp)
+                        modifier = Modifier.size(13.5.dp)
                     )
                 }
 
                 // Close Clipboard Panel Button
                 Box(
                     modifier = Modifier
-                        .size(28.dp)
+                        .size(26.dp)
                         .clip(CircleShape)
                         .background(palette.capsuleSelectedBg)
                         .border(1.dp, palette.keyBorder, CircleShape)
@@ -360,7 +362,7 @@ fun ClipboardKeyboardPanel(
                         imageVector = TypeFreeIcons.Close,
                         contentDescription = "返回键盘",
                         tint = palette.keyTextPrimary,
-                        modifier = Modifier.size(14.dp)
+                        modifier = Modifier.size(13.5.dp)
                     )
                 }
             }
@@ -428,12 +430,12 @@ fun ClipboardKeyboardPanel(
 
                 else -> {
                     val nowMs = remember(filteredItems) { System.currentTimeMillis() }
-                    LazyVerticalGrid(
-                        columns = GridCells.Fixed(2),
+                    LazyVerticalStaggeredGrid(
+                        columns = StaggeredGridCells.Fixed(2),
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(vertical = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                        contentPadding = PaddingValues(vertical = 1.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalItemSpacing = 5.dp
                     ) {
                         items(
                             items = filteredItems,
@@ -456,11 +458,11 @@ fun ClipboardKeyboardPanel(
             }
         }
 
-        // 3. Bottom Utility Bar (28.dp): Hide Keyboard | Back to Keyboard + Status | Space | Repeating Backspace
+        // 3. Bottom Utility Bar (26.dp): Hide Keyboard | Back to Keyboard + Status | Space | Repeating Backspace
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(28.dp),
+                .height(26.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -507,9 +509,9 @@ fun ClipboardKeyboardPanel(
                 }
 
                 Text(
-                    text = if (bigBangEntry != null) "点选词块组合 · 点「粘贴已选」上屏" else "点卡片粘贴 · 拆词 · 置顶",
+                    text = if (bigBangEntry != null) "点选词块组合 · 点「粘贴已选」上屏" else "点卡片粘贴 · 下方图标拆词/置顶",
                     color = palette.keyTextMuted,
-                    fontSize = 10.5.sp,
+                    fontSize = 10.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -788,7 +790,6 @@ private fun ClipboardItemCard(
     val smartChips = remember(entry.text, allExtractions) {
         allExtractions.filter { it.extractedValue != entry.text.trim() }
     }
-    val primarySmart = allExtractions.firstOrNull()
     val showSeparateSmartChip = smartChips.isNotEmpty()
     val displayTime = remember(entry.timestamp, nowMs) {
         ClipboardSmartExtractor.formatRelativeTime(entry.timestamp, nowMs)
@@ -816,65 +817,87 @@ private fun ClipboardItemCard(
         modifier = Modifier
             .fillMaxWidth()
             .scale(scale)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(10.dp))
             .background(cardBgColor)
-            .border(1.dp, cardBorderColor, RoundedCornerShape(12.dp))
+            .border(1.dp, cardBorderColor, RoundedCornerShape(10.dp))
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
                 onClick = onPasteFull
             )
-            .padding(horizontal = 9.dp, vertical = 7.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp)
+            .padding(horizontal = 7.dp, vertical = 5.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        // Card Meta & Action Row
+        // Content-first full-width body text (zero top blank / zero header row)
+        Text(
+            text = normalizedBody,
+            style = TextStyle(
+                color = palette.keyTextPrimary,
+                fontSize = 12.sp,
+                lineHeight = 15.5.sp,
+                fontWeight = FontWeight.Normal,
+                platformStyle = PlatformTextStyle(includeFontPadding = false)
+            ),
+            maxLines = if (showSeparateSmartChip) 3 else 4,
+            minLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        // Compact 18.dp Micro-Footer: Inline smart extraction chip (if sub-entity) OR subtle time + icon-only actions
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(18.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                if (isAlreadyInPinned) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(TypeFreeAmber.copy(alpha = 0.18f))
-                            .padding(horizontal = 4.dp, vertical = 1.dp)
-                    ) {
-                        Text(
-                            text = if (showPinAction) "已常用" else "常用",
-                            color = if (palette.isDark) Color(0xFFFCD34D) else Color(0xFFB45309),
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1
-                        )
-                    }
-                } else if (primarySmart != null && !showSeparateSmartChip) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(TypeFreeEmerald.copy(alpha = 0.15f))
-                            .padding(horizontal = 4.dp, vertical = 1.dp)
-                    ) {
-                        Text(
-                            text = primarySmart.kind.badgePrefix,
-                            color = if (palette.isDark) Color(0xFF6EE7B7) else Color(0xFF047857),
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
-                        )
+            if (showSeparateSmartChip) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    smartChips.forEach { smart ->
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(TypeFreeEmerald.copy(alpha = 0.13f))
+                                .border(0.75.dp, TypeFreeEmerald.copy(alpha = 0.42f), RoundedCornerShape(5.dp))
+                                .clickable { onPasteExtracted(smart.extractedValue) }
+                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = smart.chipLabel,
+                                style = TextStyle(
+                                    color = if (palette.isDark) Color(0xFF6EE7B7) else Color(0xFF047857),
+                                    fontSize = 9.5.sp,
+                                    lineHeight = 12.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.SemiBold,
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                                ),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
+            } else {
                 Text(
                     text = displayTime,
-                    color = palette.keyTextMuted,
-                    fontSize = 10.5.sp,
+                    style = TextStyle(
+                        color = palette.keyTextMuted.copy(alpha = 0.72f),
+                        fontSize = 9.5.sp,
+                        lineHeight = 12.sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false)
+                    ),
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
             }
 
@@ -882,35 +905,26 @@ private fun ClipboardItemCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                // BigBang Word Splitter Trigger
-                Row(
+                // Compact icon-only BigBang Word Splitter trigger
+                Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(palette.cardElevatedBg)
-                        .clickable(onClick = onOpenBigBang)
-                        .padding(horizontal = 5.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onOpenBigBang),
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = TypeFreeIcons.SplitWord,
                         contentDescription = "拆词",
-                        tint = palette.keyTextMuted,
-                        modifier = Modifier.size(11.dp)
-                    )
-                    Text(
-                        text = "拆词",
-                        color = palette.keyTextMuted,
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
+                        tint = palette.keyTextMuted.copy(alpha = 0.85f),
+                        modifier = Modifier.size(11.5.dp)
                     )
                 }
 
                 if (showPinAction) {
                     Box(
                         modifier = Modifier
-                            .size(22.dp)
+                            .size(18.dp)
                             .clip(CircleShape)
                             .background(
                                 if (isAlreadyInPinned) TypeFreeAmber.copy(alpha = 0.18f) else Color.Transparent
@@ -921,15 +935,15 @@ private fun ClipboardItemCard(
                         Icon(
                             imageVector = TypeFreeIcons.Pin,
                             contentDescription = if (isAlreadyInPinned) "取消常用" else "存入常用",
-                            tint = if (isAlreadyInPinned) TypeFreeAmber else palette.keyTextMuted,
-                            modifier = Modifier.size(12.5.dp)
+                            tint = if (isAlreadyInPinned) TypeFreeAmber else palette.keyTextMuted.copy(alpha = 0.85f),
+                            modifier = Modifier.size(11.5.dp)
                         )
                     }
                 }
 
                 Box(
                     modifier = Modifier
-                        .size(22.dp)
+                        .size(18.dp)
                         .clip(CircleShape)
                         .clickable(onClick = onDelete),
                     contentAlignment = Alignment.Center
@@ -937,55 +951,9 @@ private fun ClipboardItemCard(
                     Icon(
                         imageVector = TypeFreeIcons.Close,
                         contentDescription = "删除此条",
-                        tint = palette.keyTextMuted.copy(alpha = 0.8f),
-                        modifier = Modifier.size(12.dp)
+                        tint = palette.keyTextMuted.copy(alpha = 0.72f),
+                        modifier = Modifier.size(11.dp)
                     )
-                }
-            }
-        }
-
-        // Card Text Preview
-        Text(
-            text = normalizedBody,
-            color = palette.keyTextPrimary,
-            fontSize = 12.5.sp,
-            lineHeight = 16.5.sp,
-            fontWeight = FontWeight.Normal,
-            maxLines = if (showSeparateSmartChip) 2 else 3,
-            minLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        // Multi-Entity Smart Extraction Chips (Pickup Code / Tracking / OTP / URL / Phone / Address)
-        if (showSeparateSmartChip) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                smartChips.forEach { smart ->
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(TypeFreeEmerald.copy(alpha = 0.14f))
-                            .border(1.dp, TypeFreeEmerald.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
-                            .clickable { onPasteExtracted(smart.extractedValue) }
-                            .padding(horizontal = 7.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = smart.chipLabel,
-                            color = if (palette.isDark) Color(0xFF6EE7B7) else Color(0xFF047857),
-                            fontSize = 10.sp,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
                 }
             }
         }
