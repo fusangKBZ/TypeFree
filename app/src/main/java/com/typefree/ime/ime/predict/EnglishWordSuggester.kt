@@ -1,7 +1,9 @@
 package com.typefree.ime.ime.predict
 
 import com.typefree.core.ime.enhancer.EnglishWordTrie
+import com.typefree.ime.ime.engine.CompactEnglishLexicon
 import java.util.Locale
+import kotlin.math.ln
 
 data class EnglishSuggestionResult(
     val prefix: String,
@@ -39,22 +41,44 @@ class EnglishWordSuggester(
         if (!trimmed.all(::isAsciiLetter)) return emptyList()
 
         val lowerPrefix = trimmed.lowercase(Locale.ROOT)
-        val rawCandidates = LinkedHashSet<String>(limit * 2)
+        val fetchLimit = maxOf(limit * 8, 64)
+        val rawCandidates = LinkedHashSet<String>(fetchLimit)
 
         if (customTrie != null) {
-            rawCandidates.addAll(customTrie.suggestWords(lowerPrefix, limit = limit * 2))
+            rawCandidates.addAll(customTrie.suggestWords(lowerPrefix, limit = fetchLimit))
         } else {
-            rawCandidates.addAll(SHORT_HIGH_FREQ_TRIE.suggestWords(lowerPrefix, limit = limit * 2))
-            if (rawCandidates.size < limit * 2) {
-                rawCandidates.addAll(CORE_DEFAULT_TRIE.suggestWords(lowerPrefix, limit = limit * 2))
+            rawCandidates.addAll(ZIPF_HIGH_FREQ_TRIE.suggestWords(lowerPrefix, limit = fetchLimit))
+            if (rawCandidates.size < fetchLimit) {
+                rawCandidates.addAll(CORE_DEFAULT_TRIE.suggestWords(lowerPrefix, limit = fetchLimit))
+            }
+            if (rawCandidates.size < fetchLimit) {
+                rawCandidates.addAll(SHORT_HIGH_FREQ_TRIE.suggestWords(lowerPrefix, limit = fetchLimit))
             }
         }
 
         if (rawCandidates.isEmpty()) return emptyList()
 
-        return rawCandidates
+        val rankedOrder = if (customTrie != null) {
+            // Preserve custom-trie rank order when Zipf scores tie while still honoring frequency & prefix priority.
+            val insertionIndex = HashMap<String, Int>(rawCandidates.size * 2)
+            var idx = 0
+            for (word in rawCandidates) {
+                insertionIndex[word] = idx++
+            }
+            rawCandidates.sortedWith(
+                compareByDescending<String> { candidateScore(word = it, lowerPrefix = lowerPrefix) }
+                    .thenBy { insertionIndex[it] ?: Int.MAX_VALUE }
+            )
+        } else {
+            rawCandidates.sortedWith(
+                compareByDescending<String> { candidateScore(word = it, lowerPrefix = lowerPrefix) }
+                    .thenBy { it.length }
+                    .thenBy { it }
+            )
+        }
+
+        return rankedOrder
             .asSequence()
-            .sortedWith(compareBy<String>({ it == lowerPrefix }, { it.length }, { it }))
             .take(limit)
             .map { adaptCase(word = it, prefix = trimmed) }
             .toList()
@@ -67,6 +91,78 @@ class EnglishWordSuggester(
         private val CORE_DEFAULT_TRIE: EnglishWordTrie by lazy {
             EnglishWordTrie.defaultBuiltIn()
         }
+
+        private val ZIPF_RANK_SCORES: Map<String, Double> by lazy {
+            val scores = HashMap<String, Double>(4096)
+
+            // Tier 1: Corpus-ordered top Zipf everyday English words (~7.6 down to ~5.3)
+            var topRank = 1
+            for (raw in TOP_ZIPF_CORE_WORDS.split(',', ' ', '\t', '\r', '\n')) {
+                val word = raw.trim().lowercase(Locale.ROOT)
+                if (word.length >= 2 && word.all { c -> c in 'a'..'z' } && !scores.containsKey(word)) {
+                    // Zipf-law log decay: rank 1 -> 7.60, rank 10 -> 6.45, rank 100 -> 5.30, rank 300 -> 4.75
+                    val zipf = (7.60 - 0.50 * ln(topRank.toDouble())).coerceAtLeast(4.65)
+                    scores[word] = zipf
+                    topRank++
+                }
+            }
+
+            // Tier 2: CompactEnglishLexicon built-in high-frequency rank tiers (weight 810..720 -> 5.45..4.10)
+            for (entry in CompactEnglishLexicon.builtInHighFreqEntries()) {
+                val word = entry.lowerCode
+                if (word.length < 2 || !word.all { c -> c in 'a'..'z' }) continue
+                val tierScore = 4.10 + ((entry.weight - 720).coerceIn(0, 90) / 90.0) * 1.35
+                val prev = scores[word]
+                if (prev == null || tierScore > prev) {
+                    scores[word] = tierScore
+                }
+            }
+
+            // Tier 2.5: Curated modern tech / everyday words (Android, GitHub, ChatGPT, DeepSeek, etc.)
+            for (raw in CompactEnglishLexicon.CURATED_MIXED_ENGLISH_CODES) {
+                val word = raw.trim().lowercase(Locale.ROOT)
+                if (word.length < 2 || !word.all { c -> c in 'a'..'z' }) continue
+                val curatedScore = 4.95
+                val prev = scores[word]
+                if (prev == null || curatedScore > prev) {
+                    scores[word] = curatedScore
+                }
+            }
+
+            scores
+        }
+
+        private val ZIPF_HIGH_FREQ_TRIE: EnglishWordTrie by lazy {
+            val orderedWords = ZIPF_RANK_SCORES.entries
+                .sortedWith(compareByDescending<Map.Entry<String, Double>> { it.value }.thenBy { it.key })
+                .map { it.key }
+            EnglishWordTrie(orderedWords)
+        }
+
+        internal fun zipfScoreFor(word: String): Double {
+            val lower = word.lowercase(Locale.ROOT)
+            ZIPF_RANK_SCORES[lower]?.let { return it }
+            if (CORE_DEFAULT_TRIE.containsWord(lower)) return 3.60
+            return 3.00
+        }
+
+        private fun candidateScore(word: String, lowerPrefix: String): Double {
+            val zipf = zipfScoreFor(word)
+            val completionDelta = (word.length - lowerPrefix.length).coerceAtLeast(0)
+            // Prefix priority: strongly favor tight completions over overly long tail words, while
+            // gently preferring active completions ahead of an already-complete exact prefix when
+            // strong completions exist (e.g. "and" -> "Android" before "and", "git" -> "GitHub").
+            val prefixPriority = if (word == lowerPrefix) {
+                -0.25
+            } else {
+                0.20 - 0.045 * completionDelta.coerceAtMost(12)
+            }
+            return zipf + prefixPriority
+        }
+
+        private const val TOP_ZIPF_CORE_WORDS = """
+the,be,to,of,and,in,that,have,it,for,not,on,with,he,as,you,do,at,this,but,his,by,from,they,we,say,her,she,or,an,will,my,one,all,would,there,their,what,so,up,out,if,about,who,get,which,go,me,when,make,can,like,time,no,just,him,know,take,people,into,year,your,good,some,could,them,see,other,than,then,now,look,only,come,its,over,think,also,back,after,use,two,how,our,work,first,well,way,even,new,want,because,any,these,give,day,most,us,is,are,was,were,been,has,had,did,does,done,very,much,more,here,where,why,hello,help,thanks,thank,please,sorry,yes,ok,okay,great,best,better,sure,right,left,today,tomorrow,yesterday,morning,night,week,month,home,love,life,world,hand,part,place,case,company,system,program,question,government,number,point,group,problem,fact,need,feel,try,leave,call,keep,let,begin,seem,talk,turn,start,show,hear,play,run,move,live,believe,hold,bring,happen,write,provide,sit,stand,lose,pay,meet,include,continue,set,learn,change,lead,understand,watch,follow,stop,create,speak,read,allow,add,spend,grow,open,walk,win,offer,remember,consider,appear,buy,wait,serve,die,send,expect,build,stay,fall,cut,reach,kill,remain,suggest,raise,pass,sell,require,report,decide,pull,code,app,api,email,phone,message,update,check,test,file,data,search,share,download,install,android,github,google,apple,python,kotlin,java
+"""
 
         private val SHORT_HIGH_FREQ_TRIE: EnglishWordTrie by lazy {
             EnglishWordTrie(

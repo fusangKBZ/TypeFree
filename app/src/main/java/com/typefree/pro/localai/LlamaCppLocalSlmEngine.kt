@@ -7,6 +7,7 @@ import com.typefree.ime.localai.LocalSlmRuntimeResult
 import java.io.File
 import java.io.IOException
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
@@ -19,7 +20,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - Resolves base/merged GGUF (`model.gguf` or non-LoRA `.gguf`) + optional LoRA adapter (`*lora*.gguf`)
  * - Base model `mmap` + dynamic LoRA attachment
  * - Real-time cancellation forwarding from [AtomicBoolean] to native `llama_set_abort_callback`
- * - >= 30ms token batching and per-request / incognito KV & recurrent state wiping
+ * - Zero double-batching: emits decoded pieces directly so `LocalAiInferenceService.TokenBatcher`
+ *   performs a single Binder-boundary batch pass
+ * - Direct shared-prefix candidate batch scoring (`scoreCandidatesBatch`) bypassing ChatML/`<think>`
  */
 class LlamaCppLocalSlmEngine(
     private val contextSize: Int = DEFAULT_CONTEXT_SIZE,
@@ -49,6 +52,8 @@ class LlamaCppLocalSlmEngine(
     private val abortWatcher: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "typefree-slm-abort-watcher").apply { isDaemon = true }
     }
+
+    private val cancelledScoreIds = ConcurrentHashMap.newKeySet<Long>()
 
     override val isAvailable: Boolean = true
 
@@ -216,30 +221,14 @@ class LlamaCppLocalSlmEngine(
             TimeUnit.MILLISECONDS
         )
 
-        val batchBuffer = StringBuilder()
-        var bufferedTokens = 0
-        var lastFlushMs = System.currentTimeMillis()
-
-        fun flushBatch(force: Boolean) {
-            if (batchBuffer.isEmpty() && bufferedTokens == 0) return
-            val now = System.currentTimeMillis()
-            if (force || (now - lastFlushMs) >= TOKEN_BATCH_INTERVAL_MS) {
-                val chunk = batchBuffer.toString()
-                val count = bufferedTokens.coerceAtLeast(1)
-                batchBuffer.setLength(0)
-                bufferedTokens = 0
-                lastFlushMs = now
-                if (!cancelled.get()) {
-                    onTokenBatch(chunk, count)
-                }
-            }
-        }
-
         val safeMaxTokens = request.maxTokens.coerceIn(1, MAX_GENERATE_TOKENS)
         val safeTemp = request.temperature.coerceIn(0.0f, 2.0f)
 
         val stats = try {
             synchronized(engineLock) {
+                if (cancelled.get()) {
+                    return Result.failure(IOException("SLM generation cancelled before native start (rid=$requestId)"))
+                }
                 if (currentHandle != handle) {
                     return Result.failure(IOException("SLM model unloaded concurrently (rid=$requestId)"))
                 }
@@ -256,9 +245,7 @@ class LlamaCppLocalSlmEngine(
                             return@TokenCallback
                         }
                         if (piece.isNotEmpty()) {
-                            batchBuffer.append(piece)
-                            bufferedTokens += 1
-                            flushBatch(force = false)
+                            onTokenBatch(piece, 1)
                         }
                     }
                 )
@@ -280,8 +267,6 @@ class LlamaCppLocalSlmEngine(
             return Result.failure(IOException("SLM 推理失败: ${stats.errorMessage}"))
         }
 
-        flushBatch(force = true)
-
         return Result.success(
             LocalSlmRuntimeResult(
                 text = stats.text,
@@ -293,12 +278,63 @@ class LlamaCppLocalSlmEngine(
         )
     }
 
+    override fun scoreCandidatesBatch(
+        prefixContext: String,
+        candidates: Array<String>,
+        timeoutMs: Int,
+        requestId: Long
+    ): FloatArray {
+        if (candidates.isEmpty() || timeoutMs <= 0) return FloatArray(0)
+        if (currentHandle == 0L) return FloatArray(0)
+        if (requestId > 0L && cancelledScoreIds.remove(requestId)) return FloatArray(0)
+
+        val deadlineMs = System.currentTimeMillis() + timeoutMs.toLong()
+        return try {
+            synchronized(engineLock) {
+                val handle = currentHandle
+                if (handle == 0L) return FloatArray(0)
+                if (requestId > 0L && cancelledScoreIds.remove(requestId)) return FloatArray(0)
+                val remainingMs = (deadlineMs - System.currentTimeMillis()).toInt()
+                if (remainingMs <= 0) return FloatArray(0)
+                val scores = LlamaNativeBridge.nativeScoreCandidatesBatch(
+                    handle = handle,
+                    prefixContext = prefixContext,
+                    candidates = candidates,
+                    timeoutMs = remainingMs,
+                    requestId = requestId
+                )
+                if (scores.size == candidates.size) scores else FloatArray(0)
+            }
+        } catch (t: Throwable) {
+            LocalAiLog.w("LlamaCppLocalSlmEngine scoreCandidatesBatch failed (rid=$requestId)", t)
+            FloatArray(0)
+        } finally {
+            if (requestId > 0L) {
+                cancelledScoreIds.remove(requestId)
+            }
+        }
+    }
+
+    override fun cancelScoreRequest(requestId: Long) {
+        if (requestId > 0L) {
+            if (cancelledScoreIds.size >= MAX_TRACKED_CANCELLED_SCORE_IDS) {
+                cancelledScoreIds.clear()
+            }
+            cancelledScoreIds.add(requestId)
+        }
+        val handle = currentHandle
+        if (handle != 0L) {
+            runCatching { LlamaNativeBridge.nativeCancelScoreRequest(handle, requestId) }
+        }
+    }
+
     private fun unloadLocked() {
         val handle = currentHandle
         val prevId = currentModelId
         currentHandle = 0L
         currentModelId = null
         currentModelFiles = null
+        cancelledScoreIds.clear()
         if (handle != 0L) {
             runCatching { LlamaNativeBridge.nativeUnloadModel(handle) }
             LocalAiLog.i("LlamaCppLocalSlmEngine unloaded modelId=$prevId")
@@ -378,8 +414,8 @@ class LlamaCppLocalSlmEngine(
         const val CORE_0_8B_CONTEXT_SIZE: Int = 1024
         const val PROBE_MAX_TOKENS: Int = 4
         const val MAX_GENERATE_TOKENS: Int = 1024
-        const val TOKEN_BATCH_INTERVAL_MS: Long = 30L
         const val ABORT_POLL_INTERVAL_MS: Long = 5L
+        private const val MAX_TRACKED_CANCELLED_SCORE_IDS: Int = 128
 
         fun defaultThreadCount(): Int {
             val cores = Runtime.getRuntime().availableProcessors()

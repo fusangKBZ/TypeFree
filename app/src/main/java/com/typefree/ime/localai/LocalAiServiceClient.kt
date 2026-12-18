@@ -24,6 +24,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.io.OutputStream
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
@@ -94,6 +95,8 @@ class LocalAiServiceClient private constructor(
 
     private val deathListeners = CopyOnWriteArrayList<() -> Unit>()
     private val activeDeathAborters = CopyOnWriteArrayList<(String) -> Unit>()
+    private val activeScoreCompleters = ConcurrentHashMap<Long, CompletableDeferred<FloatArray>>()
+    private val preCancelledScoreIds = ConcurrentHashMap.newKeySet<Long>()
 
     private val deathRecipient = IBinder.DeathRecipient {
         handleBinderDied("Local AI process terminated (SIGKILL/lmkd)")
@@ -349,6 +352,103 @@ class LocalAiServiceClient private constructor(
         } finally {
             activeDeathAborters.remove(aborter)
         }
+    }
+
+    fun nextRequestId(): Long = requestIdGen.getAndIncrement()
+
+    /**
+     * Zero-batching candidate scoring RPC (ADR-006).
+     *
+     * Calls `:local_ai`'s [ILocalAiService.scoreCandidatesBatch] directly without TokenBatcher,
+     * honoring [timeoutMs], coroutine cancellation, explicit [cancelScoreRequest], and process death
+     * with clean empty-array fallback.
+     */
+    suspend fun scoreCandidatesBatch(
+        prefixContext: String,
+        candidates: Array<String>,
+        timeoutMs: Int = DEFAULT_SCORE_TIMEOUT_MS,
+        requestId: Long = requestIdGen.getAndIncrement()
+    ): FloatArray = withContext(Dispatchers.IO) {
+        if (candidates.isEmpty() || timeoutMs <= 0) {
+            return@withContext FloatArray(0)
+        }
+        if (requestId > 0L && preCancelledScoreIds.remove(requestId)) {
+            return@withContext FloatArray(0)
+        }
+
+        val deadlineNs = System.nanoTime() + timeoutMs.toLong() * 1_000_000L
+        val bindBudgetMs = minOf(DEFAULT_BIND_TIMEOUT_MS, timeoutMs.toLong())
+        val svc = ensureConnected(bindBudgetMs) ?: return@withContext FloatArray(0)
+        val remainingMs = ((deadlineNs - System.nanoTime()) / 1_000_000L).toInt()
+        if (remainingMs <= 0) {
+            return@withContext FloatArray(0)
+        }
+
+        val resultDeferred = CompletableDeferred<FloatArray>()
+        if (requestId > 0L) {
+            activeScoreCompleters[requestId] = resultDeferred
+            if (preCancelledScoreIds.remove(requestId)) {
+                activeScoreCompleters.remove(requestId, resultDeferred)
+                return@withContext FloatArray(0)
+            }
+        }
+
+        val aborter: (String) -> Unit = { _ ->
+            resultDeferred.complete(FloatArray(0))
+        }
+        activeDeathAborters.add(aborter)
+
+        val workerJob = scope.launch {
+            val callRes = runBinderCall {
+                svc.scoreCandidatesBatch(prefixContext, candidates, remainingMs, requestId)
+            }
+            val scores = callRes.getOrNull()
+            if (scores != null && scores.size == candidates.size) {
+                resultDeferred.complete(scores)
+            } else {
+                resultDeferred.complete(FloatArray(0))
+            }
+        }
+
+        try {
+            val awaitBudgetMs = ((deadlineNs - System.nanoTime()) / 1_000_000L).coerceAtLeast(1L)
+            val result = withTimeoutOrNull(awaitBudgetMs) {
+                resultDeferred.await()
+            }
+            if (result == null) {
+                cancelScoreRequest(requestId)
+                workerJob.cancel()
+                FloatArray(0)
+            } else {
+                result
+            }
+        } catch (ce: CancellationException) {
+            cancelScoreRequest(requestId)
+            workerJob.cancel()
+            throw ce
+        } finally {
+            activeDeathAborters.remove(aborter)
+            if (requestId > 0L) {
+                activeScoreCompleters.remove(requestId, resultDeferred)
+                preCancelledScoreIds.remove(requestId)
+            }
+        }
+    }
+
+    fun cancelScoreRequest(requestId: Long) {
+        if (requestId > 0L) {
+            val active = activeScoreCompleters.remove(requestId)
+            if (active != null) {
+                active.complete(FloatArray(0))
+            } else {
+                if (preCancelledScoreIds.size >= MAX_TRACKED_CANCELLED_SCORE_IDS) {
+                    preCancelledScoreIds.clear()
+                }
+                preCancelledScoreIds.add(requestId)
+            }
+        }
+        val svc = serviceRef ?: injectedServiceProvider?.invoke() ?: return
+        runBinderCall { svc.cancelScoreRequest(requestId) }
     }
 
     fun cancel(requestId: Long) {
@@ -754,7 +854,9 @@ class LocalAiServiceClient private constructor(
 
     companion object {
         const val DEFAULT_BIND_TIMEOUT_MS: Long = 3_000L
+        const val DEFAULT_SCORE_TIMEOUT_MS: Int = 120
         private const val MAX_BUFFERED_PCM_FRAMES: Int = 256
+        private const val MAX_TRACKED_CANCELLED_SCORE_IDS: Int = 128
 
         internal fun openAndroidPipe(): PipeHandle {
             val pair = ParcelFileDescriptor.createPipe()

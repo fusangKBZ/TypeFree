@@ -1,18 +1,24 @@
 package com.typefree.ime.localai
 
 import android.app.Service
+import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.os.Debug
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.os.Process
+import com.typefree.core.offline.OfflineModelCatalog
 import java.io.Closeable
 import java.io.InputStream
+import java.util.concurrent.CancellationException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
@@ -32,7 +38,9 @@ class LocalAiRuntimeController(
     private val asrEngine: LocalAsrEngine = LocalInferenceEngineRegistry.createAsrEngine(),
     private val slmEngine: LocalSlmEngine = LocalInferenceEngineRegistry.createSlmEngine(),
     private val pssReader: () -> MemoryPssSnapshot = ::readProcessPssSnapshot,
-    private val clockMs: () -> Long = System::currentTimeMillis
+    private val clockMs: () -> Long = System::currentTimeMillis,
+    private val idleUnloadTimeoutMs: Long = IDLE_UNLOAD_TIMEOUT_MS,
+    idleScheduler: ScheduledExecutorService? = null
 ) {
     private data class ActiveTask(
         val requestId: Long,
@@ -51,21 +59,43 @@ class LocalAiRuntimeController(
         }
     }
 
+    private data class ScoreTask(
+        val requestId: Long,
+        val generation: Long,
+        val cancelled: AtomicBoolean = AtomicBoolean(false),
+        @Volatile var future: Future<FloatArray>? = null
+    )
+
     private val asrExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "typefree-localai-asr").apply { isDaemon = true }
     }
     private val slmExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "typefree-localai-slm").apply { isDaemon = true }
     }
+    private val ownsIdleScheduler: Boolean = (idleScheduler == null)
+    private val idleTimerExecutor: ScheduledExecutorService = idleScheduler
+        ?: Executors.newSingleThreadScheduledExecutor { runnable ->
+            Thread(runnable, "typefree-localai-idle").apply { isDaemon = true }
+        }
 
     private val slotLock = Any()
+    private val idleLock = Any()
+    private val isShutdown = AtomicBoolean(false)
     private val tasksById = ConcurrentHashMap<Long, ActiveTask>()
+    private val activeScoreTasks = ConcurrentHashMap<Long, ScoreTask>()
+    private val cancelledScoreIds = ConcurrentHashMap.newKeySet<Long>()
+    private val internalScoreIdGen = AtomicLong(-1L)
 
     @Volatile
     private var activeAsrTask: ActiveTask? = null
 
     @Volatile
     private var activeSlmTask: ActiveTask? = null
+
+    private var lastAsrActivityMs: Long = 0L
+    private var lastSlmActivityMs: Long = 0L
+    private var asrIdleFuture: ScheduledFuture<*>? = null
+    private var slmIdleFuture: ScheduledFuture<*>? = null
 
     private val generationCounter = AtomicLong(1L)
 
@@ -111,6 +141,7 @@ class LocalAiRuntimeController(
             activeAsrTask = task
             tasksById[sid] = task
         }
+        recordSlotActivity(SLOT_ASR)
 
         task.future = asrExecutor.submit {
             try {
@@ -198,6 +229,7 @@ class LocalAiRuntimeController(
             activeAsrTask = task
             tasksById[rid] = task
         }
+        recordSlotActivity(SLOT_ASR)
 
         task.future = asrExecutor.submit {
             try {
@@ -298,6 +330,10 @@ class LocalAiRuntimeController(
             activeSlmTask = task
             tasksById[rid] = task
         }
+        if (task.priority > PRIORITY_COMPLETION) {
+            cancelAllActiveScores()
+        }
+        recordSlotActivity(SLOT_SLM)
 
         task.future = slmExecutor.submit {
             try {
@@ -385,6 +421,124 @@ class LocalAiRuntimeController(
         }
     }
 
+    /**
+     * Zero-batching synchronous candidate scoring path (ADR-006):
+     * bypasses [TokenBatcher], ChatML, and `<think>` templates, scoring candidate suffixes
+     * directly against raw [prefixContext] and returning length-normalized conditional mean
+     * log-probabilities matching [candidates] order (or empty array on timeout/cancel/unavailable).
+     */
+    fun scoreCandidatesBatch(
+        prefixContext: String,
+        candidates: Array<String>,
+        timeoutMs: Int,
+        requestId: Long
+    ): FloatArray {
+        if (!slmEngine.isAvailable || candidates.isEmpty() || timeoutMs <= 0) {
+            return FloatArray(0)
+        }
+        if (slmEngine.loadedModelId.isNullOrBlank()) {
+            return FloatArray(0)
+        }
+        if (requestId > 0L && cancelledScoreIds.remove(requestId)) {
+            return FloatArray(0)
+        }
+        val activeGen = activeSlmTask
+        if (activeGen != null && !activeGen.cancelled.get() && activeGen.priority > PRIORITY_COMPLETION) {
+            return FloatArray(0)
+        }
+
+        recordSlotActivity(SLOT_SLM)
+
+        val mapKey = if (requestId > 0L) requestId else internalScoreIdGen.getAndDecrement()
+        val gen = generationCounter.get()
+        val scoreTask = ScoreTask(requestId = requestId, generation = gen)
+        activeScoreTasks[mapKey] = scoreTask
+
+        if (requestId > 0L && cancelledScoreIds.remove(requestId)) {
+            scoreTask.cancelled.set(true)
+            activeScoreTasks.remove(mapKey, scoreTask)
+            return FloatArray(0)
+        }
+
+        val deadlineNs = System.nanoTime() + timeoutMs.toLong() * 1_000_000L
+        val future = slmExecutor.submit<FloatArray> {
+            try {
+                if (scoreTask.cancelled.get() || generationCounter.get() != scoreTask.generation) {
+                    return@submit FloatArray(0)
+                }
+                val remainingMs = ((deadlineNs - System.nanoTime()) / 1_000_000L).toInt()
+                if (remainingMs <= 0) {
+                    return@submit FloatArray(0)
+                }
+                val scores = slmEngine.scoreCandidatesBatch(
+                    prefixContext = prefixContext,
+                    candidates = candidates,
+                    timeoutMs = remainingMs,
+                    requestId = requestId
+                )
+                if (scoreTask.cancelled.get() || generationCounter.get() != scoreTask.generation) {
+                    FloatArray(0)
+                } else if (scores.size == candidates.size) {
+                    scores
+                } else {
+                    FloatArray(0)
+                }
+            } catch (t: Throwable) {
+                LocalAiLog.w("LocalAiRuntimeController scoreCandidatesBatch failed (rid=$requestId)", t)
+                FloatArray(0)
+            } finally {
+                if (!slmEngine.loadedModelId.isNullOrBlank()) {
+                    recordSlotActivity(SLOT_SLM)
+                }
+            }
+        }
+        scoreTask.future = future
+
+        return try {
+            val waitMs = ((deadlineNs - System.nanoTime()) / 1_000_000L).coerceAtLeast(1L)
+            future.get(waitMs, TimeUnit.MILLISECONDS)
+        } catch (_: TimeoutException) {
+            scoreTask.cancelled.set(true)
+            runCatching { slmEngine.cancelScoreRequest(requestId) }
+            future.cancel(false)
+            FloatArray(0)
+        } catch (_: CancellationException) {
+            scoreTask.cancelled.set(true)
+            runCatching { slmEngine.cancelScoreRequest(requestId) }
+            FloatArray(0)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            scoreTask.cancelled.set(true)
+            runCatching { slmEngine.cancelScoreRequest(requestId) }
+            future.cancel(false)
+            FloatArray(0)
+        } catch (t: Throwable) {
+            LocalAiLog.w("LocalAiRuntimeController scoreCandidatesBatch await failed (rid=$requestId)", t)
+            FloatArray(0)
+        } finally {
+            activeScoreTasks.remove(mapKey, scoreTask)
+            if (requestId > 0L) {
+                cancelledScoreIds.remove(requestId)
+            }
+        }
+    }
+
+    fun cancelScoreRequest(requestId: Long) {
+        if (requestId > 0L) {
+            if (cancelledScoreIds.size >= MAX_TRACKED_CANCELLED_SCORE_IDS) {
+                cancelledScoreIds.clear()
+            }
+            cancelledScoreIds.add(requestId)
+            activeScoreTasks[requestId]?.let { task ->
+                task.cancelled.set(true)
+                task.future?.cancel(false)
+            }
+        } else {
+            cancelAllActiveScores()
+        }
+        runCatching { slmEngine.cancelScoreRequest(requestId) }
+    }
+
     fun cancel(rid: Long) {
         val task = tasksById[rid] ?: return
         task.cancelNow(asPreempted = false)
@@ -392,17 +546,27 @@ class LocalAiRuntimeController(
 
     fun prewarmSlot(slot: Int, modelId: String, modelDirPath: String) {
         when (slot) {
-            SLOT_ASR -> asrExecutor.submit {
-                if (asrEngine.loadedModelId != modelId) {
-                    asrEngine.loadModel(modelId, modelDirPath)
+            SLOT_ASR -> {
+                recordSlotActivity(SLOT_ASR)
+                asrExecutor.submit {
+                    if (asrEngine.loadedModelId != modelId) {
+                        asrEngine.loadModel(modelId, modelDirPath)
+                    }
+                    if (!asrEngine.loadedModelId.isNullOrBlank()) {
+                        recordSlotActivity(SLOT_ASR)
+                    }
                 }
             }
 
             SLOT_SLM -> {
                 if (!slmEngine.isAvailable) return
+                recordSlotActivity(SLOT_SLM)
                 slmExecutor.submit {
                     if (slmEngine.loadedModelId != modelId) {
                         slmEngine.loadModel(modelId, modelDirPath)
+                    }
+                    if (!slmEngine.loadedModelId.isNullOrBlank()) {
+                        recordSlotActivity(SLOT_SLM)
                     }
                 }
             }
@@ -411,6 +575,7 @@ class LocalAiRuntimeController(
 
     fun unloadSlot(slot: Int) {
         generationCounter.incrementAndGet()
+        cancelIdleTimer(slot)
         synchronized(slotLock) {
             when (slot) {
                 SLOT_ASR -> {
@@ -424,6 +589,9 @@ class LocalAiRuntimeController(
                 }
             }
         }
+        if (slot == SLOT_SLM) {
+            cancelAllActiveScores()
+        }
         when (slot) {
             SLOT_ASR -> asrExecutor.submit { runCatching { asrEngine.unload() } }
             SLOT_SLM -> slmExecutor.submit { runCatching { slmEngine.unload() } }
@@ -432,14 +600,30 @@ class LocalAiRuntimeController(
 
     fun unloadAll() {
         generationCounter.incrementAndGet()
+        cancelIdleTimer(SLOT_ASR)
+        cancelIdleTimer(SLOT_SLM)
         synchronized(slotLock) {
             activeAsrTask?.cancelNow(asPreempted = false)
             activeAsrTask = null
             activeSlmTask?.cancelNow(asPreempted = false)
             activeSlmTask = null
         }
+        cancelAllActiveScores()
         asrExecutor.submit { runCatching { asrEngine.unload() } }
         slmExecutor.submit { runCatching { slmEngine.unload() } }
+    }
+
+    /**
+     * Immediately unloads all loaded models when Android signals memory pressure at or above
+     * [ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW].
+     */
+    fun onTrimMemory(level: Int): Boolean {
+        if (level < TRIM_MEMORY_UNLOAD_THRESHOLD) {
+            return false
+        }
+        LocalAiLog.w("LocalAiRuntimeController onTrimMemory(level=$level) -> unloading all models")
+        unloadAll()
+        return true
     }
 
     /**
@@ -457,6 +641,9 @@ class LocalAiRuntimeController(
                     runCatching { asrEngine.unload() }
                     val res = asrEngine.probe(modelId, modelDirPath)
                     generationCounter.incrementAndGet()
+                    if (res.isSuccess) {
+                        recordSlotActivity(SLOT_ASR)
+                    }
                     res.fold(
                         onSuccess = { "" },
                         onFailure = { it.message ?: "ASR 模型探活失败" }
@@ -473,10 +660,14 @@ class LocalAiRuntimeController(
                     activeSlmTask?.cancelNow(asPreempted = false)
                     activeSlmTask = null
                 }
+                cancelAllActiveScores()
                 val future = slmExecutor.submit<String> {
                     runCatching { slmEngine.unload() }
                     val res = slmEngine.probe(modelId, modelDirPath)
                     generationCounter.incrementAndGet()
+                    if (res.isSuccess) {
+                        recordSlotActivity(SLOT_SLM)
+                    }
                     res.fold(
                         onSuccess = { "" },
                         onFailure = { it.message ?: "SLM 模型探活失败" }
@@ -502,16 +693,130 @@ class LocalAiRuntimeController(
             lastAsrLatencyMs = lastAsrLatencyMs,
             lastSlmTtftMs = lastSlmTtftMs,
             lastSlmTokensPerSec = lastSlmTokensPerSec,
-            activeRequestCount = tasksById.size,
+            activeRequestCount = tasksById.size + activeScoreTasks.size,
             slmEngineAvailable = slmEngine.isAvailable,
             pid = pss.pid
         )
     }
 
     fun shutdown() {
+        isShutdown.set(true)
         unloadAll()
+        if (ownsIdleScheduler) {
+            idleTimerExecutor.shutdownNow()
+        }
         asrExecutor.shutdownNow()
         slmExecutor.shutdownNow()
+    }
+
+    internal fun triggerIdleCheckForTesting(slot: Int) {
+        onIdleTimerFired(slot)
+    }
+
+    private fun cancelAllActiveScores() {
+        for ((_, task) in activeScoreTasks) {
+            task.cancelled.set(true)
+            runCatching { slmEngine.cancelScoreRequest(task.requestId) }
+            task.future?.cancel(false)
+        }
+    }
+
+    private fun isSlotBusy(slot: Int): Boolean = synchronized(slotLock) {
+        when (slot) {
+            SLOT_ASR -> activeAsrTask != null
+            SLOT_SLM -> activeSlmTask != null || activeScoreTasks.isNotEmpty()
+            else -> false
+        }
+    }
+
+    private fun recordSlotActivity(slot: Int) {
+        if (idleUnloadTimeoutMs <= 0L || isShutdown.get()) return
+        synchronized(idleLock) {
+            if (isShutdown.get()) return
+            val now = clockMs()
+            when (slot) {
+                SLOT_ASR -> {
+                    lastAsrActivityMs = now
+                    asrIdleFuture?.cancel(false)
+                    asrIdleFuture = scheduleIdleCheckLocked(SLOT_ASR, idleUnloadTimeoutMs)
+                }
+
+                SLOT_SLM -> {
+                    lastSlmActivityMs = now
+                    slmIdleFuture?.cancel(false)
+                    slmIdleFuture = scheduleIdleCheckLocked(SLOT_SLM, idleUnloadTimeoutMs)
+                }
+            }
+        }
+    }
+
+    private fun cancelIdleTimer(slot: Int) {
+        synchronized(idleLock) {
+            when (slot) {
+                SLOT_ASR -> {
+                    asrIdleFuture?.cancel(false)
+                    asrIdleFuture = null
+                }
+
+                SLOT_SLM -> {
+                    slmIdleFuture?.cancel(false)
+                    slmIdleFuture = null
+                }
+            }
+        }
+    }
+
+    private fun scheduleIdleCheckLocked(slot: Int, delayMs: Long): ScheduledFuture<*>? {
+        if (delayMs <= 0L || isShutdown.get() || idleTimerExecutor.isShutdown) return null
+        return runCatching {
+            idleTimerExecutor.schedule({ onIdleTimerFired(slot) }, delayMs, TimeUnit.MILLISECONDS)
+        }.getOrNull()
+    }
+
+    private fun onIdleTimerFired(slot: Int) {
+        if (isShutdown.get() || idleUnloadTimeoutMs <= 0L) return
+
+        val loadedModelId = when (slot) {
+            SLOT_ASR -> asrEngine.loadedModelId
+            SLOT_SLM -> slmEngine.loadedModelId
+            else -> null
+        }
+        if (loadedModelId.isNullOrBlank()) {
+            cancelIdleTimer(slot)
+            return
+        }
+
+        if (isSlotBusy(slot)) {
+            recordSlotActivity(slot)
+            return
+        }
+
+        val remainingMs = synchronized(idleLock) {
+            val lastMs = if (slot == SLOT_ASR) lastAsrActivityMs else lastSlmActivityMs
+            val elapsed = (clockMs() - lastMs).coerceAtLeast(0L)
+            val rem = idleUnloadTimeoutMs - elapsed
+            if (rem > 0L) {
+                when (slot) {
+                    SLOT_ASR -> {
+                        asrIdleFuture?.cancel(false)
+                        asrIdleFuture = scheduleIdleCheckLocked(SLOT_ASR, rem)
+                    }
+
+                    SLOT_SLM -> {
+                        slmIdleFuture?.cancel(false)
+                        slmIdleFuture = scheduleIdleCheckLocked(SLOT_SLM, rem)
+                    }
+                }
+            }
+            rem
+        }
+        if (remainingMs > 0L) return
+
+        LocalAiLog.i(
+            "LocalAiRuntimeController idle timeout (${idleUnloadTimeoutMs}ms) reached for slot=$slot " +
+                "(model=$loadedModelId); unloading"
+        )
+        unloadSlot(slot)
     }
 
     private fun awaitProbeFuture(future: Future<String>, timeoutMsg: String): String {
@@ -531,6 +836,14 @@ class LocalAiRuntimeController(
             } else if (task.slot == SLOT_SLM && activeSlmTask === task) {
                 activeSlmTask = null
             }
+        }
+        val stillLoaded = when (task.slot) {
+            SLOT_ASR -> !asrEngine.loadedModelId.isNullOrBlank()
+            SLOT_SLM -> !slmEngine.loadedModelId.isNullOrBlank()
+            else -> false
+        }
+        if (stillLoaded) {
+            recordSlotActivity(task.slot)
         }
     }
 
@@ -558,6 +871,10 @@ class LocalAiRuntimeController(
         const val TOKEN_BATCH_INTERVAL_MS: Long = 30L
         const val TOKEN_BATCH_MIN_TOKENS: Int = 4
         const val PROBE_TIMEOUT_SECONDS: Long = 15L
+        const val IDLE_UNLOAD_TIMEOUT_SEC: Long = OfflineModelCatalog.IDLE_UNLOAD_TIMEOUT_SEC.toLong()
+        const val IDLE_UNLOAD_TIMEOUT_MS: Long = IDLE_UNLOAD_TIMEOUT_SEC * 1_000L
+        const val TRIM_MEMORY_UNLOAD_THRESHOLD: Int = ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+        private const val MAX_TRACKED_CANCELLED_SCORE_IDS: Int = 128
 
         fun readProcessPssSnapshot(): MemoryPssSnapshot {
             return runCatching {
@@ -698,6 +1015,29 @@ class LocalAiInferenceService : Service() {
         override fun getRuntimeMetrics(): RuntimeMetrics {
             return controller.getRuntimeMetrics()
         }
+
+        override fun scoreCandidatesBatch(
+            prefixContext: String?,
+            candidates: Array<out String>?,
+            timeoutMs: Int,
+            requestId: Long
+        ): FloatArray {
+            if (candidates == null || candidates.isEmpty()) return FloatArray(0)
+            val sanitized = Array(candidates.size) { idx ->
+                val raw: Any? = candidates[idx]
+                (raw as? String).orEmpty()
+            }
+            return controller.scoreCandidatesBatch(
+                prefixContext = prefixContext.orEmpty(),
+                candidates = sanitized,
+                timeoutMs = timeoutMs,
+                requestId = requestId
+            )
+        }
+
+        override fun cancelScoreRequest(requestId: Long) {
+            controller.cancelScoreRequest(requestId)
+        }
     }
 
     override fun onCreate() {
@@ -707,6 +1047,20 @@ class LocalAiInferenceService : Service() {
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (::controller.isInitialized) {
+            controller.onTrimMemory(level)
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        if (::controller.isInitialized) {
+            controller.onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
+        }
+    }
 
     override fun onDestroy() {
         LocalAiLog.i("LocalAiInferenceService destroying")

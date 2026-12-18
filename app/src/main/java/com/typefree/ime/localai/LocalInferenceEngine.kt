@@ -77,6 +77,24 @@ interface LocalSlmEngine {
         cancelled: AtomicBoolean,
         onTokenBatch: (chunk: String, tokenCount: Int) -> Unit
     ): Result<LocalSlmRuntimeResult>
+
+    /**
+     * Scores candidate suffixes conditioned on raw [prefixContext] (bypassing ChatML/`<think>`
+     * templates and token batching). Returns length-normalized exact conditional mean
+     * log-probabilities matching [candidates] order, or an empty [FloatArray] when unavailable,
+     * cancelled, or timed out.
+     */
+    fun scoreCandidatesBatch(
+        prefixContext: String,
+        candidates: Array<String>,
+        timeoutMs: Int,
+        requestId: Long
+    ): FloatArray = FloatArray(0)
+
+    /**
+     * Signals immediate cancellation for an in-flight or queued [scoreCandidatesBatch] request.
+     */
+    fun cancelScoreRequest(requestId: Long) = Unit
 }
 
 /**
@@ -110,6 +128,15 @@ object NoOpLocalSlmEngine : LocalSlmEngine {
     ): Result<LocalSlmRuntimeResult> {
         return Result.failure(UnsupportedOperationException(UNAVAILABLE_MESSAGE))
     }
+
+    override fun scoreCandidatesBatch(
+        prefixContext: String,
+        candidates: Array<String>,
+        timeoutMs: Int,
+        requestId: Long
+    ): FloatArray = FloatArray(0)
+
+    override fun cancelScoreRequest(requestId: Long) = Unit
 }
 
 /**

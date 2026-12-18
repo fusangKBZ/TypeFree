@@ -252,6 +252,42 @@ class AppRepository(
             } else {
                 InputScheme.RIME_PINYIN
             }
+            val resolvedEngineCoreMode = if (raw.contains("\"engineCoreMode\"")) {
+                parsed.engineCoreMode ?: EngineCoreMode.CLASSIC_P65
+            } else {
+                EngineCoreMode.CLASSIC_P65
+            }
+            val resolvedV2SpatialCorrectionEnabled = if (raw.contains("\"v2SpatialCorrectionEnabled\"")) {
+                parsed.v2SpatialCorrectionEnabled
+            } else {
+                false
+            }
+            val resolvedV2FuzzyPinyinEnabled = if (raw.contains("\"v2FuzzyPinyinEnabled\"")) {
+                parsed.v2FuzzyPinyinEnabled
+            } else {
+                false
+            }
+            val resolvedV2FuzzyPinyinMask = if (raw.contains("\"v2FuzzyPinyinMask\"")) {
+                parsed.v2FuzzyPinyinMask
+            } else {
+                0
+            }
+            val resolvedV2L2ArbiterEnabled = if (raw.contains("\"v2L2ArbiterEnabled\"")) {
+                parsed.v2L2ArbiterEnabled
+            } else {
+                false
+            }
+            val resolvedV2ReplayCollectorEnabled = if (raw.contains("\"v2ReplayCollectorEnabled\"")) {
+                parsed.v2ReplayCollectorEnabled
+            } else {
+                true
+            }
+            val resolvedV2CloudCandidatesEnabled = if (raw.contains("\"v2CloudCandidatesEnabled\"")) {
+                parsed.v2CloudCandidatesEnabled
+            } else {
+                false
+            }
+            val resolvedV2CloudCandidateEndpoint = (parsed.v2CloudCandidateEndpoint ?: "").trim()
             val resolvedFixedCandidateOrder = if (raw.contains("\"fixedCandidateOrder\"")) {
                 parsed.fixedCandidateOrder
             } else {
@@ -495,6 +531,14 @@ class AppRepository(
                 keyboardLiftLevel = resolvedKeyboardLiftLevel,
                 liveWriteToEditor = resolvedLiveWriteToEditor,
                 inputScheme = resolvedInputScheme,
+                engineCoreMode = resolvedEngineCoreMode,
+                v2SpatialCorrectionEnabled = resolvedV2SpatialCorrectionEnabled,
+                v2FuzzyPinyinEnabled = resolvedV2FuzzyPinyinEnabled,
+                v2FuzzyPinyinMask = resolvedV2FuzzyPinyinMask,
+                v2L2ArbiterEnabled = resolvedV2L2ArbiterEnabled,
+                v2ReplayCollectorEnabled = resolvedV2ReplayCollectorEnabled,
+                v2CloudCandidatesEnabled = resolvedV2CloudCandidatesEnabled,
+                v2CloudCandidateEndpoint = resolvedV2CloudCandidateEndpoint,
                 fixedCandidateOrder = resolvedFixedCandidateOrder,
                 englishPrefixVetoEnabled = resolvedEnglishPrefixVetoEnabled,
                 codetableAutoEncodeEnabled = resolvedCodetableAutoEncodeEnabled,

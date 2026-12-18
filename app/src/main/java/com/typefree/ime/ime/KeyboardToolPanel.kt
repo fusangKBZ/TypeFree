@@ -25,9 +25,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -86,6 +91,8 @@ fun KeyboardToolPanel(
     onToggleLanguageMode: () -> Unit = {},
     isPhraseRecording: Boolean = false,
     onTogglePhraseRecording: () -> Unit = {},
+    pinnedCount: Int = 0,
+    onOpenPinnedSnippets: () -> Unit = onOpenClipboard,
     modifier: Modifier = Modifier
 ) {
     val metrics = LocalKeyboardMetrics.current
@@ -95,6 +102,38 @@ fun KeyboardToolPanel(
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val isCompactLandscape = metrics.isLandscape || (maxHeight > 0.dp && maxHeight < 175.dp)
+
+        if (uiState.activeInputScheme == InputScheme.RIME_DOUBLE_PINYIN_FLYPY_14) {
+            Flypy14ToolPanelContent(
+                uiState = uiState,
+                settings = settings,
+                activeStyle = activeStyle,
+                clipboardCount = clipboardCount,
+                pinnedCount = pinnedCount,
+                isCompactLandscape = isCompactLandscape,
+                onOpenClipboard = onOpenClipboard,
+                onOpenPinnedSnippets = onOpenPinnedSnippets,
+                onToggleHeightExpanded = onToggleHeightExpanded,
+                onSelectHeightLevel = onSelectHeightLevel,
+                onSelectHeightMode = onSelectHeightMode,
+                onSelectLiftLevel = onSelectLiftLevel,
+                onCycleInputScheme = onCycleInputScheme,
+                onOpenStylePicker = onOpenStylePicker,
+                onToggleAiCompletion = onToggleAiCompletion,
+                onToggleLiveWrite = onToggleLiveWrite,
+                onToggleWhisperMode = onToggleWhisperMode,
+                onOpenHelpMeWrite = onOpenHelpMeWrite,
+                onToggleManualIncognito = onToggleManualIncognito,
+                onToggleSingleCharMode = onToggleSingleCharMode,
+                onOpenDictionary = onOpenDictionary,
+                onOpenSettings = onOpenSettings,
+                showLanguageTogglePill = showLanguageTogglePill,
+                onToggleLanguageMode = onToggleLanguageMode,
+                isPhraseRecording = isPhraseRecording,
+                onTogglePhraseRecording = onTogglePhraseRecording
+            )
+            return@BoxWithConstraints
+        }
 
     Column(
         modifier = Modifier.fillMaxSize(),
@@ -624,6 +663,7 @@ private fun ToolPanelTile(
                     modifier = Modifier.size(18.dp)
                 )
                 Column(
+                    modifier = Modifier.weight(1f, fill = false),
                     verticalArrangement = Arrangement.spacedBy(1.dp)
                 ) {
                     Text(
@@ -690,6 +730,406 @@ private fun ToolPanelTile(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+        }
+    }
+}
+
+private data class Flypy14SecondaryToolItem(
+    val icon: ImageVector,
+    val title: String,
+    val subtitle: String,
+    val isToggleEnabled: Boolean = false,
+    val badgeDot: Boolean = false,
+    val onClick: () -> Unit
+)
+
+@Composable
+private fun Flypy14ToolPanelContent(
+    uiState: ImeUiState,
+    settings: AppSettings,
+    activeStyle: ToneStyle,
+    clipboardCount: Int,
+    pinnedCount: Int,
+    isCompactLandscape: Boolean,
+    onOpenClipboard: () -> Unit,
+    onOpenPinnedSnippets: () -> Unit,
+    onToggleHeightExpanded: () -> Unit,
+    onSelectHeightLevel: (Int) -> Unit,
+    onSelectHeightMode: (KeyboardHeightMode) -> Unit,
+    onSelectLiftLevel: (Int) -> Unit,
+    onCycleInputScheme: () -> Unit,
+    onOpenStylePicker: () -> Unit,
+    onToggleAiCompletion: () -> Unit,
+    onToggleLiveWrite: () -> Unit,
+    onToggleWhisperMode: () -> Unit,
+    onOpenHelpMeWrite: () -> Unit,
+    onToggleManualIncognito: () -> Unit,
+    onToggleSingleCharMode: () -> Unit,
+    onOpenDictionary: () -> Unit,
+    onOpenSettings: () -> Unit,
+    showLanguageTogglePill: Boolean,
+    onToggleLanguageMode: () -> Unit,
+    isPhraseRecording: Boolean,
+    onTogglePhraseRecording: () -> Unit
+) {
+    val palette = LocalTypeFreeKeyboardPalette.current
+    val metrics = LocalKeyboardMetrics.current
+    val appLang = LocalAppLanguage.current
+    val s = metrics.elementScale
+
+    var showMoreTools by remember { mutableStateOf(false) }
+
+    val isManualIncognito = settings.manualIncognitoMode
+    val isEffectiveIncognito = uiState.isIncognitoMode || isManualIncognito
+    val schemeSubtitle = if (appLang == AppLang.EN) {
+        AppStrings.inputSchemeLabel(uiState.activeInputScheme, appLang)
+    } else {
+        shortInputSchemeLabel(uiState.activeInputScheme)
+    }
+    val incognitoSubtitle = when {
+        isManualIncognito -> tr("已开启", "On", "已開啟")
+        uiState.isIncognitoMode -> tr("自动无痕", "Auto On", "自動無痕")
+        else -> tr("未开启", "Off", "未開啟")
+    }
+    val hasSecondaryActive = isPhraseRecording ||
+        settings.whisperModeEnabled ||
+        (uiState.codetableEnhancerActive && uiState.singleCharModeEnabled)
+
+    if (!showMoreTools) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(if (isCompactLandscape) 5.dp else (6f * s).dp)
+        ) {
+            AnimatedVisibility(
+                visible = uiState.isToolPanelHeightExpanded,
+                enter = fadeIn(tween(120)) + expandVertically(tween(140)),
+                exit = fadeOut(tween(100)) + shrinkVertically(tween(120))
+            ) {
+                ToolPanelHeightAdjustStrip(
+                    heightMode = uiState.activeHeightMode,
+                    activeLevel = uiState.activeHeightLevel,
+                    activeLiftLevel = uiState.activeLiftLevel,
+                    isCompactLandscape = isCompactLandscape,
+                    onSelectMode = onSelectHeightMode,
+                    onSelectLevel = onSelectHeightLevel,
+                    onSelectLiftLevel = onSelectLiftLevel
+                )
+            }
+
+            // Primary Row 1: 剪贴板(ALL) · 常用语(PINNED) · 输入方案
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(if (isCompactLandscape) 6.dp else 7.dp)
+            ) {
+                ToolPanelTile(
+                    icon = TypeFreeIcons.Clipboard,
+                    title = tr("剪贴板", "Clipboard", "剪貼簿"),
+                    subtitle = if (clipboardCount > 0) {
+                        tr("$clipboardCount 条", "$clipboardCount items", "$clipboardCount 筆")
+                    } else {
+                        tr("全部记录", "All clips", "全部紀錄")
+                    },
+                    badgeDot = uiState.freshClipboardBannerItem != null,
+                    onClick = onOpenClipboard,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                )
+
+                ToolPanelTile(
+                    icon = TypeFreeIcons.Pin,
+                    title = tr("常用语", "Snippets", "常用語"),
+                    subtitle = if (pinnedCount > 0) {
+                        tr("$pinnedCount 条常用", "$pinnedCount pinned", "$pinnedCount 筆常用")
+                    } else {
+                        tr("置顶短语", "Pinned", "置頂短語")
+                    },
+                    onClick = onOpenPinnedSnippets,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                )
+
+                ToolPanelTile(
+                    icon = TypeFreeIcons.KeyboardGrid,
+                    title = tr("输入方案", "Scheme", "輸入方案"),
+                    subtitle = schemeSubtitle,
+                    onClick = onCycleInputScheme,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                )
+            }
+
+            // Primary Row 2: 键盘高度 · 无痕模式 · 更多工具
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(if (isCompactLandscape) 6.dp else 7.dp)
+            ) {
+                ToolPanelTile(
+                    icon = TypeFreeIcons.Tune,
+                    title = tr("键盘高度", "Height", "鍵盤高度"),
+                    subtitle = "${tr("垫高", "Lift", "墊高")} · ${KeyboardMetrics.labelForLiftLevel(uiState.activeLiftLevel)}",
+                    isExpandedActive = uiState.isToolPanelHeightExpanded,
+                    onClick = onToggleHeightExpanded,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                )
+
+                ToolPanelTile(
+                    icon = TypeFreeIcons.IncognitoMask,
+                    title = tr("无痕模式", "Incognito", "無痕模式"),
+                    subtitle = incognitoSubtitle,
+                    isToggleEnabled = isEffectiveIncognito,
+                    onClick = onToggleManualIncognito,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                )
+
+                ToolPanelTile(
+                    icon = TypeFreeIcons.Sparkles,
+                    title = tr("更多工具", "More", "更多工具"),
+                    subtitle = tr("AI · 词库 · 设置", "AI · Dict · Prefs", "AI · 詞庫 · 設定"),
+                    badgeDot = hasSecondaryActive,
+                    onClick = { showMoreTools = true },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                )
+            }
+        }
+    } else {
+        val localRegistrySnapshot = rememberLocalModelRegistrySnapshot()
+        val secondaryItems = buildList {
+            add(
+                Flypy14SecondaryToolItem(
+                    icon = TypeFreeIcons.VoicePen,
+                    title = tr("帮写", "Help Write", "幫寫"),
+                    subtitle = tr("AI 辅助写作", "AI Draft", "AI 輔助寫作"),
+                    onClick = onOpenHelpMeWrite
+                )
+            )
+            add(
+                Flypy14SecondaryToolItem(
+                    icon = TypeFreeIcons.WhisperWave,
+                    title = tr("轻声模式", "Whisper", "輕聲模式"),
+                    subtitle = if (settings.whisperModeEnabled) tr("已开启", "On", "已開啟") else tr("未开启", "Off", "未開啟"),
+                    isToggleEnabled = settings.whisperModeEnabled,
+                    onClick = onToggleWhisperMode
+                )
+            )
+            add(
+                Flypy14SecondaryToolItem(
+                    icon = TypeFreeIcons.Sparkles,
+                    title = tr("文风", "Tone", "文風"),
+                    subtitle = AppStrings.toneStyleName(activeStyle, appLang),
+                    onClick = onOpenStylePicker
+                )
+            )
+            add(
+                Flypy14SecondaryToolItem(
+                    icon = TypeFreeIcons.VoicePen,
+                    title = tr("AI 补全", "AI Complete", "AI 補全"),
+                    subtitle = resolveCompletionBackendCompactLabel(settings, localRegistrySnapshot),
+                    isToggleEnabled = settings.aiCompletionEnabled,
+                    onClick = onToggleAiCompletion
+                )
+            )
+            add(
+                Flypy14SecondaryToolItem(
+                    icon = TypeFreeIcons.VoiceWaveform,
+                    title = tr("实时写入", "Live Write", "即時寫入"),
+                    subtitle = if (settings.liveWriteToEditor) tr("已开启", "On", "已開啟") else tr("已关闭", "Off", "已關閉"),
+                    isToggleEnabled = settings.liveWriteToEditor,
+                    onClick = onToggleLiveWrite
+                )
+            )
+            add(
+                Flypy14SecondaryToolItem(
+                    icon = TypeFreeIcons.Book,
+                    title = tr("词库", "Dictionary", "詞庫"),
+                    subtitle = tr("词典与方案", "Words & Rime", "詞典與方案"),
+                    onClick = onOpenDictionary
+                )
+            )
+            if (uiState.codetableEnhancerActive) {
+                add(
+                    Flypy14SecondaryToolItem(
+                        icon = TypeFreeIcons.KeyboardGrid,
+                        title = tr("单字", "1-Char", "單字"),
+                        subtitle = if (uiState.singleCharModeEnabled) tr("已开启", "On", "已開啟") else tr("已关闭", "Off", "已關閉"),
+                        isToggleEnabled = uiState.singleCharModeEnabled,
+                        onClick = onToggleSingleCharMode
+                    )
+                )
+                add(
+                    Flypy14SecondaryToolItem(
+                        icon = TypeFreeIcons.VoicePen,
+                        title = if (isPhraseRecording) tr("造词中", "Recording…", "造詞中") else tr("造词", "Add Phrase", "造詞"),
+                        subtitle = if (isPhraseRecording) tr("点此结束", "Tap to stop", "點此結束") else tr("手动造词", "Record phrase", "手動造詞"),
+                        isToggleEnabled = isPhraseRecording,
+                        badgeDot = isPhraseRecording,
+                        onClick = onTogglePhraseRecording
+                    )
+                )
+            }
+            if (showLanguageTogglePill) {
+                add(
+                    Flypy14SecondaryToolItem(
+                        icon = TypeFreeIcons.KeyboardGrid,
+                        title = tr("中/英", "CN/EN", "中/英"),
+                        subtitle = tr("切换语言", "Switch", "切換語言"),
+                        onClick = onToggleLanguageMode
+                    )
+                )
+            }
+        }
+
+        val columns = 3
+        val rows = secondaryItems.chunked(columns)
+        val rowSpacing = if (isCompactLandscape) 5.dp else 6.dp
+        val colSpacing = if (isCompactLandscape) 6.dp else 7.dp
+        val minRowHeight = if (isCompactLandscape) 40.dp else 48.dp
+        val scrollRowHeight = if (isCompactLandscape) 46.dp else 56.dp
+        val activeAccent = if (palette.isDark) Color(0xFF6EE7B7) else Color(0xFF047857)
+
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(if (isCompactLandscape) 4.dp else (5f * s).dp)
+        ) {
+            // Secondary View Header: back button + title + incognito status + top-right Settings action
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(if (isCompactLandscape) 26.dp else 30.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(palette.keyCapBg)
+                        .border(1.dp, palette.keyBorder, RoundedCornerShape(9.dp))
+                        .clickable { showMoreTools = false }
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = tr("← 返回", "← Back", "← 返回"),
+                        color = palette.keyTextPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+
+                Text(
+                    text = tr("更多工具", "More Tools", "更多工具"),
+                    color = palette.keyTextPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Spacer(modifier = Modifier.weight(1f))
+
+                if (isEffectiveIncognito) {
+                    Text(
+                        text = tr("无痕已开", "Incognito", "無痕已開"),
+                        color = activeAccent,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(palette.keyCapBg)
+                        .border(1.dp, palette.keyBorder, RoundedCornerShape(9.dp))
+                        .clickable(onClick = onOpenSettings)
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = TypeFreeIcons.Tune,
+                        contentDescription = null,
+                        tint = palette.keyTextPrimary,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = tr("设置", "Settings", "設定"),
+                        color = palette.keyTextPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            // Uniform 2x3 grid sharing remaining height via weight(1f); falls back to vertical scroll on extreme small heights or >2 rows
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                val requiredMinHeight = minRowHeight * rows.size + rowSpacing * (rows.size - 1).coerceAtLeast(0)
+                val needsScroll = rows.size > 2 || (maxHeight > 0.dp && maxHeight < requiredMinHeight)
+
+                Column(
+                    modifier = if (needsScroll) {
+                        Modifier
+                            .fillMaxSize()
+                            .verticalScroll(rememberScrollState())
+                    } else {
+                        Modifier.fillMaxSize()
+                    },
+                    verticalArrangement = Arrangement.spacedBy(rowSpacing)
+                ) {
+                    rows.forEach { rowItems ->
+                        Row(
+                            modifier = if (needsScroll) {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(scrollRowHeight)
+                            } else {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                            },
+                            horizontalArrangement = Arrangement.spacedBy(colSpacing)
+                        ) {
+                            rowItems.forEach { item ->
+                                ToolPanelTile(
+                                    icon = item.icon,
+                                    title = item.title,
+                                    subtitle = item.subtitle,
+                                    isToggleEnabled = item.isToggleEnabled,
+                                    badgeDot = item.badgeDot,
+                                    onClick = item.onClick,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                )
+                            }
+                            repeat(columns - rowItems.size) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
             }
         }
     }

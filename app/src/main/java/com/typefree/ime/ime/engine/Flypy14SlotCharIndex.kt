@@ -35,9 +35,11 @@ class Flypy14SlotCharIndex {
 
     private val slotPriorCache = ConcurrentHashMap<String, Pair<String, FloatArray>>()
 
+    private val expandedSlotPriorCache = ConcurrentHashMap<String, Pair<String, FloatArray>>()
+
     private val bridgeWordsCache = ConcurrentHashMap<String, String>()
 
-    private val pinyinPairsCache = ConcurrentHashMap<String, List<String>>()
+    private val pinyinPairsCache = ConcurrentHashMap<String, List<Pair<String, Int>>>()
 
     data class ResolvedBeamInputs(
         val slotCharLists: List<String>,
@@ -108,9 +110,10 @@ class Flypy14SlotCharIndex {
             for ((_, list) in grouped) {
                 list.sortByDescending { it.second }
             }
-            slotPriorCache.clear()
             charMaxWeight = maxWeights
             pinyinToChars = grouped
+            slotPriorCache.clear()
+            expandedSlotPriorCache.clear()
         }
     }
 
@@ -158,7 +161,7 @@ class Flypy14SlotCharIndex {
                 } else {
                     0
                 }
-                if (weight >= MIN_BRIDGE_WORD_WEIGHT) {
+                if (weight >= MIN_PINYIN_WORD_WEIGHT) {
                     val s0 = syllables[0].trim()
                     val s1 = syllables[1].trim()
                     if (s0.isNotEmpty() && s1.isNotEmpty()) {
@@ -176,18 +179,24 @@ class Flypy14SlotCharIndex {
                 }
                 maxByChar[ch] = best
             }
-            slotPriorCache.clear()
-            bridgeWordsCache.clear()
-            pinyinPairsCache.clear()
             baseAttestedCharPinyins = attested
             baseMaxCountByChar = maxByChar
             baseTwoCharByPinyinPair = twoCharByPair
+            slotPriorCache.clear()
+            expandedSlotPriorCache.clear()
+            bridgeWordsCache.clear()
+            pinyinPairsCache.clear()
         }
     }
 
     /**
      * Returns up to [maxChars] frequency-ranked candidate characters for a 2-key 14-key slot `(t1, t2)`.
      */
+    internal fun frequencyFor(char: Char, reading: String): Int {
+        val entries = pinyinToChars[reading] ?: return charMaxWeight[char] ?: 0
+        return entries.firstOrNull { it.first == char }?.second ?: 0
+    }
+
     fun charsForSlot(t1: Char, t2: Char, maxChars: Int = MAX_CHARS_PER_SLOT): String {
         return charsAndPriorsForSlot(t1, t2, maxChars).first
     }
@@ -205,10 +214,30 @@ class Flypy14SlotCharIndex {
         maxChars: Int = MAX_CHARS_PER_SLOT
     ): Pair<String, FloatArray> {
         val table = pinyinToChars
-        if (table.isEmpty()) return "" to EMPTY_PRIORS
+        if (table.isEmpty() || maxChars <= 0) return "" to EMPTY_PRIORS
         val key = "$t1$t2"
         if (maxChars == MAX_CHARS_PER_SLOT) {
             slotPriorCache[key]?.let { return it }
+            expandedSlotPriorCache[key]?.let { expanded ->
+                val sliced = if (expanded.first.length <= MAX_CHARS_PER_SLOT) {
+                    expanded
+                } else {
+                    expanded.first.substring(0, MAX_CHARS_PER_SLOT) to
+                        expanded.second.copyOf(MAX_CHARS_PER_SLOT)
+                }
+                slotPriorCache[key] = sliced
+                return sliced
+            }
+        } else if (maxChars == EXPANDED_MAX_CHARS_PER_SLOT) {
+            expandedSlotPriorCache[key]?.let { return it }
+            slotPriorCache[key]?.let { base ->
+                if (base.first.length < MAX_CHARS_PER_SLOT) {
+                    if (expandedSlotPriorCache.size < MAX_EXPANDED_SLOT_CACHE_SIZE) {
+                        expandedSlotPriorCache[key] = base
+                    }
+                    return base
+                }
+            }
         }
 
         val l1 = Flypy14KeyHelper.tokenToLetters(t1)
@@ -264,6 +293,13 @@ class Flypy14SlotCharIndex {
         val result = sb.toString() to priors
         if (maxChars == MAX_CHARS_PER_SLOT) {
             slotPriorCache[key] = result
+        } else if (maxChars == EXPANDED_MAX_CHARS_PER_SLOT) {
+            if (expandedSlotPriorCache.size < MAX_EXPANDED_SLOT_CACHE_SIZE) {
+                expandedSlotPriorCache[key] = result
+            }
+            if (result.first.length <= MAX_CHARS_PER_SLOT) {
+                slotPriorCache.putIfAbsent(key, result)
+            }
         }
         return result
     }
@@ -316,6 +352,7 @@ class Flypy14SlotCharIndex {
             for (py1 in py1List) {
                 val entries = twoCharMap["$py0 $py1"] ?: continue
                 for ((word, wt) in entries) {
+                    if (wt < MIN_BRIDGE_WORD_WEIGHT) continue
                     val prev = dedup[word]
                     if (prev == null || wt > prev) {
                         dedup[word] = wt
@@ -356,6 +393,20 @@ class Flypy14SlotCharIndex {
         t3: Char,
         maxPairs: Int = MAX_PINYIN_PAIRS_PER_SLOT_PAIR
     ): List<String> {
+        return topPinyinPairsWithWeightForSlotPair(t0, t1, t2, t3, maxPairs).map { it.first }
+    }
+
+    /**
+     * Returns top-[maxPairs] `(pinyinPair, maxWordWeight)` entries backed by `base.dict.yaml`
+     * for adjacent 14-key slots `(t0, t1) -> (t2, t3)`, ordered by max 2-char word frequency descending.
+     */
+    fun topPinyinPairsWithWeightForSlotPair(
+        t0: Char,
+        t1: Char,
+        t2: Char,
+        t3: Char,
+        maxPairs: Int = MAX_PINYIN_PAIRS_PER_SLOT_PAIR
+    ): List<Pair<String, Int>> {
         val twoCharMap = baseTwoCharByPinyinPair
         if (twoCharMap.isEmpty() || maxPairs <= 0) return emptyList()
         val key = "$t0$t1$t2$t3"
@@ -407,12 +458,69 @@ class Flypy14SlotCharIndex {
             bestByPair
                 .sortedWith(compareByDescending<Pair<String, Int>> { it.second }.thenBy { it.first })
                 .take(maxPairs)
-                .map { it.first }
         }
         if (maxPairs == MAX_PINYIN_PAIRS_PER_SLOT_PAIR) {
             pinyinPairsCache[key] = result
         }
         return result
+    }
+
+    /**
+     * Returns the maximum single-character frequency in `8105.dict.yaml` for each valid Mandarin
+     * Pinyin syllable matched by 14-key slot `(t0, t1)`.
+     */
+    fun topSingleSyllableWeightsForSlot(t0: Char, t1: Char): Map<String, Int> {
+        val table = pinyinToChars
+        if (table.isEmpty()) return emptyMap()
+        val l0 = Flypy14KeyHelper.tokenToLetters(t0)
+        val l1 = Flypy14KeyHelper.tokenToLetters(t1)
+        if (l0.isEmpty() || l1.isEmpty()) return emptyMap()
+        val out = HashMap<String, Int>(4)
+        for (a in l0) {
+            for (b in l1) {
+                val py = Flypy14KeyHelper.XIAOHE_CODE_TO_PINYIN["$a$b"] ?: continue
+                val topWeight = table[py]?.firstOrNull()?.second ?: continue
+                val prev = out[py]
+                if (prev == null || topWeight > prev) {
+                    out[py] = topWeight
+                }
+            }
+        }
+        return out
+    }
+
+    /**
+     * Returns up to [maxChars] frequency-ranked single Hanzi characters for an exact Mandarin
+     * Pinyin [syllable] (from `8105.dict.yaml`), used when a multi-syllable lock needs trailing
+     * single-character accessibility even if Rime's top page is saturated by phrases.
+     */
+    fun topSingleCharsForSyllable(syllable: String, maxChars: Int = 28): List<String> {
+        if (maxChars <= 0) return emptyList()
+        val clean = syllable.trim().lowercase()
+        if (clean.isEmpty()) return emptyList()
+        val entries = pinyinToChars[clean] ?: return emptyList()
+        val out = ArrayList<String>(minOf(maxChars, entries.size))
+        val seen = HashSet<Char>(minOf(maxChars, entries.size) * 2)
+        for ((ch, _) in entries) {
+            if (seen.add(ch)) {
+                out.add(ch.toString())
+                if (out.size >= maxChars) break
+            }
+        }
+        return out
+    }
+
+    /**
+     * Returns the `base.dict.yaml` weight of a 2-character [word] under [pinyinPair] (`"p0 p1"`),
+     * or `0` if unattested.
+     */
+    fun twoCharWordWeight(pinyinPair: String, word: String): Int {
+        if (word.length != 2) return 0
+        val entries = baseTwoCharByPinyinPair[pinyinPair.trim().lowercase()] ?: return 0
+        for ((w, wt) in entries) {
+            if (w == word) return wt
+        }
+        return 0
     }
 
     /**
@@ -438,10 +546,14 @@ class Flypy14SlotCharIndex {
      * - The char index is not yet loaded.
      * - [rawCode] contains an incomplete (odd-length) syllable segment or non-Flypy14 characters.
      * - Any 2-key slot maps to zero valid Xiaohe Mandarin syllables (e.g. English typing).
-     * - Total syllable count is outside `[MIN_BEAM_SYLLABLES, MAX_BEAM_SYLLABLES]` (`3..20`).
+     * - Total syllable count is outside the configured range (default 3..20).
      */
-    fun resolveBeamInputsForRawCode(rawCode: String): ResolvedBeamInputs? {
-        if (!isLoaded || rawCode.isEmpty()) return null
+    fun resolveBeamInputsForRawCode(
+        rawCode: String,
+        minSyllables: Int = MIN_BEAM_SYLLABLES,
+        maxCharsPerSlot: Int = MAX_CHARS_PER_SLOT
+    ): ResolvedBeamInputs? {
+        if (!isLoaded || rawCode.isEmpty() || maxCharsPerSlot <= 0) return null
         if (rawCode.startsWith(";") || rawCode.startsWith("/")) return null
         if (rawCode.endsWith("'")) return null
 
@@ -461,7 +573,7 @@ class Flypy14SlotCharIndex {
                 if (!Flypy14KeyHelper.isFlypy14InputChar(c1) || !Flypy14KeyHelper.isFlypy14InputChar(c2)) {
                     return null
                 }
-                val (chars, slotPrior) = charsAndPriorsForSlot(c1, c2)
+                val (chars, slotPrior) = charsAndPriorsForSlot(c1, c2, maxCharsPerSlot)
                 if (chars.isEmpty()) return null
                 slots.add(chars)
                 priors.add(slotPrior)
@@ -476,7 +588,7 @@ class Flypy14SlotCharIndex {
                 i += 2
             }
         }
-        if (slots.size < MIN_BEAM_SYLLABLES) return null
+        if (slots.size < minSyllables) return null
         return ResolvedBeamInputs(
             slotCharLists = slots,
             slotPriors = priors,
@@ -484,16 +596,37 @@ class Flypy14SlotCharIndex {
         )
     }
 
+    /** Recover an unambiguous display reading for a composed candidate, respecting exact swipes. */
+    internal fun readingForCandidate(rawCode: String, text: String): String? {
+        val code = rawCode.replace("'", "")
+        if (code.length != 2 * text.length) return null
+        val output = ArrayList<String>(text.length)
+        for (i in text.indices) {
+            val readings = Flypy14KeyHelper.validSyllablesForSlot(code.substring(2 * i, 2 * i + 2))
+            var matched: String? = null
+            for (py in readings) {
+                if (pinyinToChars[py]?.any { it.first == text[i] } != true) continue
+                if (matched != null) return null
+                matched = py
+            }
+            output.add(matched ?: return null)
+        }
+        return output.joinToString(" ")
+    }
+
     companion object {
         const val ASSET_8105_PATH: String = "rime/cn_dicts/8105.dict.yaml"
         const val ASSET_BASE_PATH: String = "rime/cn_dicts/base.dict.yaml"
         const val MAX_CHARS_PER_SLOT: Int = 80
+        const val EXPANDED_MAX_CHARS_PER_SLOT: Int = 100
+        const val MAX_EXPANDED_SLOT_CACHE_SIZE: Int = 512
         const val MIN_BEAM_SYLLABLES: Int = 3
         const val MAX_BEAM_SYLLABLES: Int = 20
         const val RARE_MAX_WEIGHT_THRESHOLD: Int = 10_000
         const val UNATTESTED_BASE_MAX_THRESHOLD: Int = 3
         const val UNATTESTED_WEIGHT_RATIO_THRESHOLD: Double = 0.10
         const val SOFT_PRIOR_FLOOR: Float = -2.5f
+        const val MIN_PINYIN_WORD_WEIGHT: Int = 15_000
         const val MIN_BRIDGE_WORD_WEIGHT: Int = 100_000
         const val MAX_BRIDGE_WORDS_PER_PAIR: Int = 12
         const val MAX_PINYIN_PAIRS_PER_SLOT_PAIR: Int = 8

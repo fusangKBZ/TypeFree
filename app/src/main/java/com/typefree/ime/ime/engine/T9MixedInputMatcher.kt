@@ -26,7 +26,8 @@ class T9MixedInputMatcher {
         val lowerCode: String,
         val signature: String,
         val weight: Int,
-        val isCnEnMixed: Boolean
+        val isCnEnMixed: Boolean,
+        val isCuratedHighFreq: Boolean = false
     )
 
     private class DigitTrieNode {
@@ -125,7 +126,8 @@ class T9MixedInputMatcher {
                                             lowerCode = rawCode,
                                             signature = sig,
                                             weight = if (containsCjk(word)) 835 else 660,
-                                            isCnEnMixed = containsCjk(word)
+                                            isCnEnMixed = containsCjk(word),
+                                            isCuratedHighFreq = containsCjk(word) || CompactEnglishLexicon.isCuratedMixedEnglish(word)
                                         )
                                     )
                                     loadedExternal++
@@ -183,35 +185,38 @@ class T9MixedInputMatcher {
         }
 
         val snap = snapshot
+        val effectiveMax = if (hasRimeChineseCandidates) minOf(maxResults, MAX_RESULTS_WITH_CHINESE) else maxResults
         val minWeightWhenChinesePresent = when (clean.length) {
-            2 -> 920
-            3 -> 740
-            else -> 0
+            2 -> 930
+            3 -> 850
+            else -> 820
         }
 
         val exactRaw = snap.entriesBySignature[clean].orEmpty()
             .filter { entry ->
                 entry.text !in existingTexts &&
-                    (!hasRimeChineseCandidates || effectiveWeight(entry) >= minWeightWhenChinesePresent)
+                    (!hasRimeChineseCandidates ||
+                        ((entry.isCuratedHighFreq || entry.isCnEnMixed) && effectiveWeight(entry) >= minWeightWhenChinesePresent))
             }
             .sortedWith(
-                compareByDescending<MixedEntry> { effectiveWeight(it) }
-                    .thenByDescending { it.isCnEnMixed }
+                compareByDescending<MixedEntry> { it.isCnEnMixed }
+                    .thenByDescending { effectiveWeight(it) }
                     .thenBy { it.text.length }
             )
 
-        val results = ArrayList<FlypyCandidate>(maxResults)
+        val results = ArrayList<FlypyCandidate>(effectiveMax)
         val seenText = HashSet<String>(existingTexts)
 
         for (hit in exactRaw) {
             if (seenText.add(hit.text)) {
                 results.add(FlypyCandidate(text = hit.text, codeHint = ""))
-                if (results.size >= maxResults) return results
+                if (results.size >= effectiveMax) return results
             }
         }
 
-        // Prefix completion for 4+ digits via compact 8-way Trie (e.g. `6338` -> `meeting`, `7765` -> `project`)
-        if (clean.length >= 4 && results.size < maxResults) {
+        // Prefix completion for 4+ digits via compact 8-way Trie (only when no Chinese candidates exist
+        // so general English prefix words never crowd out Chinese candidates).
+        if (!hasRimeChineseCandidates && clean.length >= 4 && results.size < effectiveMax) {
             val prefixNode = findTrieNode(snap.prefixTrieRoot, clean)
             if (prefixNode != null) {
                 val prefixCandidates = prefixNode.topEntries.orEmpty()
@@ -224,7 +229,7 @@ class T9MixedInputMatcher {
                 for (cand in prefixCandidates) {
                     if (seenText.add(cand.text)) {
                         results.add(FlypyCandidate(text = cand.text, codeHint = ""))
-                        if (results.size >= maxResults) return results
+                        if (results.size >= effectiveMax) return results
                     }
                 }
             }
@@ -244,7 +249,8 @@ class T9MixedInputMatcher {
             lowerCode = lowerCode,
             signature = toT9Signature(lowerCode),
             weight = weight,
-            isCnEnMixed = false
+            isCnEnMixed = false,
+            isCuratedHighFreq = false
         )
     }
 
@@ -254,6 +260,7 @@ class T9MixedInputMatcher {
         private const val MAX_TRIE_PREFIX_DEPTH = 10
         private const val MAX_TOP_PER_PREFIX_NODE = 10
         private const val MAX_LEARNED_BOOSTS = 256
+        private const val MAX_RESULTS_WITH_CHINESE = 2
 
         fun letterToT9Digit(ch: Char): Char {
             return when (ch.lowercaseChar()) {
@@ -354,12 +361,17 @@ class T9MixedInputMatcher {
                 lowerCode = lower,
                 signature = toT9Signature(lower),
                 weight = weight,
-                isCnEnMixed = containsCjk(text)
+                isCnEnMixed = containsCjk(text),
+                isCuratedHighFreq = true
             )
         }
 
         private val BUILTIN_ENTRIES: List<MixedEntry> = listOf(
             // 高频中英混输（全拼编码）
+            entry("卡拉OK", "kalaok", 980),
+            entry("OK了", "okle", 955),
+            entry("很OK", "henok", 950),
+            entry("不OK", "buok", 950),
             entry("B站", "bzhan", 980),
             entry("U盘", "upan", 970),
             entry("T恤", "txu", 960),
@@ -376,29 +388,30 @@ class T9MixedInputMatcher {
             entry("AD钙奶", "adgainai", 910),
             entry("AI助手", "aizhushou", 950),
             entry("AI工具", "aigongju", 940),
+            entry("AI模型", "aimoxing", 940),
             entry("IP地址", "ipdizhi", 930),
             entry("VIP会员", "viphuiyuan", 920),
             entry("WiFi密码", "wifimima", 940),
             entry("PDF文件", "pdfwenjian", 930),
             entry("PPT模板", "pptmoban", 930),
             // 高频 2 字母日常缩写
-            entry("AI", "ai", 960),
-            entry("OK", "ok", 960),
-            entry("UI", "ui", 930),
-            entry("PR", "pr", 925),
-            entry("HR", "hr", 925),
-            entry("PS", "ps", 925),
-            entry("IP", "ip", 925),
-            entry("IT", "it", 920),
-            entry("VR", "vr", 920),
-            entry("AR", "ar", 920),
-            entry("PC", "pc", 920),
-            entry("OS", "os", 920),
-            entry("PM", "pm", 920),
-            entry("QA", "qa", 920),
-            entry("ID", "id", 920),
-            entry("QQ", "qq", 930),
-            // 高频 3~4 字母缩写与科技词
+            entry("AI", "ai", 970),
+            entry("OK", "ok", 970),
+            entry("UI", "ui", 935),
+            entry("PR", "pr", 930),
+            entry("HR", "hr", 930),
+            entry("PS", "ps", 930),
+            entry("IP", "ip", 930),
+            entry("IT", "it", 930),
+            entry("VR", "vr", 930),
+            entry("AR", "ar", 930),
+            entry("PC", "pc", 930),
+            entry("OS", "os", 930),
+            entry("PM", "pm", 930),
+            entry("QA", "qa", 930),
+            entry("ID", "id", 930),
+            entry("QQ", "qq", 935),
+            // 高频 3~4 字母缩写与 AI/科技核心词
             entry("App", "app", 960),
             entry("API", "api", 960),
             entry("APK", "apk", 950),
@@ -409,19 +422,27 @@ class T9MixedInputMatcher {
             entry("iOS", "ios", 950),
             entry("Mac", "mac", 940),
             entry("iPad", "ipad", 940),
-            entry("SDK", "sdk", 940),
-            entry("LLM", "llm", 950),
-            entry("MCP", "mcp", 940),
-            entry("CLI", "cli", 930),
-            entry("IDE", "ide", 930),
+            entry("SDK", "sdk", 945),
+            entry("GPT", "gpt", 965),
+            entry("LLM", "llm", 960),
+            entry("VLM", "vlm", 940),
+            entry("MoE", "moe", 935),
+            entry("RAG", "rag", 945),
+            entry("MCP", "mcp", 955),
+            entry("xAI", "xai", 945),
+            entry("GLM", "glm", 945),
+            entry("CLI", "cli", 935),
+            entry("IDE", "ide", 935),
             entry("CPU", "cpu", 940),
-            entry("GPU", "gpu", 940),
+            entry("GPU", "gpu", 950),
+            entry("TPU", "tpu", 940),
+            entry("NPU", "npu", 935),
             entry("RAM", "ram", 920),
             entry("SSD", "ssd", 920),
             entry("USB", "usb", 930),
             entry("NFC", "nfc", 930),
             entry("GPS", "gps", 930),
-            entry("VPN", "vpn", 930),
+            entry("VPN", "vpn", 935),
             entry("URL", "url", 930),
             entry("HTTP", "http", 920),
             entry("HTTPS", "https", 920),
@@ -436,31 +457,59 @@ class T9MixedInputMatcher {
             entry("JNI", "jni", 920),
             entry("ANR", "anr", 920),
             entry("OOM", "oom", 920),
-            entry("KTV", "ktv", 930),
+            entry("KTV", "ktv", 940),
             entry("ATM", "atm", 920),
             entry("CBD", "cbd", 920),
-            entry("CEO", "ceo", 930),
-            entry("CTO", "cto", 920),
-            entry("KPI", "kpi", 930),
-            entry("OKR", "okr", 930),
-            entry("DIY", "diy", 920),
-            entry("BGM", "bgm", 930),
-            entry("FPS", "fps", 920),
-            entry("RPG", "rpg", 910),
-            entry("LOL", "lol", 920),
-            entry("MVP", "mvp", 920),
+            entry("CEO", "ceo", 935),
+            entry("CTO", "cto", 925),
+            entry("KPI", "kpi", 935),
+            entry("OKR", "okr", 935),
+            entry("DIY", "diy", 925),
+            entry("BGM", "bgm", 935),
             entry("Bug", "bug", 940),
             entry("Git", "git", 940),
-            entry("Pro", "pro", 920),
-            entry("Max", "max", 920),
-            entry("Demo", "demo", 930),
+            entry("CUDA", "cuda", 940),
+            entry("LoRA", "lora", 940),
+            entry("vLLM", "vllm", 945),
+            entry("Dify", "dify", 940),
+            entry("Coze", "coze", 940),
+            entry("Qwen", "qwen", 960),
+            entry("Kimi", "kimi", 960),
+            entry("Grok", "grok", 955),
+            entry("Sora", "sora", 950),
+            entry("Meta", "meta", 940),
             entry("Rime", "rime", 930),
-            // 品牌、AI 模型与开发工具（规范大小写）
-            entry("ChatGPT", "chatgpt", 970),
-            entry("DeepSeek", "deepseek", 970),
-            entry("Gemini", "gemini", 960),
-            entry("Claude", "claude", 960),
-            entry("OpenAI", "openai", 950),
+            // AI 大模型产品、企业与开发生态（规范大小写）
+            entry("ChatGPT", "chatgpt", 975),
+            entry("DeepSeek", "deepseek", 975),
+            entry("Gemini", "gemini", 970),
+            entry("Claude", "claude", 970),
+            entry("OpenAI", "openai", 965),
+            entry("Anthropic", "anthropic", 965),
+            entry("Doubao", "doubao", 950),
+            entry("MiniMax", "minimax", 950),
+            entry("Llama", "llama", 950),
+            entry("Mistral", "mistral", 945),
+            entry("Cursor", "cursor", 960),
+            entry("Copilot", "copilot", 955),
+            entry("Windsurf", "windsurf", 950),
+            entry("Antigravity", "antigravity", 955),
+            entry("Codex", "codex", 950),
+            entry("Devin", "devin", 940),
+            entry("Perplexity", "perplexity", 950),
+            entry("Midjourney", "midjourney", 950),
+            entry("Runway", "runway", 940),
+            entry("Manus", "manus", 950),
+            entry("OpenClaw", "openclaw", 945),
+            entry("HuggingFace", "huggingface", 950),
+            entry("NVIDIA", "nvidia", 960),
+            entry("Ollama", "ollama", 950),
+            entry("LMStudio", "lmstudio", 940),
+            entry("ComfyUI", "comfyui", 945),
+            entry("LangChain", "langchain", 945),
+            entry("Agent", "agent", 955),
+            entry("Token", "token", 945),
+            entry("Prompt", "prompt", 950),
             entry("TypeNeo", "typeneo", 960),
             entry("TypeFree", "typefree", 940),
             entry("iPhone", "iphone", 960),
@@ -474,7 +523,8 @@ class T9MixedInputMatcher {
             entry("Alipay", "alipay", 940),
             entry("GitHub", "github", 960),
             entry("Google", "google", 960),
-            entry("Apple", "apple", 940),
+            entry("Apple", "apple", 945),
+            entry("Microsoft", "microsoft", 945),
             entry("Python", "python", 950),
             entry("Kotlin", "kotlin", 950),
             entry("Java", "java", 940),
@@ -484,7 +534,6 @@ class T9MixedInputMatcher {
             entry("Gradle", "gradle", 930),
             entry("CMake", "cmake", 920),
             entry("VSCode", "vscode", 950),
-            entry("Cursor", "cursor", 940),
             entry("Notion", "notion", 940),
             entry("Figma", "figma", 940),
             entry("Excel", "excel", 940),
@@ -500,7 +549,6 @@ class T9MixedInputMatcher {
             entry("Slack", "slack", 920),
             entry("Steam", "steam", 930),
             entry("Switch", "switch", 930),
-            entry("Bluetooth", "bluetooth", 920),
             entry("TypeScript", "typescript", 940),
             entry("JavaScript", "javascript", 940)
         )

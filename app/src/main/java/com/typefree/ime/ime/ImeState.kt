@@ -154,6 +154,7 @@ data class ImeUiState(
     val t9Syllables: List<String> = emptyList(),
     val lockedSyllables: List<String> = emptyList(),
     val activeSyllable: String = "",
+    val hasNextSyllable: Boolean = false,
     val hasMoreCandidates: Boolean = false,
     val activeInputScheme: InputScheme = InputScheme.RIME_PINYIN,
     val codetableEnhancerActive: Boolean = false,
@@ -190,7 +191,10 @@ data class ImeUiState(
     val isAskAiLoading: Boolean = false,
     val askAiErrorMessage: String? = null,
     val askAiHistory: List<AskAiTurn> = emptyList(),
-    val askAiFollowUpArmed: Boolean = false
+    val askAiFollowUpArmed: Boolean = false,
+    val canUndoFlypy14Clear: Boolean = false,
+    val flypy14InputRevision: Long = 0L,
+    val flypy14BrowseBaseCode: String = ""
 ) {
     val hasActiveChatContext: Boolean
         get() = capturedChatContext.hasContext && !ignoreChatContextForThisTurn && !isIncognitoMode
@@ -908,3 +912,7 @@ object ImeLogic {
         )
     }
 }
+
+internal val ImeUiState.showCandidatePanel: Boolean
+    get() = isFlypyCandidateSheetExpanded && isFlypyComposing && tabMode == KeyboardTabMode.QWERTY &&
+        !isClipboardOpen && !isEmojiOpen && !isToolPanelOpen && !isArcTranslateActive

@@ -5,6 +5,10 @@ import android.util.Log
 import com.typefree.ime.bubble.TypeFreeBubbleController
 import com.typefree.ime.data.AppRepository
 import com.typefree.ime.ime.engine.CompactEnglishLexicon
+import com.typefree.ime.ime.engine.SelectionHistory
+import com.typefree.ime.ime.candidates.StrokeIndex
+import com.typefree.ime.ime.engine.Flypy14Decoder
+import com.typefree.ime.ime.engine.Flypy14Words
 import com.typefree.ime.ime.engine.Flypy14SlotCharIndex
 import com.typefree.ime.ime.engine.RimeDataManager
 import com.typefree.ime.ime.engine.RimeDeploymentState
@@ -17,6 +21,7 @@ import com.typefree.ime.localai.LocalModelRegistry
 import com.typefree.ime.localai.ProcessUtil
 import com.typefree.ime.network.AiPipelineEngine
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -47,6 +52,22 @@ class TypeFreeApp : Application() {
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val rimeDeploying = AtomicBoolean(false)
+    private val hotwordsRefreshStarted = AtomicBoolean(false)
+
+    fun scheduleLiveHotwordsRefreshIfStale() {
+        if (!hotwordsRefreshStarted.compareAndSet(false, true)) return
+        appScope.launch {
+            runCatching {
+                rimeDataManager.refreshLiveHotwordsIfStale()
+            }.onSuccess { syncRes ->
+                if (syncRes != null) {
+                    Log.i("TypeFreeRime", "Background daily hotwords check completed: $syncRes")
+                }
+            }.onFailure { err ->
+                Log.w("TypeFreeRime", "Background daily hotwords check skipped: ${err.message}")
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -86,7 +107,22 @@ class TypeFreeApp : Application() {
                 )
             }
         }
+        rimeInputEngine.neuralAvailable = { NeuralRerankerBridge.isLoaded() }
+        rimeInputEngine.neuralModelVersion = { NeuralRerankerBridge.modelGeneration }
+        val loadFlypy14 = appScope.launch(start = CoroutineStart.LAZY) {
+            runCatching {
+                val words = assets.open("predict/flypy14_words.tsv").bufferedReader()
+                    .useLines { Flypy14Words.load(it) }
+                rimeInputEngine.flypy14Decoder = assets.open("predict/flypy14_lm.tsv")
+                    .bufferedReader().useLines { Flypy14Decoder.load(it, words) }
+            }.onFailure { Log.w("TypeFreeRime", "Flypy14 model unavailable", it) }
+        }
+        rimeInputEngine.requestFlypy14Decoder = { loadFlypy14.start() }
         appScope.launch {
+            runCatching {
+                rimeDataManager.refreshPersonalLexiconAsync()
+            }
+            runCatching { assets.open("predict/strokes.tsv").bufferedReader().useLines(StrokeIndex::load) }
             val sharedEnglish = runCatching {
                 CompactEnglishLexicon.loadFromContextAssets(this@TypeFreeApp)
             }.getOrNull()
@@ -117,6 +153,9 @@ class TypeFreeApp : Application() {
         if (!rimeDeploying.compareAndSet(false, true)) return
         appScope.launch {
             try {
+                if (rimeInputEngine.selectionHistory == null) {
+                    rimeInputEngine.selectionHistory = SelectionHistory.open(noBackupFilesDir, appScope)
+                }
                 val initialScheme = repository.settings.value.inputScheme
                 val state = rimeDataManager.deployDefaultSync(initialScheme)
                 val latestScheme = repository.settings.value.inputScheme
@@ -127,17 +166,7 @@ class TypeFreeApp : Application() {
                         "TypeFreeRime",
                         "librime(${rimeDataManager.rimeBridge.getVersion()}) deployed in background: words=${state.wordCount}, schema=${state.activeSchemaId}, full=${state.hasFullRimeIce}, durationMs=${state.deployDurationMs}"
                     )
-                    appScope.launch {
-                        runCatching {
-                            rimeDataManager.refreshLiveHotwordsIfStale()
-                        }.onSuccess { syncRes ->
-                            if (syncRes != null) {
-                                Log.i("TypeFreeRime", "Background daily hotwords check completed: $syncRes")
-                            }
-                        }.onFailure { err ->
-                            Log.w("TypeFreeRime", "Background daily hotwords check skipped: ${err.message}")
-                        }
-                    }
+                    scheduleLiveHotwordsRefreshIfStale()
                 }
             } catch (e: Exception) {
                 Log.e("TypeFreeRime", "Failed to deploy Rime in background", e)

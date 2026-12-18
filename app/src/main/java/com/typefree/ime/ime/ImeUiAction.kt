@@ -34,6 +34,9 @@ sealed interface ImeUiAction {
     data object MicPressUp : ImeUiAction
     data object FinishHandsFree : ImeUiAction
     data object CancelVoiceRecording : ImeUiAction
+    data object Flypy14VoiceDown : ImeUiAction
+    data object Flypy14VoiceUp : ImeUiAction
+    data object Flypy14VoiceCancel : ImeUiAction
     data object RetryLastAudio : ImeUiAction
     data object DismissError : ImeUiAction
     data class EnterArcTranslate(val startedFromHandsFree: Boolean) : ImeUiAction
@@ -93,11 +96,16 @@ sealed interface ImeUiAction {
     data class CommaOrPeriodKey(val isComma: Boolean) : ImeUiAction
     data object ToggleFlypyLanguageMode : ImeUiAction
     data class SelectFlypyCandidate(val index: Int) : ImeUiAction
+    data class PickFlypy14Candidate(val index: Int, val text: String, val snapshot: ImeUiState) : ImeUiAction
     data class SelectT9Syllable(val syllable: String) : ImeUiAction
     data class UnlockFlypy14Syllable(val index: Int) : ImeUiAction
     data object ClearFlypyComposing : ImeUiAction
+    data object UndoFlypy14Clear : ImeUiAction
     data object FlushFlypyComposing : ImeUiAction
     data object ToggleFlypyCandidateSheet : ImeUiAction
+    data class BrowseSyllable(val target: String?, val pick: Boolean = false) : ImeUiAction
+    data object ConfirmFlypy14Browse : ImeUiAction
+    data object FreezeCandidates : ImeUiAction
     data object RequestMoreCandidates : ImeUiAction
     data class SelectPredictionCandidate(val index: Int) : ImeUiAction
     data class SelectAiCompletion(val text: String) : ImeUiAction

@@ -25,12 +25,20 @@ data class TrigramRecord(
     val lastUsedMs: Long
 )
 
+data class ScoredPredictionWord(
+    val word: String,
+    val decayedScore: Double,
+    val isTrigram: Boolean
+)
+
 interface PredictionStorageBackend {
     fun upsertBigram(prevWord: String, nextWord: String, nowMs: Long): BigramRecord
+    fun decrementOrRemoveBigram(prevWord: String, nextWord: String): Boolean = false
     fun queryNext(prevWord: String, limit: Int, nowMs: Long = System.currentTimeMillis()): List<BigramRecord>
     fun getRecord(prevWord: String, nextWord: String): BigramRecord?
     fun upsertTrigram(prevPrevWord: String, prevWord: String, nextWord: String, nowMs: Long): TrigramRecord =
         TrigramRecord(prevPrevWord, prevWord, nextWord, 1, nowMs)
+    fun decrementOrRemoveTrigram(prevPrevWord: String, prevWord: String, nextWord: String): Boolean = false
     fun queryNextByTrigram(
         prevPrevWord: String,
         prevWord: String,
@@ -47,17 +55,25 @@ interface PredictionStorageBackend {
     fun totalBigramCount(): Int
 }
 
-class InMemoryPredictionBackend : PredictionStorageBackend {
+class InMemoryPredictionBackend(
+    private val maxBigrams: Int = PredictionStore.DEFAULT_MAX_BIGRAMS,
+    private val maxTrigrams: Int = PredictionStore.DEFAULT_MAX_TRIGRAMS,
+    private val autoPrune: Boolean = true
+) : PredictionStorageBackend {
 
     private val table = ConcurrentHashMap<String, ConcurrentHashMap<String, BigramRecord>>()
     private val trigramTable = ConcurrentHashMap<String, ConcurrentHashMap<String, TrigramRecord>>()
+    private val bigramCountAtomic = java.util.concurrent.atomic.AtomicInteger(0)
+    private val trigramCountAtomic = java.util.concurrent.atomic.AtomicInteger(0)
 
     private fun trigramKey(prevPrevWord: String, prevWord: String): String = "$prevPrevWord\u0000$prevWord"
 
     override fun upsertBigram(prevWord: String, nextWord: String, nowMs: Long): BigramRecord {
         val row = table.getOrPut(prevWord) { ConcurrentHashMap() }
+        var isNew = false
         val updated = row.compute(nextWord) { _, existing ->
             if (existing == null) {
+                isNew = true
                 BigramRecord(
                     prevWord = prevWord,
                     nextWord = nextWord,
@@ -71,12 +87,43 @@ class InMemoryPredictionBackend : PredictionStorageBackend {
                 )
             }
         }!!
+        if (isNew) {
+            bigramCountAtomic.incrementAndGet()
+            if (autoPrune && maxBigrams > 0 && bigramCountAtomic.get() > maxBigrams) {
+                pruneBigramsIfNeeded(nowMs)
+            }
+        }
         return updated
+    }
+
+    override fun decrementOrRemoveBigram(prevWord: String, nextWord: String): Boolean {
+        val row = table[prevWord] ?: return false
+        var modified = false
+        var removed = false
+        row.computeIfPresent(nextWord) { _, existing ->
+            modified = true
+            if (existing.count > 1) {
+                existing.copy(count = existing.count - 1)
+            } else {
+                removed = true
+                null
+            }
+        }
+        if (removed) {
+            bigramCountAtomic.updateAndGet { (it - 1).coerceAtLeast(0) }
+            if (row.isEmpty()) {
+                table.remove(prevWord, row)
+            }
+        }
+        return modified
     }
 
     fun seedRecord(record: BigramRecord) {
         val row = table.getOrPut(record.prevWord) { ConcurrentHashMap() }
-        row[record.nextWord] = record
+        val prev = row.put(record.nextWord, record)
+        if (prev == null) {
+            bigramCountAtomic.incrementAndGet()
+        }
     }
 
     override fun queryNext(prevWord: String, limit: Int, nowMs: Long): List<BigramRecord> {
@@ -108,8 +155,10 @@ class InMemoryPredictionBackend : PredictionStorageBackend {
     ): TrigramRecord {
         val key = trigramKey(prevPrevWord, prevWord)
         val row = trigramTable.getOrPut(key) { ConcurrentHashMap() }
-        return row.compute(nextWord) { _, existing ->
+        var isNew = false
+        val updated = row.compute(nextWord) { _, existing ->
             if (existing == null) {
+                isNew = true
                 TrigramRecord(
                     prevPrevWord = prevPrevWord,
                     prevWord = prevWord,
@@ -124,12 +173,133 @@ class InMemoryPredictionBackend : PredictionStorageBackend {
                 )
             }
         }!!
+        if (isNew) {
+            trigramCountAtomic.incrementAndGet()
+            if (autoPrune && maxTrigrams > 0 && trigramCountAtomic.get() > maxTrigrams) {
+                pruneTrigramsIfNeeded(nowMs)
+            }
+        }
+        return updated
+    }
+
+    override fun decrementOrRemoveTrigram(
+        prevPrevWord: String,
+        prevWord: String,
+        nextWord: String
+    ): Boolean {
+        val key = trigramKey(prevPrevWord, prevWord)
+        val row = trigramTable[key] ?: return false
+        var modified = false
+        var removed = false
+        row.computeIfPresent(nextWord) { _, existing ->
+            modified = true
+            if (existing.count > 1) {
+                existing.copy(count = existing.count - 1)
+            } else {
+                removed = true
+                null
+            }
+        }
+        if (removed) {
+            trigramCountAtomic.updateAndGet { (it - 1).coerceAtLeast(0) }
+            if (row.isEmpty()) {
+                trigramTable.remove(key, row)
+            }
+        }
+        return modified
     }
 
     fun seedTrigramRecord(record: TrigramRecord) {
         val key = trigramKey(record.prevPrevWord, record.prevWord)
         val row = trigramTable.getOrPut(key) { ConcurrentHashMap() }
-        row[record.nextWord] = record
+        val prev = row.put(record.nextWord, record)
+        if (prev == null) {
+            trigramCountAtomic.incrementAndGet()
+        }
+    }
+
+    @Synchronized
+    fun pruneBigramsIfNeeded(nowMs: Long = System.currentTimeMillis()): List<Pair<String, String>> {
+        if (maxBigrams <= 0) return emptyList()
+        val currentTotal = table.values.sumOf { it.size }
+        bigramCountAtomic.set(currentTotal)
+        if (currentTotal <= maxBigrams) return emptyList()
+        val targetSize = (maxBigrams * PredictionStore.PRUNE_TARGET_RATIO).toInt().coerceAtLeast(1)
+        val removeCount = currentTotal - targetSize
+        if (removeCount <= 0) return emptyList()
+
+        val allRecords = ArrayList<BigramRecord>(currentTotal)
+        var maxLastUsed = 0L
+        for (row in table.values) {
+            for (rec in row.values) {
+                allRecords.add(rec)
+                if (rec.lastUsedMs > maxLastUsed) maxLastUsed = rec.lastUsedMs
+            }
+        }
+        val refNow = PredictionStore.resolveReferenceNowMs(nowMs, maxLastUsed)
+        allRecords.sortWith(
+            compareBy<BigramRecord> { PredictionStore.computeDecayedScore(it.count, it.lastUsedMs, refNow) }
+                .thenBy { it.count }
+                .thenBy { it.lastUsedMs }
+                .thenBy { it.prevWord }
+                .thenBy { it.nextWord }
+        )
+        val evicted = ArrayList<Pair<String, String>>(removeCount)
+        for (i in 0 until minOf(removeCount, allRecords.size)) {
+            val rec = allRecords[i]
+            val row = table[rec.prevWord]
+            if (row != null && row.remove(rec.nextWord) != null) {
+                evicted.add(rec.prevWord to rec.nextWord)
+                if (row.isEmpty()) {
+                    table.remove(rec.prevWord, row)
+                }
+            }
+        }
+        bigramCountAtomic.set(table.values.sumOf { it.size })
+        return evicted
+    }
+
+    @Synchronized
+    fun pruneTrigramsIfNeeded(nowMs: Long = System.currentTimeMillis()): List<Triple<String, String, String>> {
+        if (maxTrigrams <= 0) return emptyList()
+        val currentTotal = trigramTable.values.sumOf { it.size }
+        trigramCountAtomic.set(currentTotal)
+        if (currentTotal <= maxTrigrams) return emptyList()
+        val targetSize = (maxTrigrams * PredictionStore.PRUNE_TARGET_RATIO).toInt().coerceAtLeast(1)
+        val removeCount = currentTotal - targetSize
+        if (removeCount <= 0) return emptyList()
+
+        val allRecords = ArrayList<TrigramRecord>(currentTotal)
+        var maxLastUsed = 0L
+        for (row in trigramTable.values) {
+            for (rec in row.values) {
+                allRecords.add(rec)
+                if (rec.lastUsedMs > maxLastUsed) maxLastUsed = rec.lastUsedMs
+            }
+        }
+        val refNow = PredictionStore.resolveReferenceNowMs(nowMs, maxLastUsed)
+        allRecords.sortWith(
+            compareBy<TrigramRecord> { PredictionStore.computeDecayedScore(it.count, it.lastUsedMs, refNow) }
+                .thenBy { it.count }
+                .thenBy { it.lastUsedMs }
+                .thenBy { it.prevPrevWord }
+                .thenBy { it.prevWord }
+                .thenBy { it.nextWord }
+        )
+        val evicted = ArrayList<Triple<String, String, String>>(removeCount)
+        for (i in 0 until minOf(removeCount, allRecords.size)) {
+            val rec = allRecords[i]
+            val key = trigramKey(rec.prevPrevWord, rec.prevWord)
+            val row = trigramTable[key]
+            if (row != null && row.remove(rec.nextWord) != null) {
+                evicted.add(Triple(rec.prevPrevWord, rec.prevWord, rec.nextWord))
+                if (row.isEmpty()) {
+                    trigramTable.remove(key, row)
+                }
+            }
+        }
+        trigramCountAtomic.set(trigramTable.values.sumOf { it.size })
+        return evicted
     }
 
     override fun queryNextByTrigram(
@@ -246,12 +416,16 @@ class InMemoryPredictionBackend : PredictionStorageBackend {
             }
             mergedTrigrams++
         }
+        bigramCountAtomic.set(table.values.sumOf { it.size })
+        trigramCountAtomic.set(trigramTable.values.sumOf { it.size })
         return mergedBigrams to mergedTrigrams
     }
 
     override fun clearAll() {
         table.clear()
         trigramTable.clear()
+        bigramCountAtomic.set(0)
+        trigramCountAtomic.set(0)
     }
 
     override fun totalBigramCount(): Int {
@@ -260,7 +434,9 @@ class InMemoryPredictionBackend : PredictionStorageBackend {
 }
 
 class SqlitePredictionBackend(
-    context: Context
+    context: Context,
+    maxBigrams: Int = PredictionStore.DEFAULT_MAX_BIGRAMS,
+    maxTrigrams: Int = PredictionStore.DEFAULT_MAX_TRIGRAMS
 ) : SQLiteOpenHelper(
     context.applicationContext ?: context,
     PredictionStore.DB_NAME,
@@ -268,7 +444,11 @@ class SqlitePredictionBackend(
     PredictionStore.DB_VERSION
 ), PredictionStorageBackend {
 
-    private val memoryCache = InMemoryPredictionBackend()
+    private val memoryCache = InMemoryPredictionBackend(
+        maxBigrams = maxBigrams,
+        maxTrigrams = maxTrigrams,
+        autoPrune = false
+    )
 
     @Volatile
     private var cacheHydrated = false
@@ -393,6 +573,7 @@ class SqlitePredictionBackend(
     override fun upsertBigram(prevWord: String, nextWord: String, nowMs: Long): BigramRecord {
         ensureHydrated()
         val updated = memoryCache.upsertBigram(prevWord, nextWord, nowMs)
+        val evicted = memoryCache.pruneBigramsIfNeeded(nowMs)
         runCatching {
             val db = writableDatabase
             val values = ContentValues().apply {
@@ -407,8 +588,55 @@ class SqlitePredictionBackend(
                 values,
                 SQLiteDatabase.CONFLICT_REPLACE
             )
+            if (evicted.isNotEmpty()) {
+                db.beginTransaction()
+                try {
+                    for ((evPrev, evNext) in evicted) {
+                        db.delete(
+                            PredictionStore.TABLE_BIGRAMS,
+                            "prev_word = ? AND next_word = ?",
+                            arrayOf(evPrev, evNext)
+                        )
+                    }
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
+            }
         }
         return updated
+    }
+
+    @Synchronized
+    override fun decrementOrRemoveBigram(prevWord: String, nextWord: String): Boolean {
+        ensureHydrated()
+        val changed = memoryCache.decrementOrRemoveBigram(prevWord, nextWord)
+        if (!changed) return false
+        val remaining = memoryCache.getRecord(prevWord, nextWord)
+        runCatching {
+            val db = writableDatabase
+            if (remaining == null) {
+                db.delete(
+                    PredictionStore.TABLE_BIGRAMS,
+                    "prev_word = ? AND next_word = ?",
+                    arrayOf(prevWord, nextWord)
+                )
+            } else {
+                val values = ContentValues().apply {
+                    put("prev_word", remaining.prevWord)
+                    put("next_word", remaining.nextWord)
+                    put("freq_count", remaining.count)
+                    put("last_used_ms", remaining.lastUsedMs)
+                }
+                db.insertWithOnConflict(
+                    PredictionStore.TABLE_BIGRAMS,
+                    null,
+                    values,
+                    SQLiteDatabase.CONFLICT_REPLACE
+                )
+            }
+        }
+        return true
     }
 
     override fun queryNext(prevWord: String, limit: Int, nowMs: Long): List<BigramRecord> {
@@ -430,6 +658,7 @@ class SqlitePredictionBackend(
     ): TrigramRecord {
         ensureHydrated()
         val updated = memoryCache.upsertTrigram(prevPrevWord, prevWord, nextWord, nowMs)
+        val evicted = memoryCache.pruneTrigramsIfNeeded(nowMs)
         runCatching {
             val db = writableDatabase
             val values = ContentValues().apply {
@@ -445,8 +674,60 @@ class SqlitePredictionBackend(
                 values,
                 SQLiteDatabase.CONFLICT_REPLACE
             )
+            if (evicted.isNotEmpty()) {
+                db.beginTransaction()
+                try {
+                    for ((evPP, evP, evNext) in evicted) {
+                        db.delete(
+                            PredictionStore.TABLE_TRIGRAMS,
+                            "prev_prev_word = ? AND prev_word = ? AND next_word = ?",
+                            arrayOf(evPP, evP, evNext)
+                        )
+                    }
+                    db.setTransactionSuccessful()
+                } finally {
+                    db.endTransaction()
+                }
+            }
         }
         return updated
+    }
+
+    @Synchronized
+    override fun decrementOrRemoveTrigram(
+        prevPrevWord: String,
+        prevWord: String,
+        nextWord: String
+    ): Boolean {
+        ensureHydrated()
+        val changed = memoryCache.decrementOrRemoveTrigram(prevPrevWord, prevWord, nextWord)
+        if (!changed) return false
+        val remaining = memoryCache.getTrigramRecord(prevPrevWord, prevWord, nextWord)
+        runCatching {
+            val db = writableDatabase
+            if (remaining == null) {
+                db.delete(
+                    PredictionStore.TABLE_TRIGRAMS,
+                    "prev_prev_word = ? AND prev_word = ? AND next_word = ?",
+                    arrayOf(prevPrevWord, prevWord, nextWord)
+                )
+            } else {
+                val values = ContentValues().apply {
+                    put("prev_prev_word", remaining.prevPrevWord)
+                    put("prev_word", remaining.prevWord)
+                    put("next_word", remaining.nextWord)
+                    put("freq_count", remaining.count)
+                    put("last_used_ms", remaining.lastUsedMs)
+                }
+                db.insertWithOnConflict(
+                    PredictionStore.TABLE_TRIGRAMS,
+                    null,
+                    values,
+                    SQLiteDatabase.CONFLICT_REPLACE
+                )
+            }
+        }
+        return true
     }
 
     override fun queryNextByTrigram(
@@ -619,6 +900,39 @@ class PredictionStore(
         return true
     }
 
+    /**
+     * Rolls back one count of a bigram transition (or removes it when `count == 1`).
+     * Used by backspace negative-feedback undo; blocked during incognito mode.
+     */
+    fun decrementOrRemoveBigram(
+        prevWord: String,
+        nextWord: String,
+        isIncognito: Boolean = isIncognitoMode
+    ): Boolean {
+        if (isIncognito || this.isIncognitoMode) return false
+        val cleanPrev = prevWord.trim()
+        val cleanNext = nextWord.trim()
+        if (cleanPrev.isEmpty() || cleanNext.isEmpty()) return false
+        return backend.decrementOrRemoveBigram(cleanPrev, cleanNext)
+    }
+
+    /**
+     * Rolls back one count of a trigram transition (or removes it when `count == 1`).
+     */
+    fun decrementOrRemoveTrigram(
+        prevPrevWord: String,
+        prevWord: String,
+        nextWord: String,
+        isIncognito: Boolean = isIncognitoMode
+    ): Boolean {
+        if (isIncognito || this.isIncognitoMode) return false
+        val cleanPrevPrev = prevPrevWord.trim()
+        val cleanPrev = prevWord.trim()
+        val cleanNext = nextWord.trim()
+        if (cleanPrevPrev.isEmpty() || cleanPrev.isEmpty() || cleanNext.isEmpty()) return false
+        return backend.decrementOrRemoveTrigram(cleanPrevPrev, cleanPrev, cleanNext)
+    }
+
     fun queryRecords(
         prevWord: String,
         limit: Int = DEFAULT_LIMIT,
@@ -660,25 +974,61 @@ class PredictionStore(
         limit: Int = DEFAULT_LIMIT,
         nowMs: Long = System.currentTimeMillis()
     ): List<String> {
+        return queryScoredNextWordsWithContext(
+            prevPrevWord = prevPrevWord,
+            prevWord = prevWord,
+            limit = limit,
+            nowMs = nowMs
+        ).map { it.word }
+    }
+
+    /**
+     * Queries personal L2 next words with recency-decayed scores, prioritizing 2-word context
+     * trigrams before 1-word bigrams.
+     */
+    fun queryScoredNextWordsWithContext(
+        prevPrevWord: String?,
+        prevWord: String,
+        limit: Int = DEFAULT_LIMIT,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<ScoredPredictionWord> {
         if (limit <= 0) return emptyList()
         val cleanPrev = prevWord.trim()
         if (!isValidWord(cleanPrev)) return emptyList()
 
-        val merged = ArrayList<String>(limit)
+        val merged = ArrayList<ScoredPredictionWord>(limit)
         val seen = HashSet<String>(limit * 2)
         seen.add(cleanPrev)
 
         if (!prevPrevWord.isNullOrBlank()) {
-            for (rec in queryTrigramRecords(prevPrevWord, cleanPrev, limit, nowMs)) {
+            val triRecs = queryTrigramRecords(prevPrevWord, cleanPrev, limit, nowMs)
+            val maxTriTs = triRecs.maxOfOrNull { it.lastUsedMs } ?: 0L
+            val triRefNow = resolveReferenceNowMs(nowMs, maxTriTs)
+            for (rec in triRecs) {
                 if (seen.add(rec.nextWord)) {
-                    merged.add(rec.nextWord)
+                    merged.add(
+                        ScoredPredictionWord(
+                            word = rec.nextWord,
+                            decayedScore = computeDecayedScore(rec.count, rec.lastUsedMs, triRefNow),
+                            isTrigram = true
+                        )
+                    )
                     if (merged.size >= limit) return merged
                 }
             }
         }
-        for (rec in queryRecords(cleanPrev, limit, nowMs)) {
+        val biRecs = queryRecords(cleanPrev, limit, nowMs)
+        val maxBiTs = biRecs.maxOfOrNull { it.lastUsedMs } ?: 0L
+        val biRefNow = resolveReferenceNowMs(nowMs, maxBiTs)
+        for (rec in biRecs) {
             if (seen.add(rec.nextWord)) {
-                merged.add(rec.nextWord)
+                merged.add(
+                    ScoredPredictionWord(
+                        word = rec.nextWord,
+                        decayedScore = computeDecayedScore(rec.count, rec.lastUsedMs, biRefNow),
+                        isTrigram = false
+                    )
+                )
                 if (merged.size >= limit) return merged
             }
         }
@@ -701,8 +1051,29 @@ class PredictionStore(
         return getRecord(prevWord, nextWord)?.count ?: 0
     }
 
+    fun getBigramDecayedScore(
+        prevWord: String,
+        nextWord: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): Double {
+        val rec = getRecord(prevWord, nextWord) ?: return 0.0
+        val refNow = resolveReferenceNowMs(nowMs, rec.lastUsedMs)
+        return computeDecayedScore(rec.count, rec.lastUsedMs, refNow)
+    }
+
     fun getTrigramCount(prevPrevWord: String, prevWord: String, nextWord: String): Int {
         return backend.getTrigramRecord(prevPrevWord.trim(), prevWord.trim(), nextWord.trim())?.count ?: 0
+    }
+
+    fun getTrigramDecayedScore(
+        prevPrevWord: String,
+        prevWord: String,
+        nextWord: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): Double {
+        val rec = backend.getTrigramRecord(prevPrevWord.trim(), prevWord.trim(), nextWord.trim()) ?: return 0.0
+        val refNow = resolveReferenceNowMs(nowMs, rec.lastUsedMs)
+        return computeDecayedScore(rec.count, rec.lastUsedMs, refNow)
     }
 
     fun clearAll() {
@@ -748,6 +1119,9 @@ class PredictionStore(
         const val TABLE_BIGRAMS = "user_bigrams"
         const val TABLE_TRIGRAMS = "user_trigrams"
         const val DEFAULT_LIMIT = 8
+        const val DEFAULT_MAX_BIGRAMS = 20_000
+        const val DEFAULT_MAX_TRIGRAMS = 20_000
+        const val PRUNE_TARGET_RATIO = 0.85
         const val RECENCY_HALF_LIFE_DAYS = 30.0
         private const val MS_PER_DAY = 86_400_000.0
         private const val REAL_EPOCH_THRESHOLD_MS = 946_684_800_000L // 2000-01-01T00:00:00Z
@@ -784,7 +1158,12 @@ class PredictionStore(
             '^', '&', '~', '`'
         )
 
-        fun inMemory(): PredictionStore = PredictionStore(InMemoryPredictionBackend())
+        fun inMemory(
+            maxBigrams: Int = DEFAULT_MAX_BIGRAMS,
+            maxTrigrams: Int = DEFAULT_MAX_TRIGRAMS
+        ): PredictionStore = PredictionStore(
+            InMemoryPredictionBackend(maxBigrams = maxBigrams, maxTrigrams = maxTrigrams)
+        )
 
         fun create(context: Context): PredictionStore =
             PredictionStore(SqlitePredictionBackend(context))
@@ -814,6 +1193,9 @@ class PredictionStore(
                     override fun upsertBigram(prevWord: String, nextWord: String, nowMs: Long): BigramRecord =
                         backend().upsertBigram(prevWord, nextWord, nowMs)
 
+                    override fun decrementOrRemoveBigram(prevWord: String, nextWord: String): Boolean =
+                        backend().decrementOrRemoveBigram(prevWord, nextWord)
+
                     override fun queryNext(prevWord: String, limit: Int, nowMs: Long): List<BigramRecord> =
                         backend().queryNext(prevWord, limit, nowMs)
 
@@ -826,6 +1208,12 @@ class PredictionStore(
                         nextWord: String,
                         nowMs: Long
                     ): TrigramRecord = backend().upsertTrigram(prevPrevWord, prevWord, nextWord, nowMs)
+
+                    override fun decrementOrRemoveTrigram(
+                        prevPrevWord: String,
+                        prevWord: String,
+                        nextWord: String
+                    ): Boolean = backend().decrementOrRemoveTrigram(prevPrevWord, prevWord, nextWord)
 
                     override fun queryNextByTrigram(
                         prevPrevWord: String,

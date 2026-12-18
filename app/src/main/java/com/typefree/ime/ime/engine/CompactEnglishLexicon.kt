@@ -30,6 +30,62 @@ object CompactEnglishLexicon {
         val weight: Int
     )
 
+    /**
+     * Curated lowercase codes allowed to surface during Chinese-first mixed input
+     * (everyday high-frequency abbreviations like `OK`, `App`, `WiFi`, `PDF`, `VIP` +
+     * mainstream AI/LLM products, companies, and developer terms like `AI`, `ChatGPT`,
+     * `Claude`, `Gemini`, `DeepSeek`, `OpenAI`, `Anthropic`, `Cursor`, `MCP`, `LLM`, `Agent`).
+     *
+     * General 25k English vocabulary (`en.dict.yaml`) is reserved for pure-English /
+     * no-Chinese-candidate fallback or explicit exact-letter swipe input so Chinese typing
+     * is never crowded out by incidental English collisions.
+     */
+    val CURATED_MIXED_ENGLISH_CODES: Set<String> by lazy {
+        CURATED_MIXED_ENGLISH_BLOB
+            .split(',', ' ', '\t', '\r', '\n')
+            .map { it.trim().lowercase(Locale.ROOT) }
+            .filter { it.isNotEmpty() }
+            .toHashSet()
+    }
+
+    fun isCuratedMixedEnglish(text: String): Boolean {
+        val clean = text.trim()
+        if (clean.isEmpty()) return false
+        val lower = clean.lowercase(Locale.ROOT)
+        if (lower in CURATED_MIXED_ENGLISH_CODES) return true
+        val alphaOnly = buildString(lower.length) {
+            for (ch in lower) {
+                if (ch in 'a'..'z' || ch in '0'..'9') append(ch)
+            }
+        }
+        return alphaOnly.isNotEmpty() && alphaOnly in CURATED_MIXED_ENGLISH_CODES
+    }
+
+    fun isPureAsciiEnglishCandidate(text: String): Boolean {
+        val clean = text.trim()
+        if (clean.isEmpty()) return false
+        var hasLetter = false
+        for (ch in clean) {
+            if (ch.code > 0x7E) return false
+            if (ch in 'a'..'z' || ch in 'A'..'Z') hasLetter = true
+        }
+        return hasLetter
+    }
+
+    private const val CURATED_MIXED_ENGLISH_BLOB = """
+ai,ok,okay,app,api,apk,pdf,ppt,vip,wifi,ios,mac,ipad,iphone,android,windows,linux,macos,
+wechat,alipay,qq,ktv,atm,cbd,ceo,cto,kpi,okr,diy,bgm,vs,ps,pr,hr,ip,it,ui,ux,vr,ar,pc,os,pm,qa,id,
+usb,nfc,gps,vpn,url,http,https,json,yaml,html,css,sql,ssh,adb,ndk,jni,anr,oom,
+cpu,gpu,tpu,npu,cuda,ram,ssd,cli,ide,sdk,git,bug,demo,rime,
+chatgpt,gpt,openai,claude,anthropic,gemini,deepseek,grok,xai,qwen,kimi,doubao,glm,minimax,
+llama,meta,mistral,cursor,copilot,windsurf,antigravity,codex,devin,perplexity,midjourney,
+sora,runway,manus,openclaw,huggingface,nvidia,google,apple,microsoft,github,gitlab,
+ollama,vllm,lmstudio,comfyui,dify,coze,n8n,langchain,mcp,llm,vlm,moe,rag,agent,token,prompt,lora,
+typeneo,typefree,python,kotlin,java,swift,rust,docker,gradle,cmake,vscode,notion,figma,excel,word,
+chrome,safari,bilibili,youtube,spotify,netflix,discord,telegram,whatsapp,slack,steam,switch,
+xiaomi,hyperos,typescript,javascript
+"""
+
     private val COMMON_RANK_WEIGHTS: Map<String, Int> by lazy {
         val map = HashMap<String, Int>(2048)
         var rank = 0

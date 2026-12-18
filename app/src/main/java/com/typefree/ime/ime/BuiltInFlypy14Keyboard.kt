@@ -1,5 +1,7 @@
 package com.typefree.ime.ime
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -30,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -55,11 +58,16 @@ import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationExceptio
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -68,13 +76,14 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import com.typefree.ime.data.VoiceIntentMode
 import com.typefree.ime.i18n.tr
 import com.typefree.ime.ime.engine.Flypy14KeyHelper
 import com.typefree.ime.ime.engine.Flypy14KeySpec
+import com.typefree.ime.ime.engine.Flypy14Timing
 import com.typefree.ime.ui.components.TypeFreeIcons
 import com.typefree.ime.ui.theme.LocalTypeFreeKeyboardPalette
 import com.typefree.ime.ui.theme.TypeFreeEmerald
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -82,18 +91,109 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+/**
+ * Lightweight zero-allocation relay for normalized `[0, 1] x [0, 1]` keycap tap coordinates
+ * emitted by [BuiltInFlypy14Keyboard] into Engine v2's `TouchSpatialCalibrator` without requiring
+ * UI call-site churn in `KeyboardScreen.kt`.
+ */
+object Flypy14TapTelemetryRelay {
+    @Volatile
+    var listener: ((keyId: Char, normX: Float, normY: Float) -> Unit)? = null
+}
+
 private enum class Flypy14Layer {
     MAIN,
     NUMBER,
     SYMBOL
 }
 
-private enum class Flypy14Gesture {
+internal const val FLYPY14_KEY_CANCEL_SLOP_DP = 28f
+internal const val FLYPY14_SWIPE_CANCEL_SLOP_DP = 72f
+
+internal enum class Flypy14Gesture {
     NONE,
     TAP,
     LEFT,
     RIGHT,
-    UP
+    UP,
+    CANCELLED
+}
+
+/**
+ * Pure gesture classifier for [Flypy14LetterKey] (ADR-008):
+ * - Preserves tap, dual-key left/right swipe, and top-symbol up swipe.
+ * - Cancels a press instead of committing a stray tap when the pointer drifts outside
+ *   the key bounds + [cancelSlopPx] in a non-swipe direction (or beyond [swipeCancelSlopPx]
+ *   on any axis).
+ */
+internal fun resolveFlypy14LetterKeyGesture(
+    positionX: Float,
+    positionY: Float,
+    startX: Float,
+    startY: Float,
+    keyWidthPx: Float,
+    keyHeightPx: Float,
+    swipeThresholdPx: Float,
+    cancelSlopPx: Float,
+    isDual: Boolean,
+    hasTopSymbol: Boolean,
+    swipeCancelSlopPx: Float = cancelSlopPx * 2.5f
+): Flypy14Gesture {
+    val dx = positionX - startX
+    val dy = positionY - startY
+    val hasBounds = keyWidthPx > 0f && keyHeightPx > 0f
+
+    val outsideTapBounds = if (hasBounds) {
+        positionX < -cancelSlopPx ||
+            positionX > keyWidthPx + cancelSlopPx ||
+            positionY < -cancelSlopPx ||
+            positionY > keyHeightPx + cancelSlopPx
+    } else {
+        abs(dx) > cancelSlopPx || abs(dy) > cancelSlopPx
+    }
+
+    val farOutsideSwipeBounds = if (hasBounds) {
+        positionX < -swipeCancelSlopPx ||
+            positionX > keyWidthPx + swipeCancelSlopPx ||
+            positionY < -swipeCancelSlopPx ||
+            positionY > keyHeightPx + swipeCancelSlopPx
+    } else {
+        abs(dx) > swipeCancelSlopPx || abs(dy) > swipeCancelSlopPx
+    }
+
+    if (farOutsideSwipeBounds) {
+        return Flypy14Gesture.CANCELLED
+    }
+
+    val candidateSwipe = when {
+        hasTopSymbol &&
+            dy <= -swipeThresholdPx &&
+            abs(dy) > abs(dx) * 1.1f -> Flypy14Gesture.UP
+        isDual &&
+            dx <= -swipeThresholdPx &&
+            abs(dx) >= abs(dy) * 0.85f -> Flypy14Gesture.LEFT
+        isDual &&
+            dx >= swipeThresholdPx &&
+            abs(dx) >= abs(dy) * 0.85f -> Flypy14Gesture.RIGHT
+        else -> null
+    }
+
+    if (candidateSwipe != null) {
+        val offPerpAxis = if (hasBounds) {
+            when (candidateSwipe) {
+                Flypy14Gesture.UP ->
+                    positionX < -cancelSlopPx || positionX > keyWidthPx + cancelSlopPx
+                Flypy14Gesture.LEFT, Flypy14Gesture.RIGHT ->
+                    positionY < -cancelSlopPx || positionY > keyHeightPx + cancelSlopPx
+                else -> false
+            }
+        } else {
+            false
+        }
+        return if (offPerpAxis) Flypy14Gesture.CANCELLED else candidateSwipe
+    }
+
+    return if (outsideTapBounds) Flypy14Gesture.CANCELLED else Flypy14Gesture.TAP
 }
 
 private data class Flypy14PopupPreview(
@@ -121,6 +221,114 @@ private val FLYPY14_CELL_HPAD = 2.1.dp
 private val FLYPY14_CELL_VPAD = 2.4.dp
 private val FLYPY14_KEY_CORNER = 6.5.dp
 private val FLYPY14_BOTTOM_RIM = 1.2.dp
+
+private val FLYPY14_TEXT_STYLE = TextStyle(
+    platformStyle = PlatformTextStyle(includeFontPadding = false),
+    lineHeightStyle = LineHeightStyle(
+        alignment = LineHeightStyle.Alignment.Center,
+        trim = LineHeightStyle.Trim.None
+    )
+)
+
+private data class Flypy14LetterKeyMetrics(
+    val topSymbolSize: TextUnit,
+    val topSymbolLineHeight: TextUnit,
+    val letterSize: TextUnit,
+    val letterLineHeight: TextUnit,
+    val hintSize: TextUnit,
+    val hintLineHeight: TextUnit,
+    val contentTopPadding: Dp,
+    val contentBottomPadding: Dp
+)
+
+private fun resolveFlypy14LetterKeyMetrics(
+    faceHeightDp: Float,
+    fontScale: Float,
+    isDual: Boolean,
+    hasTopSymbol: Boolean,
+    compactLandscape: Boolean,
+    flatVisual: Boolean
+): Flypy14LetterKeyMetrics {
+    val safeFontScale = fontScale.coerceAtLeast(0.85f)
+    if (compactLandscape) {
+        val rawTopSp = if (flatVisual) 8f else 8.5f
+        val maxTopDp = (faceHeightDp * 0.28f).coerceAtLeast(6.5f)
+        val topSp = minOf(rawTopSp, maxTopDp / safeFontScale)
+        val contentVertPad = 1.dp
+        val availableDp = (faceHeightDp - contentVertPad.value * 2f).coerceAtLeast(16f)
+
+        val rawLetterSp = if (flatVisual) 16f else 15.5f
+        val letterLineFactor = 1.15f
+        val letterSp = minOf(rawLetterSp, availableDp / (safeFontScale * letterLineFactor))
+
+        val rawHintSp = if (flatVisual) 8f else 8.5f
+        val hintLineFactor = 1.48f
+        val hintSp = minOf(rawHintSp, availableDp / (safeFontScale * hintLineFactor))
+
+        return Flypy14LetterKeyMetrics(
+            topSymbolSize = topSp.sp,
+            topSymbolLineHeight = (topSp * 1.15f).sp,
+            letterSize = letterSp.sp,
+            letterLineHeight = (letterSp * letterLineFactor).sp,
+            hintSize = hintSp.sp,
+            hintLineHeight = (hintSp * hintLineFactor).sp,
+            contentTopPadding = contentVertPad,
+            contentBottomPadding = contentVertPad
+        )
+    }
+
+    val rawTopSp = if (flatVisual) 8.5f else 9f
+    val maxTopDp = (faceHeightDp * 0.21f).coerceAtLeast(7f)
+    val topSp = minOf(rawTopSp, maxTopDp / safeFontScale)
+    val topRenderedDp = topSp * safeFontScale
+
+    val topPadDp = when {
+        !hasTopSymbol -> 1.5f
+        isDual -> (topRenderedDp * 0.70f).coerceIn(4.5f, 7.2f)
+        else -> (topRenderedDp * 0.92f + 1.0f).coerceIn(6.5f, 9.2f)
+    }
+    val bottomPadDp = 1.5f
+    val availableDp = (faceHeightDp - topPadDp - bottomPadDp).coerceAtLeast(18f)
+
+    val rawLetterSp = if (flatVisual) 18.5f else 17.5f
+    val rawHintSp = if (flatVisual) 7f else 7.5f
+    val letterLineFactor = 1.10f
+    val hintLineFactor = 1.48f
+
+    val naturalLetterLineDp = rawLetterSp * safeFontScale * letterLineFactor
+    val naturalHintLineDp = rawHintSp * safeFontScale * hintLineFactor
+    val naturalTotalDp = naturalLetterLineDp + naturalHintLineDp
+
+    val (finalLetterSp, finalHintSp) = if (naturalTotalDp <= availableDp) {
+        rawLetterSp to rawHintSp
+    } else {
+        val minHintDp = minOf(rawHintSp * safeFontScale, 6.4f)
+        val fitScale = (availableDp / naturalTotalDp).coerceIn(0.60f, 1.0f)
+        val scaledHintDp = (rawHintSp * safeFontScale * fitScale).coerceAtLeast(minHintDp)
+        val finalHintLineDp = scaledHintDp * hintLineFactor
+        val remainingForLetterDp = (availableDp - finalHintLineDp).coerceAtLeast(availableDp * 0.55f)
+        val finalLetterDp = minOf(
+            rawLetterSp * safeFontScale,
+            remainingForLetterDp / letterLineFactor
+        )
+        val clampedHintDp = minOf(
+            scaledHintDp,
+            ((availableDp - finalLetterDp * letterLineFactor) / hintLineFactor).coerceAtLeast(4.5f)
+        )
+        (finalLetterDp / safeFontScale) to (clampedHintDp / safeFontScale)
+    }
+
+    return Flypy14LetterKeyMetrics(
+        topSymbolSize = topSp.sp,
+        topSymbolLineHeight = (topSp * 1.15f).sp,
+        letterSize = finalLetterSp.sp,
+        letterLineHeight = (finalLetterSp * letterLineFactor).sp,
+        hintSize = finalHintSp.sp,
+        hintLineHeight = (finalHintSp * hintLineFactor).sp,
+        contentTopPadding = topPadDp.dp,
+        contentBottomPadding = bottomPadDp.dp
+    )
+}
 
 /**
  * Pixel-proportioned iFlytek-style 14-key Xiaohe Shuangpin keyboard (`double_pinyin_flypy_14`):
@@ -160,6 +368,8 @@ fun BuiltInFlypy14Keyboard(
     inputSessionToken: Int = 0,
     showKeyPopupPreview: Boolean = false,
     onSwipeUpPeriodSlash: (() -> Unit)? = null,
+    onCancelVoiceDictation: () -> Unit = {},
+    onLetterTapNormalized: ((Char, Float, Float) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalTypeFreeKeyboardPalette.current
@@ -243,6 +453,7 @@ fun BuiltInFlypy14Keyboard(
                                 onCommitTopSymbol = onCommitSecondarySymbol,
                                 onPreviewUpdate = ::showPreviewForKey,
                                 onPreviewEnd = ::clearPreviewToken,
+                                onTapNormalized = onLetterTapNormalized,
                                 modifier = Modifier
                                     .weight(2.00f)
                                     .fillMaxHeight()
@@ -264,6 +475,7 @@ fun BuiltInFlypy14Keyboard(
                                 onCommitTopSymbol = onCommitSecondarySymbol,
                                 onPreviewUpdate = ::showPreviewForKey,
                                 onPreviewEnd = ::clearPreviewToken,
+                                onTapNormalized = onLetterTapNormalized,
                                 modifier = Modifier
                                     .weight(2.00f)
                                     .fillMaxHeight()
@@ -304,6 +516,7 @@ fun BuiltInFlypy14Keyboard(
                                 onCommitTopSymbol = onCommitSecondarySymbol,
                                 onPreviewUpdate = ::showPreviewForKey,
                                 onPreviewEnd = ::clearPreviewToken,
+                                onTapNormalized = onLetterTapNormalized,
                                 modifier = Modifier
                                     .weight(row3Weights[idx])
                                     .fillMaxHeight()
@@ -487,13 +700,16 @@ fun BuiltInFlypy14Keyboard(
                         onSwipeUp = if (isIdleChineseComma) ({ onCommitChar(";") }) else null
                     )
 
-                    // 4. Spacebar with Mic-on-Bracket icon (2.31f, white): hold >=360ms dictates in-place
+                    // 4. Spacebar with Mic-on-Bracket icon (2.31f, white): hold >=240ms dictates in-place, swipe up to cancel
                     Flypy14SpaceBarKey(
                         isVoiceRecording = isVoiceRecording,
+                        inputSessionToken = inputSessionToken,
+                        isComposing14 = isFlypyChineseMode && hasActiveComposing && !isInSubLayer,
                         onTap = onInsertSpace,
                         onMoveCursorByStep = onMoveCursorByStep,
                         onStartVoiceDictation = onStartVoiceDictation,
                         onStopVoiceDictation = onStopVoiceDictation,
+                        onCancelVoiceDictation = onCancelVoiceDictation,
                         modifier = Modifier
                             .weight(2.31f)
                             .fillMaxHeight()
@@ -619,8 +835,13 @@ fun BuiltInFlypy14Keyboard(
                             borderColor = if (isPrimaryAction) Color.Transparent else palette.keyBorder.copy(alpha = 0.50f),
                             shadowColor = palette.keyShadow
                         ) {
+                            val clearLabel = if (Flypy14Ux.VISUAL && isFlypyChineseMode) {
+                                tr("清码", "Clear", "清碼")
+                            } else {
+                                tr("清除", "Clear", "清除")
+                            }
                             Text(
-                                text = if (hasActiveComposing) tr("清除", "Clear", "清除") else enterActionInfo.label,
+                                text = if (hasActiveComposing) clearLabel else enterActionInfo.label,
                                 color = enterContentColor,
                                 fontSize = 13.5.sp,
                                 fontWeight = FontWeight.Medium,
@@ -722,12 +943,15 @@ private fun Flypy14LetterKey(
     onCommitTopSymbol: (String) -> Unit,
     onPreviewUpdate: (String, String?, Boolean, Offset, IntSize) -> Long,
     onPreviewEnd: (Long) -> Unit,
+    onTapNormalized: ((Char, Float, Float) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val palette = LocalTypeFreeKeyboardPalette.current
     val isLandscape = LocalKeyboardMetrics.current.isLandscape
     val density = LocalDensity.current
     val swipeThresholdPx = with(density) { 18.dp.toPx() }
+    val cancelSlopPx = with(density) { FLYPY14_KEY_CANCEL_SLOP_DP.dp.toPx() }
+    val swipeCancelSlopPx = with(density) { FLYPY14_SWIPE_CANCEL_SLOP_DP.dp.toPx() }
 
     var keyPosInWindow by remember { mutableStateOf(Offset.Zero) }
     var keySize by remember { mutableStateOf(IntSize.Zero) }
@@ -738,6 +962,7 @@ private fun Flypy14LetterKey(
     val currentOnCommitTopSymbol by rememberUpdatedState(onCommitTopSymbol)
     val currentOnPreviewUpdate by rememberUpdatedState(onPreviewUpdate)
     val currentOnPreviewEnd by rememberUpdatedState(onPreviewEnd)
+    val currentOnTapNormalized by rememberUpdatedState(onTapNormalized)
 
     fun previewTextFor(dir: Flypy14Gesture): Triple<String, String?, Boolean> {
         return when {
@@ -769,7 +994,7 @@ private fun Flypy14LetterKey(
         }
     }
 
-    val isPressed = activeGesture != Flypy14Gesture.NONE
+    val isPressed = activeGesture != Flypy14Gesture.NONE && activeGesture != Flypy14Gesture.CANCELLED
 
     BoxWithConstraints(
         modifier = modifier
@@ -799,31 +1024,35 @@ private fun Flypy14LetterKey(
                         while (true) {
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                            val dx = change.position.x - startPos.x
-                            val dy = change.position.y - startPos.y
-                            val nextGesture = when {
-                                currentSpec.topSymbol.isNotEmpty() &&
-                                    dy <= -swipeThresholdPx &&
-                                    abs(dy) > abs(dx) * 1.1f -> Flypy14Gesture.UP
-                                currentSpec.isDual &&
-                                    dx <= -swipeThresholdPx &&
-                                    abs(dx) >= abs(dy) * 0.85f -> Flypy14Gesture.LEFT
-                                currentSpec.isDual &&
-                                    dx >= swipeThresholdPx &&
-                                    abs(dx) >= abs(dy) * 0.85f -> Flypy14Gesture.RIGHT
-                                else -> Flypy14Gesture.TAP
-                            }
+                            val nextGesture = resolveFlypy14LetterKeyGesture(
+                                positionX = change.position.x,
+                                positionY = change.position.y,
+                                startX = startPos.x,
+                                startY = startPos.y,
+                                keyWidthPx = size.width.toFloat(),
+                                keyHeightPx = size.height.toFloat(),
+                                swipeThresholdPx = swipeThresholdPx,
+                                cancelSlopPx = cancelSlopPx,
+                                isDual = currentSpec.isDual,
+                                hasTopSymbol = currentSpec.topSymbol.isNotEmpty(),
+                                swipeCancelSlopPx = swipeCancelSlopPx
+                            )
                             if (nextGesture != gesture) {
                                 gesture = nextGesture
                                 activeGesture = nextGesture
-                                val (lbl, hint, hi) = previewTextFor(nextGesture)
-                                activePreviewToken = currentOnPreviewUpdate(
-                                    lbl,
-                                    hint,
-                                    hi,
-                                    keyPosInWindow,
-                                    keySize
-                                )
+                                if (nextGesture == Flypy14Gesture.CANCELLED) {
+                                    currentOnPreviewEnd(activePreviewToken)
+                                    activePreviewToken = 0L
+                                } else {
+                                    val (lbl, hint, hi) = previewTextFor(nextGesture)
+                                    activePreviewToken = currentOnPreviewUpdate(
+                                        lbl,
+                                        hint,
+                                        hi,
+                                        keyPosInWindow,
+                                        keySize
+                                    )
+                                }
                             }
                             if (!change.pressed) {
                                 change.consume()
@@ -836,18 +1065,29 @@ private fun Flypy14LetterKey(
                         currentOnPreviewEnd(activePreviewToken)
                     }
 
-                    if (completedNormally) {
+                    if (completedNormally && gesture != Flypy14Gesture.CANCELLED) {
+                        val emitTapCoords = {
+                            val nx = if (size.width > 0) (startPos.x / size.width.toFloat()).coerceIn(0f, 1f) else 0.5f
+                            val ny = if (size.height > 0) (startPos.y / size.height.toFloat()).coerceIn(0f, 1f) else 0.5f
+                            val keyChar = currentSpec.tapToken
+                            currentOnTapNormalized?.invoke(keyChar, nx, ny)
+                            Flypy14TapTelemetryRelay.listener?.invoke(keyChar, nx, ny)
+                        }
                         when {
                             gesture == Flypy14Gesture.UP && currentSpec.topSymbol.isNotEmpty() ->
                                 currentOnCommitTopSymbol(currentSpec.topSymbol)
-                            !currentSpec.isDual ->
+                            !currentSpec.isDual -> {
+                                emitTapCoords()
                                 currentOnCommitToken(currentSpec.tapToken.toString())
+                            }
                             gesture == Flypy14Gesture.LEFT ->
                                 currentOnCommitToken(currentSpec.leftChar.toString())
                             gesture == Flypy14Gesture.RIGHT ->
                                 currentOnCommitToken(currentSpec.rightChar!!.toString())
-                            else ->
+                            else -> {
+                                emitTapCoords()
                                 currentOnCommitToken(currentSpec.tapToken.toString())
+                            }
                         }
                     }
                 }
@@ -857,7 +1097,27 @@ private fun Flypy14LetterKey(
                 vertical = if (isLandscape) 1.5.dp else FLYPY14_CELL_VPAD
             )
     ) {
-        val compactLandscape = isLandscape || (maxHeight > 0.dp && maxHeight < 42.dp)
+        val compactLandscape = isLandscape || (maxHeight > 0.dp && maxHeight < 36.dp)
+        val flatVisual = Flypy14Ux.VISUAL
+        val faceHeightDp = if (maxHeight > 0.dp) {
+            (maxHeight - FLYPY14_BOTTOM_RIM).value.coerceAtLeast(20f)
+        } else if (compactLandscape) {
+            32f
+        } else {
+            45.6f
+        }
+        val keyMetrics = resolveFlypy14LetterKeyMetrics(
+            faceHeightDp = faceHeightDp,
+            fontScale = density.fontScale,
+            isDual = spec.isDual,
+            hasTopSymbol = spec.topSymbol.isNotEmpty(),
+            compactLandscape = compactLandscape,
+            flatVisual = flatVisual
+        )
+        val letterWeight = if (flatVisual) FontWeight.SemiBold else FontWeight.Normal
+        val hintWeight = if (flatVisual) FontWeight.Normal else FontWeight.Medium
+        val hintIdleAlpha = if (flatVisual) 0.48f else 0.62f
+        val topSymbolIdleAlpha = if (flatVisual) 0.50f else 0.75f
         val isAccentBorder = activeGesture == Flypy14Gesture.LEFT ||
             activeGesture == Flypy14Gesture.RIGHT ||
             activeGesture == Flypy14Gesture.UP
@@ -874,20 +1134,21 @@ private fun Flypy14LetterKey(
                 val upActive = activeGesture == Flypy14Gesture.UP
                 Text(
                     text = spec.topSymbol,
-                    color = if (upActive) TypeFreeEmerald else palette.keyTextMuted.copy(alpha = 0.75f),
-                    fontSize = if (compactLandscape) 8.5.sp else 10.sp,
+                    color = if (upActive) TypeFreeEmerald else palette.keyTextMuted.copy(alpha = topSymbolIdleAlpha),
+                    fontSize = keyMetrics.topSymbolSize,
+                    lineHeight = keyMetrics.topSymbolLineHeight,
                     fontWeight = if (upActive) FontWeight.Bold else FontWeight.Normal,
                     maxLines = 1,
                     modifier = if (compactLandscape) {
                         Modifier
                             .align(Alignment.TopEnd)
-                            .padding(top = 1.dp, end = 5.dp)
+                            .padding(top = 1.dp, end = 4.dp)
                     } else {
                         Modifier
                             .align(Alignment.TopCenter)
-                            .padding(top = 2.dp)
+                            .padding(top = 1.dp)
                     },
-                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                    style = FLYPY14_TEXT_STYLE
                 )
             }
 
@@ -896,10 +1157,10 @@ private fun Flypy14LetterKey(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(
-                            top = if (compactLandscape) 0.dp else 11.dp,
-                            bottom = if (compactLandscape) 0.dp else 2.dp,
-                            start = 4.dp,
-                            end = 4.dp
+                            top = keyMetrics.contentTopPadding,
+                            bottom = keyMetrics.contentBottomPadding,
+                            start = if (compactLandscape) 4.dp else 2.dp,
+                            end = if (compactLandscape) 4.dp else 2.dp
                         ),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -919,22 +1180,22 @@ private fun Flypy14LetterKey(
                             Text(
                                 text = spec.leftChar.uppercaseChar().toString(),
                                 color = if (leftHighlighted) TypeFreeEmerald else palette.keyTextPrimary,
-                                fontSize = 15.5.sp,
-                                lineHeight = 16.5.sp,
-                                fontWeight = FontWeight.Normal,
+                                fontSize = keyMetrics.letterSize,
+                                lineHeight = keyMetrics.letterLineHeight,
+                                fontWeight = letterWeight,
                                 maxLines = 1,
-                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                                style = FLYPY14_TEXT_STYLE
                             )
                             Text(
                                 text = spec.leftHint,
-                                color = if (leftHighlighted) TypeFreeEmerald else palette.keyTextMuted.copy(alpha = 0.62f),
-                                fontSize = 8.5.sp,
-                                lineHeight = 9.5.sp,
-                                fontWeight = FontWeight.Medium,
+                                color = if (leftHighlighted) TypeFreeEmerald else palette.keyTextMuted.copy(alpha = hintIdleAlpha),
+                                fontSize = keyMetrics.hintSize,
+                                lineHeight = keyMetrics.hintLineHeight,
+                                fontWeight = hintWeight,
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Clip,
-                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                                style = FLYPY14_TEXT_STYLE
                             )
                         }
 
@@ -950,22 +1211,22 @@ private fun Flypy14LetterKey(
                             Text(
                                 text = spec.rightChar!!.uppercaseChar().toString(),
                                 color = if (rightHighlighted) TypeFreeEmerald else palette.keyTextPrimary,
-                                fontSize = 15.5.sp,
-                                lineHeight = 16.5.sp,
-                                fontWeight = FontWeight.Normal,
+                                fontSize = keyMetrics.letterSize,
+                                lineHeight = keyMetrics.letterLineHeight,
+                                fontWeight = letterWeight,
                                 maxLines = 1,
-                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                                style = FLYPY14_TEXT_STYLE
                             )
                             Text(
                                 text = spec.rightHint,
-                                color = if (rightHighlighted) TypeFreeEmerald else palette.keyTextMuted.copy(alpha = 0.62f),
-                                fontSize = 8.5.sp,
-                                lineHeight = 9.5.sp,
-                                fontWeight = FontWeight.Medium,
+                                color = if (rightHighlighted) TypeFreeEmerald else palette.keyTextMuted.copy(alpha = hintIdleAlpha),
+                                fontSize = keyMetrics.hintSize,
+                                lineHeight = keyMetrics.hintLineHeight,
+                                fontWeight = hintWeight,
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Clip,
-                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                                style = FLYPY14_TEXT_STYLE
                             )
                         }
                     } else {
@@ -981,20 +1242,22 @@ private fun Flypy14LetterKey(
                             Text(
                                 text = spec.leftChar.uppercaseChar().toString(),
                                 color = if (leftHighlighted) TypeFreeEmerald else palette.keyTextPrimary,
-                                fontSize = 17.5.sp,
-                                fontWeight = FontWeight.Normal,
+                                fontSize = keyMetrics.letterSize,
+                                lineHeight = keyMetrics.letterLineHeight,
+                                fontWeight = letterWeight,
                                 maxLines = 1,
-                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                                style = FLYPY14_TEXT_STYLE
                             )
                             Text(
                                 text = spec.leftHint,
-                                color = if (leftHighlighted) TypeFreeEmerald else palette.keyTextMuted.copy(alpha = 0.62f),
-                                fontSize = 7.5.sp,
-                                fontWeight = FontWeight.Medium,
+                                color = if (leftHighlighted) TypeFreeEmerald else palette.keyTextMuted.copy(alpha = hintIdleAlpha),
+                                fontSize = keyMetrics.hintSize,
+                                lineHeight = keyMetrics.hintLineHeight,
+                                fontWeight = hintWeight,
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Clip,
-                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                                style = FLYPY14_TEXT_STYLE
                             )
                         }
 
@@ -1010,20 +1273,22 @@ private fun Flypy14LetterKey(
                             Text(
                                 text = spec.rightChar!!.uppercaseChar().toString(),
                                 color = if (rightHighlighted) TypeFreeEmerald else palette.keyTextPrimary,
-                                fontSize = 17.5.sp,
-                                fontWeight = FontWeight.Normal,
+                                fontSize = keyMetrics.letterSize,
+                                lineHeight = keyMetrics.letterLineHeight,
+                                fontWeight = letterWeight,
                                 maxLines = 1,
-                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                                style = FLYPY14_TEXT_STYLE
                             )
                             Text(
                                 text = spec.rightHint,
-                                color = if (rightHighlighted) TypeFreeEmerald else palette.keyTextMuted.copy(alpha = 0.62f),
-                                fontSize = 7.5.sp,
-                                fontWeight = FontWeight.Medium,
+                                color = if (rightHighlighted) TypeFreeEmerald else palette.keyTextMuted.copy(alpha = hintIdleAlpha),
+                                fontSize = keyMetrics.hintSize,
+                                lineHeight = keyMetrics.hintLineHeight,
+                                fontWeight = hintWeight,
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Clip,
-                                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                                style = FLYPY14_TEXT_STYLE
                             )
                         }
                     }
@@ -1032,56 +1297,68 @@ private fun Flypy14LetterKey(
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(vertical = 0.dp, horizontal = 4.dp),
+                        .padding(
+                            top = keyMetrics.contentTopPadding,
+                            bottom = keyMetrics.contentBottomPadding,
+                            start = 4.dp,
+                            end = 4.dp
+                        ),
                     horizontalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = spec.leftChar.uppercaseChar().toString(),
                         color = palette.keyTextPrimary,
-                        fontSize = 15.5.sp,
-                        lineHeight = 16.5.sp,
-                        fontWeight = FontWeight.Normal,
+                        fontSize = keyMetrics.letterSize,
+                        lineHeight = keyMetrics.letterLineHeight,
+                        fontWeight = letterWeight,
                         maxLines = 1,
-                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                        style = FLYPY14_TEXT_STYLE
                     )
                     Text(
                         text = spec.leftHint,
-                        color = palette.keyTextMuted.copy(alpha = 0.62f),
-                        fontSize = 8.5.sp,
-                        lineHeight = 9.5.sp,
-                        fontWeight = FontWeight.Medium,
+                        color = palette.keyTextMuted.copy(alpha = hintIdleAlpha),
+                        fontSize = keyMetrics.hintSize,
+                        lineHeight = keyMetrics.hintLineHeight,
+                        fontWeight = hintWeight,
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Clip,
-                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                        style = FLYPY14_TEXT_STYLE
                     )
                 }
             } else {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(top = 11.dp, bottom = 2.dp, start = 4.dp, end = 4.dp),
+                        .padding(
+                            top = keyMetrics.contentTopPadding,
+                            bottom = keyMetrics.contentBottomPadding,
+                            start = 3.dp,
+                            end = 3.dp
+                        ),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
                     Text(
                         text = spec.leftChar.uppercaseChar().toString(),
                         color = palette.keyTextPrimary,
-                        fontSize = 17.5.sp,
-                        fontWeight = FontWeight.Normal,
+                        fontSize = keyMetrics.letterSize,
+                        lineHeight = keyMetrics.letterLineHeight,
+                        fontWeight = letterWeight,
                         maxLines = 1,
-                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                        style = FLYPY14_TEXT_STYLE
                     )
                     Text(
                         text = spec.leftHint,
-                        color = palette.keyTextMuted.copy(alpha = 0.62f),
-                        fontSize = 7.5.sp,
-                        fontWeight = FontWeight.Medium,
+                        color = palette.keyTextMuted.copy(alpha = hintIdleAlpha),
+                        fontSize = keyMetrics.hintSize,
+                        lineHeight = keyMetrics.hintLineHeight,
+                        fontWeight = hintWeight,
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Clip,
-                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                        style = FLYPY14_TEXT_STYLE
                     )
                 }
             }
@@ -1130,23 +1407,26 @@ private fun Flypy14KeyMagnifierBubble(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
+            val primarySp = if (preview.primaryLabel.length > 1) 19f else 23f
             Text(
                 text = preview.primaryLabel,
                 color = if (preview.isHighlighted) TypeFreeEmerald else palette.keyTextPrimary,
-                fontSize = if (preview.primaryLabel.length > 1) 19.sp else 23.sp,
+                fontSize = primarySp.sp,
+                lineHeight = (primarySp * 1.12f).sp,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
-                style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                style = FLYPY14_TEXT_STYLE
             )
             if (!preview.hintLabel.isNullOrBlank()) {
                 Text(
                     text = preview.hintLabel,
                     color = palette.keyTextMuted,
                     fontSize = 8.5.sp,
+                    lineHeight = (8.5f * 1.48f).sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Clip,
-                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                    style = FLYPY14_TEXT_STYLE
                 )
             }
         }
@@ -1331,94 +1611,224 @@ private fun Flypy14PunctKey(
 @Composable
 private fun Flypy14SpaceBarKey(
     isVoiceRecording: Boolean = false,
+    inputSessionToken: Int = 0,
+    isComposing14: Boolean = false,
     onTap: () -> Unit,
     onMoveCursorByStep: (Int) -> Unit,
     onStartVoiceDictation: () -> Unit,
     onStopVoiceDictation: () -> Unit,
+    onCancelVoiceDictation: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = LocalTypeFreeKeyboardPalette.current
+    val context = LocalContext.current
     val view = LocalView.current
     val density = LocalDensity.current
+    val windowInfo = LocalWindowInfo.current
     val cursorStepPx = with(density) { 10.dp.toPx() }
     val slideStartPx = with(density) { 12.dp.toPx() }
+    val verticalAbortPx = with(density) { 18.dp.toPx() }
+    val voiceCancelUpPx = with(density) { 40.dp.toPx() }
 
+    val currentIsComposing14 by rememberUpdatedState(isComposing14)
     val currentOnTap by rememberUpdatedState(onTap)
     val currentOnMoveCursor by rememberUpdatedState(onMoveCursorByStep)
     val currentOnStartVoice by rememberUpdatedState(onStartVoiceDictation)
     val currentOnStopVoice by rememberUpdatedState(onStopVoiceDictation)
+    val currentOnCancelVoice by rememberUpdatedState(onCancelVoiceDictation)
+
+    val gesture = remember(cursorStepPx, slideStartPx, verticalAbortPx, voiceCancelUpPx) {
+        Flypy14SpaceGesture(
+            longPressMs = Flypy14SpaceGesture.DEFAULT_LONG_PRESS_MS,
+            slideStartPx = slideStartPx,
+            cursorStepPx = cursorStepPx,
+            verticalAbortPx = verticalAbortPx,
+            voiceCancelUpPx = voiceCancelUpPx
+        )
+    }
 
     var isPressed by remember { mutableStateOf(false) }
     var isCursorSliding by remember { mutableStateOf(false) }
     var isVoiceHolding by remember { mutableStateOf(false) }
+    var isVoiceCancelArmed by remember { mutableStateOf(false) }
+    var micPermissionDeniedToken by remember { mutableLongStateOf(0L) }
+    var activeLongPressJob by remember { mutableStateOf<Job?>(null) }
+
+    fun hasRecordAudioPermission(): Boolean =
+        ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+
+    fun syncUiFromGesture() {
+        val wasCancelArmed = isVoiceCancelArmed
+        isPressed = gesture.isPressed
+        isCursorSliding = gesture.isCursorSliding
+        isVoiceHolding = gesture.isVoiceHolding
+        isVoiceCancelArmed = gesture.isVoiceCancelArmed
+        if (!wasCancelArmed && isVoiceCancelArmed) {
+            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        }
+    }
+
+    fun dispatchEffect(effect: Flypy14SpaceGesture.Effect) {
+        when (effect) {
+            Flypy14SpaceGesture.Effect.None -> Unit
+            Flypy14SpaceGesture.Effect.TapSpace -> currentOnTap()
+            is Flypy14SpaceGesture.Effect.MoveCursor -> currentOnMoveCursor(effect.steps)
+            Flypy14SpaceGesture.Effect.StartVoice -> {
+                if (hasRecordAudioPermission()) {
+                    micPermissionDeniedToken = 0L
+                    view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    currentOnStartVoice()
+                } else {
+                    // Pre-check failed: abort locally without emitting Down/Up/Cancel to voice backend
+                    gesture.onFocusLost()
+                    syncUiFromGesture()
+                    micPermissionDeniedToken += 1L
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                }
+            }
+            Flypy14SpaceGesture.Effect.StopVoice -> currentOnStopVoice()
+            Flypy14SpaceGesture.Effect.CancelVoice -> currentOnCancelVoice()
+        }
+    }
+
+    fun cancelActiveGestureForFocusLoss() {
+        activeLongPressJob?.cancel()
+        activeLongPressJob = null
+        val effect = gesture.onFocusLost()
+        syncUiFromGesture()
+        dispatchEffect(effect)
+    }
+
+    LaunchedEffect(windowInfo.isWindowFocused) {
+        if (!windowInfo.isWindowFocused) {
+            cancelActiveGestureForFocusLoss()
+        }
+    }
+
+    LaunchedEffect(inputSessionToken) {
+        micPermissionDeniedToken = 0L
+        cancelActiveGestureForFocusLoss()
+    }
+
+    LaunchedEffect(micPermissionDeniedToken) {
+        if (micPermissionDeniedToken > 0L) {
+            delay(2000L)
+            micPermissionDeniedToken = 0L
+        }
+    }
+
+    DisposableEffect(gesture) {
+        onDispose {
+            activeLongPressJob?.cancel()
+            activeLongPressJob = null
+            val effect = gesture.onFocusLost()
+            dispatchEffect(effect)
+        }
+    }
+
     val isVoiceActive = isVoiceHolding || isVoiceRecording
+    val showMicPermissionDenied = micPermissionDeniedToken > 0L
 
     Box(
         modifier = modifier
-            .pointerInput(Unit) {
+            .pointerInput(gesture, inputSessionToken) {
                 coroutineScope {
                     val outerScope = this
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         down.consume()
-                        val startPos = down.position
-                        isPressed = true
-                        var isSliding = false
-                        var voiceTriggered = false
-                        var accumulatedDx = 0f
-                        var prevX = startPos.x
+                        if (currentIsComposing14) {
+                            Flypy14Timing.touch()
+                        }
+                        val downEffect = gesture.onDown(
+                            pointerId = down.id.value,
+                            x = down.position.x,
+                            y = down.position.y,
+                            nowMs = down.uptimeMillis
+                        )
+                        syncUiFromGesture()
+                        dispatchEffect(downEffect)
 
-                        val longPressJob = outerScope.launch {
-                            delay(240L)
-                            if (!isSliding && !voiceTriggered) {
-                                voiceTriggered = true
-                                isVoiceHolding = true
-                                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                                currentOnStartVoice()
+                        if (gesture.isLongPressPending) {
+                            activeLongPressJob?.cancel()
+                            activeLongPressJob = outerScope.launch {
+                                delay(gesture.longPressMs)
+                                val timeoutEffect = gesture.onLongPressTimeout()
+                                syncUiFromGesture()
+                                dispatchEffect(timeoutEffect)
                             }
                         }
 
-                        var completed = false
                         try {
                             while (true) {
                                 val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                val totalDx = change.position.x - startPos.x
-                                if (!voiceTriggered && !isSliding && abs(totalDx) >= slideStartPx) {
-                                    isSliding = true
-                                    isCursorSliding = true
-                                    longPressJob.cancel()
+                                val pressedCount = event.changes.count { it.pressed }
+                                val hasOtherPointerDown = event.changes.any { it.id != down.id && it.pressed }
+                                if (pressedCount > 1 || hasOtherPointerDown) {
+                                    activeLongPressJob?.cancel()
+                                    activeLongPressJob = null
+                                    val multiTouchEffect = gesture.onMultiTouch()
+                                    syncUiFromGesture()
+                                    dispatchEffect(multiTouchEffect)
                                 }
-                                if (isSliding) {
-                                    val delta = change.position.x - prevX
-                                    accumulatedDx += delta
-                                    val steps = (accumulatedDx / cursorStepPx).toInt()
-                                    if (steps != 0) {
-                                        currentOnMoveCursor(steps)
-                                        accumulatedDx -= steps * cursorStepPx
-                                    }
-                                    change.consume()
-                                }
-                                prevX = change.position.x
-                                if (!change.pressed) {
-                                    change.consume()
-                                    completed = true
+
+                                val change = event.changes.firstOrNull { it.id == down.id }
+                                if (change == null) {
+                                    activeLongPressJob?.cancel()
+                                    activeLongPressJob = null
+                                    val missingEffect = gesture.onSystemCancel()
+                                    syncUiFromGesture()
+                                    dispatchEffect(missingEffect)
                                     break
+                                }
+
+                                if (!change.pressed) {
+                                    activeLongPressJob?.cancel()
+                                    activeLongPressJob = null
+                                    val endEffect = if (change.isConsumed) {
+                                        gesture.onSystemCancel()
+                                    } else {
+                                        change.consume()
+                                        gesture.onUp(
+                                            pointerId = down.id.value,
+                                            x = change.position.x,
+                                            y = change.position.y,
+                                            nowMs = change.uptimeMillis
+                                        )
+                                    }
+                                    syncUiFromGesture()
+                                    dispatchEffect(endEffect)
+                                    break
+                                }
+
+                                if (gesture.phase != Flypy14SpaceGesture.Phase.ABORTED) {
+                                    val moveEffect = gesture.onMove(
+                                        pointerId = down.id.value,
+                                        x = change.position.x,
+                                        y = change.position.y,
+                                        activePointerCount = pressedCount,
+                                        nowMs = change.uptimeMillis
+                                    )
+                                    if (!gesture.isLongPressPending) {
+                                        activeLongPressJob?.cancel()
+                                        activeLongPressJob = null
+                                    }
+                                    syncUiFromGesture()
+                                    dispatchEffect(moveEffect)
+                                    if (gesture.isCursorSliding || gesture.isVoiceHolding) {
+                                        change.consume()
+                                    }
                                 }
                             }
                         } finally {
-                            longPressJob.cancel()
-                            val shouldStopVoice = voiceTriggered
-                            isPressed = false
-                            isCursorSliding = false
-                            isVoiceHolding = false
-                            if (shouldStopVoice) {
-                                currentOnStopVoice()
-                            }
-                        }
-
-                        if (completed && !isSliding && !voiceTriggered) {
-                            currentOnTap()
+                            activeLongPressJob?.cancel()
+                            activeLongPressJob = null
+                            val fallbackEffect = gesture.onSystemCancel()
+                            syncUiFromGesture()
+                            dispatchEffect(fallbackEffect)
                         }
                     }
                 }
@@ -1426,24 +1836,49 @@ private fun Flypy14SpaceBarKey(
             .padding(horizontal = FLYPY14_CELL_HPAD, vertical = FLYPY14_CELL_VPAD)
     ) {
         Flypy14KeycapSurface(
-            isPressed = isPressed && !isVoiceActive,
+            isPressed = isPressed && !isVoiceActive && !showMicPermissionDenied,
             cornerRadius = FLYPY14_KEY_CORNER,
             faceColor = when {
+                isVoiceCancelArmed -> if (palette.isDark) Color(0xFF451A1A) else Color(0xFFFEE2E2)
                 isVoiceActive -> palette.capsuleSelectedBg
+                showMicPermissionDenied && !isCursorSliding -> if (palette.isDark) Color(0xFF3F2A14) else Color(0xFFFFF7ED)
                 isPressed -> palette.keyBorder
                 else -> palette.keyCapBg
             },
-            borderColor = if (isVoiceActive) TypeFreeEmerald.copy(alpha = 0.72f) else palette.keyBorder.copy(alpha = 0.50f),
+            borderColor = when {
+                isVoiceCancelArmed -> if (palette.isDark) Color(0xFFF87171).copy(alpha = 0.80f) else Color(0xFFDC2626).copy(alpha = 0.72f)
+                isVoiceActive -> TypeFreeEmerald.copy(alpha = 0.72f)
+                showMicPermissionDenied && !isCursorSliding -> if (palette.isDark) Color(0xFFFBBF24).copy(alpha = 0.78f) else Color(0xFFD97706).copy(alpha = 0.70f)
+                else -> palette.keyBorder.copy(alpha = 0.50f)
+            },
             shadowColor = palette.keyShadow
         ) {
-            if (isVoiceActive) {
+            if (isVoiceCancelArmed) {
                 Text(
-                    text = tr("🎙 聆听中 · 松手上屏", "🎙 Listening · Release", "🎙 聆聽中 · 放開上屏"),
-                    color = if (palette.isDark) Color(0xFF6EE7B7) else Color(0xFF047857),
-                    fontSize = 11.5.sp,
+                    text = tr("松手取消", "Release\nto cancel", "放開取消"),
+                    color = if (palette.isDark) Color(0xFFFCA5A5) else Color(0xFFB91C1C),
+                    fontSize = 10.5.sp,
+                    lineHeight = 12.sp,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 1,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 4.dp)
+                )
+            } else if (isVoiceActive) {
+                Text(
+                    text = tr("录音中\n上滑取消", "Listening\nSwipe up", "錄音中\n上滑取消"),
+                    color = if (palette.isDark) Color(0xFF6EE7B7) else Color(0xFF047857),
+                    fontSize = 10.5.sp,
+                    lineHeight = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
                     modifier = Modifier
                         .align(Alignment.Center)
                         .padding(horizontal = 4.dp)
@@ -1457,6 +1892,85 @@ private fun Flypy14SpaceBarKey(
                     maxLines = 1,
                     modifier = Modifier.align(Alignment.Center)
                 )
+            } else if (showMicPermissionDenied) {
+                Text(
+                    text = tr("需麦克风权限", "Mic access\nneeded", "需麥克風權限"),
+                    color = if (palette.isDark) Color(0xFFFDE68A) else Color(0xFFB45309),
+                    fontSize = 10.5.sp,
+                    lineHeight = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false)),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 4.dp)
+                )
+            } else if (Flypy14Ux.VISUAL) {
+                // Subtle "空格" label + compact mic icon (preserves 240ms voice dictation, swipe-up cancel, tap, and cursor slide)
+                val iconColor = palette.keyTextPrimary.copy(alpha = 0.76f)
+                Row(
+                    modifier = Modifier.align(Alignment.Center),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = tr("空格", "Space", "空格"),
+                        color = palette.keyTextMuted.copy(alpha = 0.80f),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Normal,
+                        maxLines = 1,
+                        style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
+                    )
+                    Canvas(
+                        modifier = Modifier.size(width = 13.dp, height = 16.dp)
+                    ) {
+                        val strokePx = 1.4.dp.toPx()
+                        val cx = size.width / 2f
+
+                        val capW = 4.6.dp.toPx()
+                        val capH = 7.2.dp.toPx()
+                        val capTop = 1.dp.toPx()
+                        drawRoundRect(
+                            color = iconColor,
+                            topLeft = Offset(cx - capW / 2f, capTop),
+                            size = Size(capW, capH),
+                            cornerRadius = CornerRadius(capW / 2f, capW / 2f),
+                            style = Stroke(width = strokePx)
+                        )
+
+                        val cupW = 8.2.dp.toPx()
+                        val cupH = 6.2.dp.toPx()
+                        val cupTop = capTop + 3.dp.toPx()
+                        drawArc(
+                            color = iconColor,
+                            startAngle = 0f,
+                            sweepAngle = 180f,
+                            useCenter = false,
+                            topLeft = Offset(cx - cupW / 2f, cupTop),
+                            size = Size(cupW, cupH),
+                            style = Stroke(width = strokePx, cap = StrokeCap.Round)
+                        )
+
+                        val cupBottom = cupTop + cupH
+                        val stemBottom = cupBottom + 2.4.dp.toPx()
+                        drawLine(
+                            color = iconColor,
+                            start = Offset(cx, cupBottom),
+                            end = Offset(cx, stemBottom),
+                            strokeWidth = strokePx,
+                            cap = StrokeCap.Round
+                        )
+                        drawLine(
+                            color = iconColor,
+                            start = Offset(cx - 2.6.dp.toPx(), stemBottom),
+                            end = Offset(cx + 2.6.dp.toPx(), stemBottom),
+                            strokeWidth = strokePx,
+                            cap = StrokeCap.Round
+                        )
+                    }
+                }
             } else {
                 // iFlytek-style Mic capsule + U-cup + stem centered above rounded spacebar bracket
                 val iconColor = palette.keyTextPrimary.copy(alpha = 0.78f)
@@ -1696,13 +2210,9 @@ fun BuiltInFlypy14KeyboardHost(
         onEnterOrNewline = { onAction(ImeUiAction.EnterOrNewline) },
         onSwitchToVoice = { onAction(ImeUiAction.SelectTab(KeyboardTabMode.VOICE)) },
         isVoiceRecording = uiState.voicePhase is VoicePhase.Recording,
-        onStartVoiceDictation = {
-            if (uiState.flypyComposingCode.isNotEmpty()) {
-                onAction(ImeUiAction.FlushFlypyComposing)
-            }
-            onAction(ImeUiAction.MicPressDown(VoiceIntentMode.DICTATE))
-        },
-        onStopVoiceDictation = { onAction(ImeUiAction.MicPressUp) },
+        onStartVoiceDictation = { onAction(ImeUiAction.Flypy14VoiceDown) },
+        onStopVoiceDictation = { onAction(ImeUiAction.Flypy14VoiceUp) },
+        onCancelVoiceDictation = { onAction(ImeUiAction.Flypy14VoiceCancel) },
         onSwitchSystemIme = { onAction(ImeUiAction.SwitchKeyboard) },
         inputSessionToken = uiState.inputSessionToken,
         showKeyPopupPreview = showKeyPopupPreview,

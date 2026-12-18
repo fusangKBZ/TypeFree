@@ -450,8 +450,9 @@ class NeuralRerankerPipelineTest {
         assertTrue(cands.size >= 5)
         assertEquals("你住的也太远了", cands[0].text)
         assertEquals("你住得也太远了", cands[1].text)
-        assertEquals("不住的也太远了", cands[2].text)
-        assertEquals("不知的也太远了", cands[3].text)
+        // Shorter word "不住" surfaces immediately after Top-2 full sentences instead of being buried behind 4+ sentences
+        assertEquals("不住", cands[2].text)
+        assertEquals("不住的也太远了", cands[3].text)
 
         // Selecting rescued synthetic beam candidate commits text cleanly without calling Rime index
         val res = engine.select(1)
@@ -459,11 +460,11 @@ class NeuralRerankerPipelineTest {
         assertEquals("你住得也太远了", (res as EngineResult.Commit).text)
         assertEquals(-1, fakeClient.lastSelectedIndex)
 
-        // Re-type and select Rime-overlapping slot 2 ("不住的也太远了") -> must preserve exact Rime index 0!
+        // Re-type and select Rime-overlapping overflow sentence ("不住的也太远了" at slot 3) -> preserves exact Rime index 0!
         for (ch in "BUCUDETETDTElE") {
             engine.onKey(KeyInput.CharKey(ch))
         }
-        engine.select(2)
+        engine.select(3)
         assertEquals(0, fakeClient.lastSelectedIndex)
     }
 
@@ -649,12 +650,56 @@ class NeuralRerankerPipelineTest {
             rimeBridge = fakeClient,
             initialScheme = InputScheme.RIME_DOUBLE_PINYIN_FLYPY_14
         )
-        assertEquals(10, RimeInputEngine.DEFAULT_PAGE_SIZE)
+        assertEquals(24, RimeInputEngine.DEFAULT_PAGE_SIZE)
         engine.clear()
-        assertEquals(10, fakeClient.pageSize)
-
-        engine.requestMoreCandidates(24)
         assertEquals(24, fakeClient.pageSize)
+
+        engine.requestMoreCandidates(60)
+        assertEquals(60, fakeClient.pageSize)
+    }
+
+    @Test
+    fun candidateContextReranker_capsFrontSentencesAndPromotesAccessibleSingleCharsWithExactRimeIndex() {
+        val reranker = CandidateContextReranker()
+        val rimeMeta = listOf(
+            RimeCandidate("今天天气真好", isSentence = true, isFullCoverage = true),
+            RimeCandidate("今天天气真豪", isSentence = true, isFullCoverage = true),
+            RimeCandidate("今天天气真号", isSentence = true, isFullCoverage = true),
+            RimeCandidate("今天天气针好", isSentence = true, isFullCoverage = true),
+            RimeCandidate("今天天气", isSentence = false, isFullCoverage = false),
+            RimeCandidate("今天", isSentence = false, isFullCoverage = false),
+            RimeCandidate("进天", isSentence = false, isFullCoverage = false),
+            RimeCandidate("金田", isSentence = false, isFullCoverage = false),
+            RimeCandidate("今", isSentence = false, isFullCoverage = false),
+            RimeCandidate("进", isSentence = false, isFullCoverage = false)
+        )
+        val cands = rimeMeta.map { FlypyCandidate(it.text) }
+
+        val out = reranker.rerank(
+            rimeCandidates = cands,
+            rimeCandidateMeta = rimeMeta
+        )
+        // Front full-coverage sentences capped at 2, followed immediately by words, then top 2 single chars at indices 4..5
+        assertEquals("今天天气真好", out[0].candidate.text)
+        assertEquals(0, out[0].originalRimeIndex)
+        assertEquals("今天天气真豪", out[1].candidate.text)
+        assertEquals(1, out[1].originalRimeIndex)
+        assertEquals("今天天气", out[2].candidate.text)
+        assertEquals(4, out[2].originalRimeIndex)
+        assertEquals("今天", out[3].candidate.text)
+        assertEquals(5, out[3].originalRimeIndex)
+        assertEquals("今", out[4].candidate.text)
+        assertEquals(8, out[4].originalRimeIndex)
+        assertEquals("进", out[5].candidate.text)
+        assertEquals(9, out[5].originalRimeIndex)
+
+        // Fixed candidate order must remain strictly untouched
+        val fixed = reranker.rerank(
+            rimeCandidates = cands,
+            rimeCandidateMeta = rimeMeta,
+            isFixedCandidateOrder = true
+        )
+        assertEquals(cands.map { it.text }, fixed.map { it.candidate.text })
     }
 
     @Test
@@ -965,5 +1010,34 @@ class NeuralRerankerPipelineTest {
         )
         assertEquals(resolved.bridgeWords, capturedBridges)
         assertEquals("直接打一串很长的句子", out[0].candidate.text)
+    }
+
+    @Test
+    fun neuralRerankerPolicy_acceptsBothV2ChineseImeLmAndTypeneoLmV3SafetensorsHeaders() {
+        fun writeFakeSafetensors(name: String, format: String): java.io.File {
+            val f = java.io.File.createTempFile(name, ".safetensors")
+            f.deleteOnExit()
+            val hdr = "{\"__metadata__\":{\"format\":\"$format\",\"quant_type\":\"Q4_0\"}}".toByteArray(Charsets.UTF_8)
+            val lenBuf = java.nio.ByteBuffer.allocate(8).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                .putLong(hdr.size.toLong()).array()
+            val body = ByteArray(2048)
+            f.outputStream().use { out ->
+                out.write(lenBuf)
+                out.write(hdr)
+                out.write(body)
+            }
+            return f
+        }
+
+        val v2File = writeFakeSafetensors("test_v2_", "chinese-ime-lm")
+        val v3File = writeFakeSafetensors("test_v3_", "typeneo-lm-v3")
+        val badFile = writeFakeSafetensors("test_bad_", "unknown-format")
+
+        assertEquals("chinese-ime-lm", NeuralRerankerPolicy.detectSafetensorsFormat(v2File))
+        assertTrue(NeuralRerankerPolicy.hasValidSafetensorsHeader(v2File))
+        assertEquals("typeneo-lm-v3", NeuralRerankerPolicy.detectSafetensorsFormat(v3File))
+        assertTrue(NeuralRerankerPolicy.hasValidSafetensorsHeader(v3File))
+        assertNull(NeuralRerankerPolicy.detectSafetensorsFormat(badFile))
+        assertFalse(NeuralRerankerPolicy.hasValidSafetensorsHeader(badFile))
     }
 }

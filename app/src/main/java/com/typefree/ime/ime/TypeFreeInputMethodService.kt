@@ -9,10 +9,13 @@ import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
@@ -30,6 +33,7 @@ import com.typefree.ime.TypeFreeApp
 import com.typefree.ime.audio.WavAudioRecorder
 import com.typefree.ime.bubble.CapturedChatContext
 import com.typefree.ime.data.AppRepository
+import com.typefree.ime.data.EngineCoreMode
 import com.typefree.ime.data.HistoryRetention
 import com.typefree.ime.data.InputScheme
 import com.typefree.ime.data.KeyboardHeightMode
@@ -38,7 +42,12 @@ import com.typefree.ime.data.VoiceIntentMode
 import com.typefree.ime.data.stats.SchemeStatsKeys
 import com.typefree.core.ime.coordinator.DirectCommandType
 import com.typefree.ime.commit.AndroidCommitExecutor
+import com.typefree.ime.ime.engine.Flypy14Timing
 import com.typefree.ime.ime.engine.RimeDeploymentState
+import com.typefree.ime.ime.engine.RimeInputEngine
+import com.typefree.ime.ime.v2.L2ArbiterCoordinator
+import com.typefree.imecore.TypeNeoV2Bridge
+import com.typefree.rime.NeuralRerankerBridge
 import com.typefree.ime.ime.clipboard.ClipboardFilterTab
 import com.typefree.ime.network.AiPipelineEngine
 import com.typefree.ime.ui.AppDestinations
@@ -74,6 +83,7 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
     private var autoLearnToastJob: Job? = null
     private var quickToastJob: Job? = null
     private var freshClipBannerJob: Job? = null
+    private var protectedVoiceToast: android.widget.Toast? = null
     private val staticPredictorReloading = AtomicBoolean(false)
     private val staticPredictorReloadPending = AtomicBoolean(false)
 
@@ -88,6 +98,9 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
     private var androidCommitExecutor: AndroidCommitExecutor? = null
     private var currentEditorFieldId: Int = 0
     private var lastEditorTextSyncMs: Long = 0L
+    private var consumedBackKeyDownForCandidateSheet: Boolean = false
+    private var candidateSheetBackCallback: Any? = null
+    private var candidateSheetBackRegistered: Boolean = false
 
     // Auto-Learned Dictionary (`Auto-added`) tracking state
     private var lastDictatedFullText: String? = null
@@ -104,8 +117,23 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
         host = this,
         audioRecorderProvider = { audioRecorder },
         onExternalCommitToEngine = { text -> typingController.recordExternalCommit(text) },
-        onResetComposing = { typingController.resetComposing() }
+        onResetComposing = { typingController.resetComposing() },
+        onFlushFlypy14Composing = { typingController.flushFlypyComposing() },
+        flypy14ComposingSnapshotProvider = { typingController.captureFlypy14VoiceComposingState() },
+        onShowProtectedVoiceHint = { message -> showProtectedVoiceSystemToast(message) }
     )
+
+    private fun showProtectedVoiceSystemToast(message: String) {
+        if (message.isBlank()) return
+        serviceScope.launch(Dispatchers.Main.immediate) {
+            runCatching {
+                protectedVoiceToast?.cancel()
+                protectedVoiceToast = android.widget.Toast
+                    .makeText(applicationContext, message, android.widget.Toast.LENGTH_SHORT)
+                    .also { it.show() }
+            }
+        }
+    }
 
     private fun scheduleStaticPredictorReload(sharedDir: File) {
         if (!staticPredictorReloading.compareAndSet(false, true)) {
@@ -149,13 +177,32 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
                 activeLiftLevel = initialSettings.keyboardLiftLevel
             )
         }
-        typingController.rimeInputEngine = TypeFreeApp.instance.rimeInputEngine
+        typingController.l2ArbiterCoordinator = L2ArbiterCoordinator(
+            client = TypeFreeApp.instance.localAiClient,
+            enabledProvider = { repository.settings.value.v2L2ArbiterEnabled }
+        )
+        val nativeEngineV2 = typingController.createDefaultNativeEngineV2(
+            initialScheme = initialSettings.inputScheme
+        )
+        val engineRouter = typingController.attachEngineRouter(
+            classicEngine = TypeFreeApp.instance.rimeInputEngine,
+            v2Engine = nativeEngineV2
+        )
+        TypeFreeApp.instance.rimeDataManager.skipRimeRebuildWhenV2Active = {
+            engineRouter.isV2Active()
+        }
         typingController.onUndoRequested = { performUndo() }
         typingController.isRimeReady = TypeFreeApp.instance.rimeDataManager.isReady
         TypeFreeApp.instance.ensureRimeDeployed()
         serviceScope.launch(Dispatchers.IO) {
             runCatching {
                 typingController.staticPredictor.loadFromContextIfAvailable(applicationContext)
+            }
+            runCatching {
+                typingController.symSpellEnglishEngine.loadFromContextAssets(applicationContext)
+            }
+            runCatching {
+                initializeNativeEngineV2Async(nativeEngineV2, engineRouter)
             }
         }
         serviceScope.launch {
@@ -172,7 +219,7 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
                 }
                 _imeState.update { prev ->
                     prev.copy(
-                        isRimeDeploying = prev.activeInputScheme.usesRime && !ready,
+                        isRimeDeploying = if (engineRouter.isV2Active()) false else prev.activeInputScheme.usesRime && !ready,
                         codetableEnhancerActive = false,
                         singleCharModeEnabled = false,
                         pinnedWordsForCurrentCode = emptySet()
@@ -196,6 +243,7 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
         serviceScope.launch {
             var lastFlypySetting: Boolean? = null
             var lastScheme: InputScheme? = null
+            var lastEngineCoreMode: EngineCoreMode? = null
             var lastFixedOrder: Boolean? = null
             var lastIncognito: Boolean? = null
             var lastHeightLevel: Int? = null
@@ -204,10 +252,15 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
             repository.settings.collect { currentSettings ->
                 val isFirstEmission = lastScheme == null
                 val schemeChanged = lastScheme != null && lastScheme != currentSettings.inputScheme
-                if (isFirstEmission || schemeChanged) {
-                    TypeFreeApp.instance.rimeInputEngine.setInputScheme(currentSettings.inputScheme)
+                val coreModeChanged = lastEngineCoreMode != null && lastEngineCoreMode != currentSettings.engineCoreMode
+                if (isFirstEmission || schemeChanged || coreModeChanged) {
+                    typingController.engineRouter?.syncModeAndScheme(currentSettings.inputScheme)
+                        ?: TypeFreeApp.instance.rimeInputEngine.setInputScheme(currentSettings.inputScheme)
                     lastScheme = currentSettings.inputScheme
-                    if (schemeChanged) {
+                    lastEngineCoreMode = currentSettings.engineCoreMode
+                    if (schemeChanged || coreModeChanged) {
+                        resetFlypy14SessionPrivacyAndTiming()
+                        voiceController.cancelFlypy14VoiceIfActive()
                         typingController.resetComposing()
                     }
                 }
@@ -240,7 +293,7 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
                             codetableEnhancerActive = false,
                             singleCharModeEnabled = false,
                             pinnedWordsForCurrentCode = emptySet(),
-                            isRimeDeploying = currentSettings.inputScheme.usesRime && !typingController.isRimeReady,
+                            isRimeDeploying = if (typingController.engineRouter?.isV2Active() == true) false else currentSettings.inputScheme.usesRime && !typingController.isRimeReady,
                             activeHeightLevel = currentSettings.keyboardHeightLevel,
                             activeHeightMode = currentSettings.keyboardHeightMode,
                             activeLiftLevel = currentSettings.keyboardLiftLevel,
@@ -271,9 +324,96 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
         }
     }
 
+    private fun initializeNativeEngineV2Async(
+        v2Engine: com.typefree.ime.ime.engine.v2.Flypy14NativeEngineV2,
+        router: com.typefree.ime.ime.engine.v2.EngineRouter
+    ) {
+        val baseDir = File(filesDir, "typeneo_v2").apply { mkdirs() }
+        val baseTdatFile = File(baseDir, "base_v2.tdat")
+        val assetExtracted = runCatching {
+            val assetHeader = runCatching {
+                assets.open("predict/base_v2.tdat").use { input ->
+                    val buf = ByteArray(64)
+                    var off = 0
+                    while (off < 64) {
+                        val n = input.read(buf, off, 64 - off)
+                        if (n <= 0) break
+                        off += n
+                    }
+                    if (off == 64) buf else null
+                }
+            }.getOrNull()
+            val needsCopy = com.typefree.ime.ime.engine.v2.Tdat2DeltaWriter.needsBaseAssetRefresh(
+                baseTdatFile,
+                assetHeader
+            )
+            if (needsCopy) {
+                val tmp = File(baseDir, "base_v2.tdat.tmp")
+                assets.open("predict/base_v2.tdat").use { input ->
+                    tmp.outputStream().use { out -> input.copyTo(out) }
+                }
+                if (!tmp.renameTo(baseTdatFile)) {
+                    tmp.copyTo(baseTdatFile, overwrite = true)
+                    tmp.delete()
+                }
+            }
+            baseTdatFile.isFile && baseTdatFile.length() > 0L
+        }.getOrDefault(false)
+
+        if (assetExtracted && TypeNeoV2Bridge.isNativeLoaded()) {
+            val ok = TypeNeoV2Bridge.initBaseLexicon(baseTdatFile.absolutePath)
+            v2Engine.isBaseLexiconReady = ok
+            if (ok) {
+                val dm = TypeFreeApp.instance.rimeDataManager
+                runCatching { dm.mountAllEnabledV2DeltaShards() }
+                runCatching { TypeFreeApp.instance.scheduleLiveHotwordsRefreshIfStale() }
+                runCatching {
+                    val legacyPicks = File(noBackupFilesDir, "candidate-picks.tsv")
+                        .takeIf { it.isFile }
+                        ?: File(filesDir, "candidate-picks.tsv")
+                    typingController.userMemory.migrateLegacySelectionHistoryIfNeeded(legacyPicks)
+                    typingController.userMemory.syncVoiceDictionary(repository.settings.value.dictionary)
+                    v2Engine.hydrateUserMemoryToNative()
+                }
+                if (!TypeNeoV2Bridge.isNeuralLoaded() && dm.installedNeuralModelFile() != null) {
+                    runCatching { dm.syncNeuralRerankerRuntime() }
+                }
+                router.refreshActiveMode()
+                if (router.isV2Active()) {
+                    _imeState.update { it.copy(isRimeDeploying = false) }
+                }
+            }
+        }
+    }
+
+    private fun activeRimeEngine(): RimeInputEngine? {
+        return typingController.classicRimeEngineOrNull()
+            ?: runCatching { TypeFreeApp.instance.rimeInputEngine }.getOrNull()
+    }
+
+    private fun cancelSelectionUndoAndFreezeEngine() {
+        val engine = activeRimeEngine()
+        engine?.selectionHistory?.cancelUndo()
+        typingController.freezeActiveEngineCandidates()
+    }
+
+    private fun resetFlypy14SessionPrivacyAndTiming() {
+        Flypy14Timing.end()
+        NeuralRerankerBridge.cancelPending(clearPrefix = true)
+        TypeNeoV2Bridge.cancelPending(clearPrefixCache = true)
+        typingController.nativeEngineV2?.refreshSessionContext(clearBefore = true)
+    }
+
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
-        currentEditorFieldId = attribute?.fieldId ?: 0
+        resetFlypy14SessionPrivacyAndTiming()
+        val nextFieldId = attribute?.fieldId ?: 0
+        if (!restarting || nextFieldId != currentEditorFieldId) {
+            voiceController.cancelFlypy14VoiceIfActive()
+        }
+        cancelSelectionUndoAndFreezeEngine()
+        typingController.invalidateFlypy14ClearUndo()
+        currentEditorFieldId = nextFieldId
         if (!restarting) {
             lastDictatedFullText = null
             lastDictatedAtMs = 0L
@@ -286,13 +426,22 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
-        currentEditorFieldId = info?.fieldId ?: 0
+        val nextFieldId = info?.fieldId ?: 0
+        val nextPackage = info?.packageName.orEmpty()
+        if (!restarting ||
+            nextFieldId != currentEditorFieldId ||
+            (nextPackage.isNotEmpty() && nextPackage != _imeState.value.targetPackage)
+        ) {
+            resetFlypy14SessionPrivacyAndTiming()
+        }
+        currentEditorFieldId = nextFieldId
         info?.packageName?.let { typingController.onAppContextChanged(it) }
         repository.setImeWindowVisible(true)
         val latestHeightLevel = repository.settings.value.keyboardHeightLevel
         val latestHeightMode = repository.settings.value.keyboardHeightMode
         val latestLiftLevel = repository.settings.value.keyboardLiftLevel
         if (!restarting) {
+            voiceController.cancelFlypy14VoiceIfActive()
             typingController.resetComposing()
             _imeState.update {
                 it.copy(
@@ -337,6 +486,7 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
         syncEditorMetadata(info, restarting)
         syncSystemClipboardIfNeeded(allowFreshBanner = true)
         syncCurrentEditorText()
+        typingController.onEditorFocusOrCursorSettled(clearSessionBefore = !restarting)
         voiceController.warmVoiceConnectionsInBackground()
     }
 
@@ -347,7 +497,20 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
         voiceController.warmVoiceConnectionsInBackground()
     }
 
+    override fun onFinishInput() {
+        resetFlypy14SessionPrivacyAndTiming()
+        voiceController.cancelFlypy14VoiceIfActive()
+        typingController.invalidateFlypy14ClearUndo()
+        super.onFinishInput()
+    }
+
     override fun onFinishInputView(finishingInput: Boolean) {
+        resetFlypy14SessionPrivacyAndTiming()
+        voiceController.cancelFlypy14VoiceIfActive()
+        cancelSelectionUndoAndFreezeEngine()
+        typingController.invalidateFlypy14ClearUndo()
+        consumedBackKeyDownForCandidateSheet = false
+        syncCandidateSheetBackCallback(false)
         tryAutoLearnFromRecentEdit()
         repository.setImeWindowVisible(false)
         _imeState.update {
@@ -355,7 +518,8 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
                 capturedChatContext = CapturedChatContext(),
                 ignoreChatContextForThisTurn = false,
                 showChatContextDisclosurePrompt = false,
-                isEmojiOpen = false
+                isEmojiOpen = false,
+                canUndoFlypy14Clear = false
             )
         }
         super.onFinishInputView(finishingInput)
@@ -365,7 +529,7 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
         return st.tabMode == KeyboardTabMode.QWERTY &&
             st.isFlypyComposing &&
             st.activeInputScheme == InputScheme.RIME_DOUBLE_PINYIN_FLYPY_14 &&
-            (st.t9Syllables.size > 1 || st.lockedSyllables.isNotEmpty())
+            (st.t9Syllables.size > 1 || st.lockedSyllables.isNotEmpty() || st.hasNextSyllable)
     }
 
     override fun onComputeInsets(outInsets: Insets?) {
@@ -387,7 +551,7 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
             )
             outInsets.contentTopInsets = adjustedTop
             outInsets.visibleTopInsets = adjustedTop
-            outInsets.touchableInsets = if (hasPinyinOverhang) {
+            outInsets.touchableInsets = if (hasPinyinOverhang || _imeState.value.showCandidatePanel) {
                 Insets.TOUCHABLE_INSETS_FRAME
             } else {
                 Insets.TOUCHABLE_INSETS_CONTENT
@@ -514,11 +678,21 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
                 }
             )
         }
-        val isFlypyComposing = _imeState.value.isFlypyComposing
+        val stateSnap = _imeState.value
+        val isFlypyComposing = stateSnap.isFlypyComposing
         val isSystemComposing = candidatesStart >= 0 && candidatesEnd > candidatesStart
         val isComposingNow = isFlypyComposing || isSystemComposing
+        val selectionActuallyChanged = oldSelStart != newSelStart || oldSelEnd != newSelEnd
+        if (selectionActuallyChanged &&
+            (isFlypyComposing || typingController.isComposing)
+        ) {
+            activeRimeEngine()?.onContextChanged()
+        }
         if (!isComposingNow) {
             typingController.refreshEnglishAutoCapState()
+            if (selectionActuallyChanged) {
+                typingController.onEditorFocusOrCursorSettled(clearSessionBefore = false)
+            }
         }
         androidCommitExecutor?.notifyExternalCursorChange(newSelStart, newSelEnd)
         val looksClearedByHostSend = newSelStart == 0 &&
@@ -545,6 +719,9 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
     }
 
     override fun onWindowHidden() {
+        resetFlypy14SessionPrivacyAndTiming()
+        consumedBackKeyDownForCandidateSheet = false
+        syncCandidateSheetBackCallback(false)
         tryAutoLearnFromRecentEdit()
         repository.dailyStatsStore.flushAsync()
         repository.setImeWindowVisible(false)
@@ -591,19 +768,77 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
                 englishSuggestions = emptyList(),
                 englishSuggestionReplaceLength = 0,
                 isFlypyCandidateSheetExpanded = false,
+                canUndoFlypy14Clear = false,
                 predictionCandidates = emptyList(),
                 aiCompletionSuggestion = null
             )
         }
     }
 
+    internal fun handleSystemBackPress(): Boolean {
+        if (!_imeState.value.showCandidatePanel) return false
+        return typingController.collapseFlypyCandidateSheet()
+    }
+
+    private fun syncCandidateSheetBackCallback(active: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val dispatcher = window?.onBackInvokedDispatcher ?: return
+        if (active) {
+            if (candidateSheetBackRegistered) return
+            val callback = (candidateSheetBackCallback as? OnBackInvokedCallback)
+                ?: OnBackInvokedCallback {
+                    if (handleSystemBackPress()) {
+                        syncCandidateSheetBackCallback(false)
+                    }
+                }.also { candidateSheetBackCallback = it }
+            runCatching {
+                dispatcher.registerOnBackInvokedCallback(
+                    OnBackInvokedDispatcher.PRIORITY_OVERLAY,
+                    callback
+                )
+                candidateSheetBackRegistered = true
+            }
+        } else {
+            if (!candidateSheetBackRegistered) return
+            val callback = candidateSheetBackCallback as? OnBackInvokedCallback ?: return
+            runCatching {
+                dispatcher.unregisterOnBackInvokedCallback(callback)
+            }
+            candidateSheetBackRegistered = false
+        }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_BACK && event.repeatCount == 0) {
+            if (isInputViewShown && handleSystemBackPress()) {
+                consumedBackKeyDownForCandidateSheet = true
+                return true
+            }
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_BACK && consumedBackKeyDownForCandidateSheet) {
+            consumedBackKeyDownForCandidateSheet = false
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
+    }
+
     override fun onDestroy() {
+        resetFlypy14SessionPrivacyAndTiming()
+        consumedBackKeyDownForCandidateSheet = false
+        syncCandidateSheetBackCallback(false)
+        typingController.invalidateFlypy14ClearUndo()
         repository.dailyStatsStore.flushAsync()
         repository.setImeWindowVisible(false)
         voiceController.onDestroy()
         autoLearnToastJob?.cancel()
         quickToastJob?.cancel()
         freshClipBannerJob?.cancel()
+        runCatching { protectedVoiceToast?.cancel() }
+        protectedVoiceToast = null
         runCatching {
             clipboardManager?.removePrimaryClipChangedListener(primaryClipListener)
         }
@@ -623,8 +858,17 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
         val configuration = LocalConfiguration.current
         val serviceLandscape by serviceLandscapeState.collectAsState()
         val hasPinyinOverhang = hasInteractivePinyinOverhang(uiState)
+        val showCandidatePanel = uiState.showCandidatePanel
         LaunchedEffect(hasPinyinOverhang) {
             requestRefreshImeInsets()
+        }
+        LaunchedEffect(showCandidatePanel) {
+            syncCandidateSheetBackCallback(showCandidatePanel)
+        }
+        LaunchedEffect(uiState.flypyComposingCode, uiState.flypyCandidates) {
+            if (uiState.flypyComposingCode.isNotEmpty() && uiState.flypyCandidates.isNotEmpty()) {
+                typingController.onUiFrameRendered(uiState.flypyComposingCode, uiState.flypyCandidates)
+            }
         }
 
         val effectiveShowNumberRow = settings.qwertyShowNumberRow &&
@@ -723,6 +967,9 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
             ImeUiAction.MicPressUp -> voiceController.handleMicPressUp()
             ImeUiAction.FinishHandsFree -> voiceController.finishHandsFreeRecording()
             ImeUiAction.CancelVoiceRecording -> voiceController.cancelRecordingOrProcessing()
+            ImeUiAction.Flypy14VoiceDown -> voiceController.handleFlypy14VoiceDown()
+            ImeUiAction.Flypy14VoiceUp -> voiceController.handleFlypy14VoiceUp()
+            ImeUiAction.Flypy14VoiceCancel -> voiceController.handleFlypy14VoiceCancel()
             ImeUiAction.RetryLastAudio -> voiceController.retryLastAudio()
             ImeUiAction.DismissError -> voiceController.dismissErrorBanner()
             is ImeUiAction.EnterArcTranslate -> voiceController.enterArcTranslateMode(action.startedFromHandsFree)
@@ -786,11 +1033,26 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
             is ImeUiAction.CommaOrPeriodKey -> typingController.handleCommaOrPeriodKey(action.isComma)
             ImeUiAction.ToggleFlypyLanguageMode -> typingController.toggleFlypyLanguageMode()
             is ImeUiAction.SelectFlypyCandidate -> typingController.selectFlypyCandidate(action.index)
+            is ImeUiAction.PickFlypy14Candidate ->
+                typingController.pickFlypy14Candidate(action.index, action.text, action.snapshot)
             is ImeUiAction.SelectT9Syllable -> typingController.selectT9Syllable(action.syllable)
             is ImeUiAction.UnlockFlypy14Syllable -> typingController.unlockFlypy14Syllable(action.index)
             ImeUiAction.ClearFlypyComposing -> typingController.clearFlypyComposing()
+            ImeUiAction.UndoFlypy14Clear -> typingController.undoFlypy14Clear()
             ImeUiAction.FlushFlypyComposing -> typingController.flushFlypyComposing()
             ImeUiAction.ToggleFlypyCandidateSheet -> typingController.toggleFlypyCandidateSheet()
+            is ImeUiAction.BrowseSyllable -> typingController.browseSyllable(action.target, action.pick)
+            ImeUiAction.ConfirmFlypy14Browse -> typingController.confirmFlypy14Browse()
+            ImeUiAction.FreezeCandidates -> {
+                val stateSnap = _imeState.value
+                if (stateSnap.activeInputScheme == InputScheme.RIME_DOUBLE_PINYIN_FLYPY_14 &&
+                    stateSnap.isFlypyComposing
+                ) {
+                    Flypy14Timing.touch()
+                }
+                typingController.freezeActiveEngineCandidates()
+                typingController.predictionCoordinator.freezePredictions()
+            }
             ImeUiAction.RequestMoreCandidates -> typingController.requestMoreCandidates()
             is ImeUiAction.SelectPredictionCandidate -> selectPredictionCandidate(action.index)
             is ImeUiAction.SelectAiCompletion -> selectAiCompletion(action.text)
@@ -924,7 +1186,7 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
         ic.commitText(text, 1)
         ic.endBatchEdit()
 
-        if (text.isNotBlank()) {
+        if (text.isNotEmpty()) {
             typingController.recordExternalCommit(text)
         }
 
@@ -1050,12 +1312,27 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
 
         val snapshot = undoStack.removeFirstOrNull() ?: _imeState.value.undoSnapshot ?: return
         val ic = currentInputConnection ?: return
+        typingController.invalidateFlypy14ClearUndo()
         performKeyFeedback(strong = true)
 
         clearAutoLearnBaseline()
 
-        ic.beginBatchEdit()
+        val stateSnap = _imeState.value
+        val isIncognito = stateSnap.isIncognitoMode ||
+            typingController.isIncognitoMode ||
+            repository.settings.value.manualIncognitoMode
         val currentlySelected = readSelectedTextSafely()
+        val undoneText = if (snapshot.insertedTextLength > 0 && !isIncognito) {
+            if (currentlySelected.isNotEmpty() && currentlySelected.length == snapshot.insertedTextLength) {
+                currentlySelected
+            } else {
+                readSurroundingBeforeCursor(snapshot.insertedTextLength).takeLast(snapshot.insertedTextLength)
+            }
+        } else {
+            ""
+        }
+
+        ic.beginBatchEdit()
         if (currentlySelected.isNotEmpty() && currentlySelected.length == snapshot.insertedTextLength) {
             ic.commitText(snapshot.replacedOriginalText, 1)
         } else {
@@ -1067,6 +1344,13 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
             }
         }
         ic.endBatchEdit()
+
+        if (snapshot.insertedTextLength > 0) {
+            typingController.onUndoRevertedCommittedText(
+                undoneText = undoneText,
+                deletedChars = snapshot.insertedTextLength
+            )
+        }
 
         _imeState.update {
             it.copy(
@@ -1573,6 +1857,8 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
         val current = repository.settings.value.inputScheme
         val hasCustom = TypeFreeApp.instance.rimeDataManager.hasCustomSchemaImported()
         val next = nextCycledInputScheme(current, hasCustomSchema = hasCustom)
+        resetFlypy14SessionPrivacyAndTiming()
+        voiceController.cancelFlypy14VoiceIfActive()
         typingController.resetComposing()
         repository.updateSettings { it.copy(inputScheme = next) }
         _imeState.update { it.copy(activeInputScheme = next) }
@@ -1590,9 +1876,13 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
             manualIncognitoMode = nextManual
         )
         typingController.setIncognitoMode(effectiveIncognito)
+        if (effectiveIncognito) {
+            typingController.nativeEngineV2?.refreshSessionContext(clearBefore = true)
+        }
         _imeState.update {
             it.copy(
                 isIncognitoMode = effectiveIncognito,
+                currentEditorText = if (effectiveIncognito) "" else it.currentEditorText,
                 capturedChatContext = if (effectiveIncognito) CapturedChatContext() else it.capturedChatContext,
                 aiCompletionSuggestion = if (effectiveIncognito) null else it.aiCompletionSuggestion
             )
@@ -1664,11 +1954,32 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
         }
     }
 
-    private fun pinCandidateFromBar(@Suppress("UNUSED_PARAMETER") word: String) = Unit
+    private fun pinCandidateFromBar(word: String) {
+        val clean = word.trim()
+        if (clean.isEmpty()) return
+        performKeyFeedback(strong = true)
+        if (typingController.pinCandidate(clean)) {
+            showQuickActionToast("📌 已置顶「$clean」")
+        }
+    }
 
-    private fun unpinCandidateFromBar(@Suppress("UNUSED_PARAMETER") word: String) = Unit
+    private fun unpinCandidateFromBar(word: String) {
+        val clean = word.trim()
+        if (clean.isEmpty()) return
+        performKeyFeedback(strong = false)
+        if (typingController.unpinCandidate(clean)) {
+            showQuickActionToast("已取消置顶「$clean」")
+        }
+    }
 
-    private fun blockCandidateFromBar(@Suppress("UNUSED_PARAMETER") word: String) = Unit
+    private fun blockCandidateFromBar(word: String) {
+        val clean = word.trim()
+        if (clean.isEmpty()) return
+        performKeyFeedback(strong = true)
+        if (typingController.blockCandidate(clean)) {
+            showQuickActionToast("🚫 已屏蔽「$clean」")
+        }
+    }
 
     private fun toggleSingleCharMode() = Unit
 
@@ -1721,7 +2032,16 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
     private fun syncCurrentEditorText() {
         lastEditorTextSyncMs = System.currentTimeMillis()
         val stateSnap = _imeState.value
-        if (ImeLogic.isPasswordEditorInputType(stateSnap.currentInputType)) {
+        val manualIncognito = repository.settings.value.manualIncognitoMode
+        val isIncognito = stateSnap.isIncognitoMode ||
+            typingController.isIncognitoMode ||
+            manualIncognito ||
+            ImeLogic.isIncognitoImeOptions(
+                imeOptions = stateSnap.currentImeOptions,
+                inputType = stateSnap.currentInputType,
+                manualIncognitoMode = manualIncognito
+            )
+        if (isIncognito || ImeLogic.isPasswordEditorInputType(stateSnap.currentInputType)) {
             if (stateSnap.currentEditorText.isNotEmpty()) {
                 _imeState.update { it.copy(currentEditorText = "") }
             }
@@ -1749,6 +2069,45 @@ class TypeFreeInputMethodService : ComposeInputMethodService(), ImeHostCallbacks
         } catch (_: Exception) {
             ""
         }
+    }
+
+    override fun readSurroundingAfterCursor(maxChars: Int): String {
+        val stateSnap = _imeState.value
+        val manualIncognito = repository.settings.value.manualIncognitoMode
+        if (stateSnap.isIncognitoMode ||
+            typingController.isIncognitoMode ||
+            manualIncognito ||
+            ImeLogic.isPasswordEditorInputType(stateSnap.currentInputType)
+        ) {
+            return ""
+        }
+        return try {
+            currentInputConnection?.getTextAfterCursor(maxChars.coerceIn(0, 64), 0)?.toString().orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    override fun currentTargetPackage(): String = _imeState.value.targetPackage
+
+    override fun currentChatContextForSessionCache(): String {
+        val stateSnap = _imeState.value
+        val manualIncognito = repository.settings.value.manualIncognitoMode
+        if (stateSnap.isIncognitoMode ||
+            typingController.isIncognitoMode ||
+            manualIncognito ||
+            stateSnap.ignoreChatContextForThisTurn ||
+            ImeLogic.isPasswordEditorInputType(stateSnap.currentInputType)
+        ) {
+            return ""
+        }
+        val chat = stateSnap.capturedChatContext
+        if (!chat.hasMessages) return ""
+        return chat.messages.takeLast(8).joinToString("\n") { it.text }.takeLast(300)
+    }
+
+    override fun isPasswordField(): Boolean {
+        return ImeLogic.isPasswordEditorInputType(_imeState.value.currentInputType)
     }
 
     override fun readFullEditorTextSafely(): String {

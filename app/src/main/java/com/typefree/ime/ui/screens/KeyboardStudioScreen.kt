@@ -37,8 +37,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -46,8 +46,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,15 +64,18 @@ import com.typefree.core.ime.profile.SchemaProfile
 import com.typefree.ime.TypeFreeApp
 import com.typefree.ime.data.AppRepository
 import com.typefree.ime.data.AppSettings
+import com.typefree.ime.data.EngineCoreMode
 import com.typefree.ime.data.InputScheme
 import com.typefree.ime.data.KeyboardHeightMode
 import com.typefree.ime.data.KeycapBadgeMode
 import com.typefree.ime.data.stats.SchemeStatsKeys
 import com.typefree.ime.data.stats.StatsTimeRange
+import com.typefree.ime.i18n.AppLang
 import com.typefree.ime.i18n.AppStrings
 import com.typefree.ime.i18n.LocalAppLanguage
 import com.typefree.ime.i18n.tr
 import com.typefree.ime.ime.KeyboardMetrics
+import com.typefree.ime.ime.engine.Flypy14GrammarMode
 import com.typefree.ime.ime.engine.Flypy14SlotCharIndex
 import com.typefree.ime.ime.engine.NeuralRerankerPolicy
 import com.typefree.ime.ime.engine.RimeDataManager
@@ -78,6 +87,7 @@ import com.typefree.ime.ui.components.SpringSegmentedControl
 import com.typefree.ime.ui.components.TypeFreeIcons
 import com.typefree.ime.ui.theme.TypeFreeAmber
 import com.typefree.ime.ui.theme.TypeFreeEmerald
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -110,16 +120,32 @@ fun KeyboardStudioScreen(
     val context = LocalContext.current
     val appLang = LocalAppLanguage.current
     val scope = rememberCoroutineScope()
-    val settings by repository.settings.collectAsState()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val settings by repository.settings.collectAsStateWithLifecycle()
     val rimeDataManager = remember { TypeFreeApp.instance.rimeDataManager }
-    val rimeDeployState by rimeDataManager.deploymentState.collectAsState()
-    val metadataVersion by rimeDataManager.metadataVersion.collectAsState()
+    val rimeDeployState by rimeDataManager.deploymentState.collectAsStateWithLifecycle()
+    val metadataVersion by rimeDataManager.metadataVersion.collectAsStateWithLifecycle()
+    val flypy14GrammarMode by rimeDataManager.flypy14GrammarMode.collectAsStateWithLifecycle()
 
     val activeProfile = remember(rimeDeployState, settings.inputScheme, metadataVersion) {
         rimeDataManager.activeSchemaProfile
     }
 
     val isolationKind = SchemeIsolationKind.PINYIN_OR_DOUBLE_PINYIN
+
+    var resumeRefreshTick by remember { mutableIntStateOf(0) }
+    var runtimeStateTick by remember { mutableIntStateOf(0) }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                resumeRefreshTick++
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     var activeSubTab by rememberSaveable {
         mutableIntStateOf(
@@ -129,6 +155,50 @@ fun KeyboardStudioScreen(
     LaunchedEffect(initialSubTab) {
         val coerced = initialSubTab.coerceIn(AppDestinations.SUBTAB_KB_SCHEME, AppDestinations.SUBTAB_KB_DICT)
         if (activeSubTab != coerced) activeSubTab = coerced
+    }
+
+    var statusDiskSnapshot by remember { mutableStateOf<KeyboardStatusDiskSnapshot?>(null) }
+    LaunchedEffect(activeSubTab, metadataVersion, rimeDeployState, resumeRefreshTick) {
+        if (activeSubTab == AppDestinations.SUBTAB_KB_SCHEME) {
+            statusDiskSnapshot = withContext(Dispatchers.IO) {
+                readKeyboardStatusDiskSnapshot(rimeDataManager)
+            }
+        }
+    }
+
+    val neuralModelGen = NeuralRerankerBridge.modelGeneration
+    val slotCharIndexLoaded = Flypy14SlotCharIndex.shared.isLoaded
+    val statusSummary = remember(
+        activeSubTab,
+        settings.inputScheme,
+        settings.fixedCandidateOrder,
+        settings.manualIncognitoMode,
+        rimeDeployState,
+        flypy14GrammarMode,
+        statusDiskSnapshot,
+        metadataVersion,
+        resumeRefreshTick,
+        runtimeStateTick,
+        neuralModelGen,
+        slotCharIndexLoaded
+    ) {
+        val engine = runCatching { TypeFreeApp.instance.rimeInputEngine }.getOrNull()
+        buildKeyboardStatusSummary(
+            KeyboardStatusSummaryInput(
+                inputScheme = settings.inputScheme,
+                fixedCandidateOrder = settings.fixedCandidateOrder,
+                manualIncognitoMode = settings.manualIncognitoMode,
+                engineIncognitoMode = engine?.isIncognito,
+                selectionHistoryInitialized = engine?.let { it.selectionHistory != null },
+                deploymentState = rimeDeployState,
+                flypy14GrammarMode = flypy14GrammarMode,
+                isNeuralRuntimeLoaded = runCatching { NeuralRerankerBridge.isLoaded() }.getOrNull(),
+                isSlotCharIndexLoaded = slotCharIndexLoaded,
+                diskSnapshot = statusDiskSnapshot,
+                runtimeActiveSchemaId = runCatching { engine?.rimeBridge?.activeSchemaId }.getOrNull()
+                    ?.takeIf { it.isNotBlank() }
+            )
+        )
     }
 
     fun selectSubTab(idx: Int) {
@@ -202,12 +272,17 @@ fun KeyboardStudioScreen(
                         repository = repository,
                         settings = settings,
                         isolationKind = isolationKind,
+                        statusSummary = statusSummary,
+                        resumeRefreshTick = resumeRefreshTick,
                         onSwitchScheme = { nextScheme ->
                             repository.updateSettings { it.copy(inputScheme = nextScheme) }
-                            scope.launch(Dispatchers.IO) {
-                                runCatching {
-                                    TypeFreeApp.instance.rimeInputEngine.setInputScheme(nextScheme)
+                            scope.launch {
+                                withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        TypeFreeApp.instance.rimeInputEngine.setInputScheme(nextScheme)
+                                    }
                                 }
+                                runtimeStateTick++
                             }
                         }
                     )
@@ -240,9 +315,14 @@ private fun KeyboardSchemeAndLayoutPane(
     repository: AppRepository,
     settings: AppSettings,
     isolationKind: SchemeIsolationKind,
+    statusSummary: KeyboardStatusSummary,
+    resumeRefreshTick: Int = 0,
     onSwitchScheme: (InputScheme) -> Unit
 ) {
+    val context = LocalContext.current
+    val appLang = LocalAppLanguage.current
     var showCheatSheetDialog by remember { mutableStateOf(false) }
+    var showClearSelectionHistoryDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -251,6 +331,11 @@ private fun KeyboardSchemeAndLayoutPane(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        KeyboardStatusSummaryCard(
+            summary = statusSummary,
+            appLang = appLang
+        )
+
         // 卡片 1：输入方案与专属设置（严格按方案隔离）
         Card(
             modifier = Modifier.fillMaxWidth(),
@@ -337,20 +422,6 @@ private fun KeyboardSchemeAndLayoutPane(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f))
 
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                ) {
-                    Text(
-                        text = "当前拼音方案：${settings.inputScheme.label}",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
-                }
-
                 PreferenceSwitchRow(
                     title = "智能词频动态调频",
                     subtitle = "根据日常选词习惯自动提升常用词句权重，整句连打更顺手",
@@ -360,6 +431,35 @@ private fun KeyboardSchemeAndLayoutPane(
                     }
                 )
 
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = tr(
+                            "仅清除本地选词偏好，不删除已导入词库",
+                            "Clears local selection preferences only; imported dictionaries stay intact",
+                            "僅清除本機選詞偏好，不刪除已匯入詞庫"
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp)
+                    )
+                    OutlinedButton(
+                        onClick = { showClearSelectionHistoryDialog = true },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = tr("清除选词偏好", "Clear Preferences", "清除選詞偏好"),
+                            fontSize = 12.sp,
+                            maxLines = 1
+                        )
+                    }
+                }
+
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
 
                 PreferenceSwitchRow(
@@ -368,6 +468,150 @@ private fun KeyboardSchemeAndLayoutPane(
                     checked = settings.predictionEnabled,
                     onCheckedChange = { enabled ->
                         repository.updateSettings { it.copy(predictionEnabled = enabled) }
+                    }
+                )
+
+                if (settings.inputScheme == InputScheme.RIME_DOUBLE_PINYIN_FLYPY_14) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
+                    Flypy14TimingPanel(refreshTick = resumeRefreshTick)
+                }
+            }
+        }
+
+        // 卡片 1.5：引擎内核 A/B 切换与 Engine v2 高级能力
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = tr(
+                            "引擎内核 · ${settings.engineCoreMode.label}",
+                            "Engine Core · ${settings.engineCoreMode.label}",
+                            "引擎核心 · ${settings.engineCoreMode.label}"
+                        ),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = settings.engineCoreMode.subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    EngineCoreMode.entries.forEach { mode ->
+                        val selected = settings.engineCoreMode == mode
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                repository.updateSettings { it.copy(engineCoreMode = mode) }
+                            },
+                            label = {
+                                Text(
+                                    text = mode.label,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary
+                            )
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
+
+                PreferenceSwitchRow(
+                    title = tr("低置信空间纠错", "Low-Confidence Spatial Correction", "低信心空間糾錯"),
+                    subtitle = tr(
+                        "仅在 14 键边缘误触或低置信度时启用邻键热区纠错，防止高碰撞噪声",
+                        "Enable adjacent-key spatial fallback only on edge taps or low confidence",
+                        "僅在 14 鍵邊緣誤觸或低信心度時啟用鄰鍵熱區糾錯，避免高碰撞雜訊"
+                    ),
+                    checked = settings.v2SpatialCorrectionEnabled,
+                    onCheckedChange = { enabled ->
+                        repository.updateSettings { it.copy(v2SpatialCorrectionEnabled = enabled) }
+                    }
+                )
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
+
+                PreferenceSwitchRow(
+                    title = tr("模糊音", "Fuzzy Pinyin", "模糊音"),
+                    subtitle = tr(
+                        "支持平翘舌（zh/z、ch/c、sh/s）、前后鼻音与 n/l 模糊匹配",
+                        "Match common fuzzy initials/finals (z/zh, c/ch, s/sh, n/l, an/ang, en/eng, in/ing)",
+                        "支援平翹舌、前後鼻音與 n/l 模糊比對"
+                    ),
+                    checked = settings.v2FuzzyPinyinEnabled,
+                    onCheckedChange = { enabled ->
+                        repository.updateSettings {
+                            it.copy(
+                                v2FuzzyPinyinEnabled = enabled,
+                                v2FuzzyPinyinMask = if (enabled && it.v2FuzzyPinyinMask == 0) 0x7F else if (!enabled) 0 else it.v2FuzzyPinyinMask
+                            )
+                        }
+                    }
+                )
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
+
+                PreferenceSwitchRow(
+                    title = tr("Qwen3.5 L2 深语义仲裁", "Qwen3.5 L2 Semantic Arbiter", "Qwen3.5 L2 深語意仲裁"),
+                    subtitle = tr(
+                        "仅 4 字以上长句且首选分差接近时调用本地 Qwen3.5 批打分，默认落第 2 位防跳动",
+                        "Invoke local Qwen3.5 batch log-prob arbiter on ambiguous 4+ char sentences (slot-1 safe)",
+                        "僅 4 字以上長句且首選分差接近時呼叫本機 Qwen3.5 批打分，預設落第 2 位防跳動"
+                    ),
+                    checked = settings.v2L2ArbiterEnabled,
+                    onCheckedChange = { enabled ->
+                        repository.updateSettings { it.copy(v2L2ArbiterEnabled = enabled) }
+                    }
+                )
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
+
+                PreferenceSwitchRow(
+                    title = tr("本地脱敏错例飞轮", "Local Sanitized Replay Flywheel", "本機去識別錯例飛輪"),
+                    subtitle = tr(
+                        "仅在本地脱敏记录翻页选词与 5 秒撤回改错样本，无痕/密码框严格零采集",
+                        "Record sanitized local correction samples for evaluation; strictly blocked in incognito/passwords",
+                        "僅於本機去識別記錄翻頁選詞與 5 秒復原改錯樣本，無痕/密碼欄嚴格零採集"
+                    ),
+                    checked = settings.v2ReplayCollectorEnabled,
+                    onCheckedChange = { enabled ->
+                        repository.updateSettings { it.copy(v2ReplayCollectorEnabled = enabled) }
+                    }
+                )
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
+
+                PreferenceSwitchRow(
+                    title = tr("可选云候选（默认关）", "Optional Cloud Candidates (Off)", "可選雲候選（預設關）"),
+                    subtitle = tr(
+                        "仅发送脱敏拼音串，180ms 超时兜底，无痕与密码框硬件级阻断",
+                        "Opt-in sanitized pinyin-only cloud fallback (180ms timeout; hard-blocked in incognito/passwords)",
+                        "僅傳送去識別拼音串，180ms 逾時兜底，無痕與密碼欄嚴格阻斷"
+                    ),
+                    checked = settings.v2CloudCandidatesEnabled,
+                    onCheckedChange = { enabled ->
+                        repository.updateSettings { it.copy(v2CloudCandidatesEnabled = enabled) }
                     }
                 )
             }
@@ -660,6 +904,67 @@ private fun KeyboardSchemeAndLayoutPane(
             }
         )
     }
+
+    if (showClearSelectionHistoryDialog) {
+        val clearedToast = tr(
+            "已清除本地选词偏好",
+            "Local selection preferences cleared",
+            "已清除本機選詞偏好"
+        )
+        val notReadyToast = tr(
+            "选词历史尚未初始化，请稍后重试",
+            "Selection history is not initialized yet. Please try again later.",
+            "選詞歷史尚未初始化，請稍後重試"
+        )
+        AlertDialog(
+            onDismissRequest = { showClearSelectionHistoryDialog = false },
+            title = {
+                Text(tr("清除选词偏好", "Clear Selection Preferences", "清除選詞偏好"))
+            },
+            text = {
+                Text(
+                    text = tr(
+                        "确定要清除本地记录的选词偏好与调频历史吗？此操作仅重置自学习选词偏好，不会删除已导入的通讯录、Gboard 或其他自定义词库。",
+                        "Clear locally learned selection preferences? This only resets learned candidate preferences and will not delete imported contacts, Gboard, or custom dictionaries.",
+                        "確定要清除本機記錄的選詞偏好與調頻歷史嗎？此操作僅重設自學習選詞偏好，不會刪除已匯入的通訊錄、Gboard 或其他自訂詞庫。"
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    lineHeight = 18.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearSelectionHistoryDialog = false
+                        val cleared = runCatching {
+                            val engine = TypeFreeApp.instance.rimeInputEngine
+                            val history = engine.selectionHistory
+                            if (history != null) {
+                                history.clear()
+                                engine.freezeCandidates()
+                                true
+                            } else {
+                                false
+                            }
+                        }.getOrDefault(false)
+                        Toast.makeText(
+                            context,
+                            if (cleared) clearedToast else notReadyToast,
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                ) {
+                    Text(tr("确认清除", "Clear", "確認清除"))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearSelectionHistoryDialog = false }) {
+                    Text(tr("取消", "Cancel", "取消"))
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -695,7 +1000,7 @@ private fun KeyboardDictionaryPane(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val rimeDataManager = remember { TypeFreeApp.instance.rimeDataManager }
-    val statsRev by repository.dailyStatsRevision.collectAsState()
+    val statsRev by repository.dailyStatsRevision.collectAsStateWithLifecycle()
     val allSnapshot = remember(settings, statsRev) {
         repository.computeInsightsSnapshot(StatsTimeRange.ALL)
     }
@@ -715,7 +1020,31 @@ private fun KeyboardDictionaryPane(
     val hasExtIce = readyRimeState?.hasExtRimeIce ?: rimeDataManager.hasExtRimeIceDictionary()
     val hasTencentIce = readyRimeState?.hasTencentRimeIce ?: rimeDataManager.hasTencentRimeIceDictionary()
     val activeGrammarId = readyRimeState?.activeGrammarModelId ?: rimeDataManager.installedGrammarModelId()
+    val hasInstalledGrammar = !activeGrammarId.isNullOrBlank()
+    val installedGrammarDisplayName = remember(activeGrammarId) {
+        activeGrammarId?.let { id ->
+            RimeDataManager.GRAMMAR_MODEL_PRESETS.firstOrNull { it.id == id }?.displayName ?: id
+        }
+    }
+    val flypy14GrammarMode by rimeDataManager.flypy14GrammarMode.collectAsStateWithLifecycle()
+    var isUpdatingFlypy14GrammarMode by remember { mutableStateOf(false) }
+    var flypy14GrammarError by remember { mutableStateOf<String?>(null) }
+    var pendingGrammarUninstallName by remember { mutableStateOf<String?>(null) }
+    var pendingNeuralUninstallName by remember { mutableStateOf<String?>(null) }
+    var showConfirmRemoveTencentDialog by remember { mutableStateOf(false) }
+    var showConfirmRestoreDefaultRimeDialog by remember { mutableStateOf(false) }
+    val isGrammarBusy = isDeployingRime || isUpdatingFlypy14GrammarMode
+    LaunchedEffect(hasInstalledGrammar) {
+        if (!hasInstalledGrammar) {
+            flypy14GrammarError = null
+        }
+    }
     val activeNeuralId = readyRimeState?.activeNeuralModelId ?: rimeDataManager.installedNeuralModelId()
+    val installedNeuralDisplayName = remember(activeNeuralId) {
+        activeNeuralId?.let { id ->
+            RimeDataManager.NEURAL_MODEL_PRESETS.firstOrNull { it.id == id }?.displayName ?: id
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -786,13 +1115,17 @@ private fun KeyboardDictionaryPane(
             }
         }
 
-        // 八元组语法模型卡片 (librime-octagram) —— 前置展示，10 MB 即可显著提升四方案整句准确度
+        // 离线语法模型卡片 (librime-octagram)
         val recommendedGrammar = RimeDataManager.GRAMMAR_MODEL_PRESETS.first()
         val recommendedPartial = remember(metadataVersion, rimeDeployState, recommendedGrammar.id) {
             rimeDataManager.grammarPartialProgress(recommendedGrammar)
         }
         val grammarDeployingState = (rimeDeployState as? RimeDeploymentState.Deploying)?.takeIf {
-            it.message.contains("语法模型") || it.message.contains("八元组")
+            isUpdatingFlypy14GrammarMode ||
+                it.message.contains("语法") ||
+                it.message.contains("八元组") ||
+                it.message.contains("14键") ||
+                it.message.contains("14 键")
         }
         Card(
             modifier = Modifier.fillMaxWidth(),
@@ -800,7 +1133,7 @@ private fun KeyboardDictionaryPane(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             border = BorderStroke(
                 1.dp,
-                if (!activeGrammarId.isNullOrBlank()) {
+                if (hasInstalledGrammar) {
                     TypeFreeEmerald.copy(alpha = 0.45f)
                 } else {
                     MaterialTheme.colorScheme.outline.copy(alpha = 0.52f)
@@ -823,21 +1156,28 @@ private fun KeyboardDictionaryPane(
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
-                            text = "八元组语法模型 (librime-octagram)",
+                            text = "离线语法模型 (librime-octagram)",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = if (!activeGrammarId.isNullOrBlank()) {
-                                "已针对全拼 / 26键 / 14键 / T9 独立调优参数 · 离线 mmap 零内存负担"
+                            text = if (hasInstalledGrammar) {
+                                when (flypy14GrammarMode) {
+                                    Flypy14GrammarMode.STANDARD ->
+                                        "全拼 / 26键 / 14键(标准) / T9 已启用离线语法模型"
+                                    Flypy14GrammarMode.LIGHT ->
+                                        "全拼 / 26键 / 14键(轻干预) / T9 已启用离线语法模型"
+                                    Flypy14GrammarMode.OFF ->
+                                        "全拼 / 26键 / T9 已启用离线语法模型（14键已停用）"
+                                }
                             } else {
-                                "离线大幅提升全拼 / 26键 / 14键 / T9 长句连打准确率（的/地/得、在/再、多键消歧）"
+                                "本地离线运行，用于全拼 / 26键 / 14键 / T9 整句选词与多键消歧"
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    if (!activeGrammarId.isNullOrBlank()) {
+                    if (hasInstalledGrammar) {
                         Surface(
                             shape = RoundedCornerShape(50),
                             color = TypeFreeEmerald.copy(alpha = 0.14f)
@@ -886,7 +1226,7 @@ private fun KeyboardDictionaryPane(
                     }
                 }
 
-                if (activeGrammarId.isNullOrBlank()) {
+                if (!hasInstalledGrammar) {
                     Button(
                         onClick = {
                             scope.launch {
@@ -898,6 +1238,7 @@ private fun KeyboardDictionaryPane(
                                         Toast.LENGTH_LONG
                                     ).show()
                                 } catch (e: Exception) {
+                                    if (e is CancellationException) throw e
                                     Toast.makeText(
                                         context,
                                         "语法模型下载失败: ${e.message ?: "请检查网络"}",
@@ -906,7 +1247,7 @@ private fun KeyboardDictionaryPane(
                                 }
                             }
                         },
-                        enabled = !isDeployingRime,
+                        enabled = !isGrammarBusy,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp)
                     ) {
@@ -921,6 +1262,60 @@ private fun KeyboardDictionaryPane(
                             fontSize = 12.sp
                         )
                     }
+                } else {
+                    Flypy14GrammarModeControl(
+                        selectedMode = flypy14GrammarMode,
+                        enabled = !isGrammarBusy,
+                        isUpdating = isUpdatingFlypy14GrammarMode && grammarDeployingState == null,
+                        errorMessage = flypy14GrammarError,
+                        onSelectMode = { targetMode ->
+                            if (targetMode == flypy14GrammarMode || isGrammarBusy) return@Flypy14GrammarModeControl
+                            scope.launch {
+                                isUpdatingFlypy14GrammarMode = true
+                                flypy14GrammarError = null
+                                try {
+                                    when (val result = rimeDataManager.setFlypy14GrammarMode(targetMode)) {
+                                        is RimeDeploymentState.Ready -> {
+                                            Toast.makeText(
+                                                context,
+                                                "✓ 小鹤双拼 14 键语法已设为「${flypy14GrammarModeLabel(targetMode)}」",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+
+                                        is RimeDeploymentState.Error -> {
+                                            val reason = result.message.ifBlank { "配置未生效，请重试" }
+                                            flypy14GrammarError = "切换失败：$reason"
+                                            Toast.makeText(context, "14 键语法切换失败：$reason", Toast.LENGTH_LONG).show()
+                                        }
+
+                                        else -> {
+                                            val reason = "引擎尚未就绪，请稍后重试"
+                                            flypy14GrammarError = "切换未完成：$reason"
+                                            Toast.makeText(context, reason, Toast.LENGTH_LONG).show()
+                                        }
+                                    }
+                                } catch (e: Exception) {
+                                    if (e is CancellationException) throw e
+                                    val reason = e.message?.takeIf { it.isNotBlank() } ?: "请稍后重试"
+                                    flypy14GrammarError = "切换失败：$reason"
+                                    Toast.makeText(context, "14 键语法切换失败：$reason", Toast.LENGTH_LONG).show()
+                                } finally {
+                                    isUpdatingFlypy14GrammarMode = false
+                                }
+                            }
+                        }
+                    )
+                }
+
+                if (hasInstalledGrammar) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
+                    Text(
+                        text = tr("全局语法模型（全方案共用）", "Global Grammar Models (All Schemes)", "全域語法模型（全方案共用）"),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
 
                 RimeDataManager.GRAMMAR_MODEL_PRESETS.forEach { preset ->
@@ -992,23 +1387,17 @@ private fun KeyboardDictionaryPane(
                                 )
                             }
                             if (isInstalled) {
-                                OutlinedButton(
-                                    onClick = {
-                                        scope.launch {
-                                            runCatching { rimeDataManager.removeGrammarModel() }
-                                                .onSuccess {
-                                                    Toast.makeText(context, "已停用并删除语法模型", Toast.LENGTH_SHORT).show()
-                                                }
-                                                .onFailure {
-                                                    Toast.makeText(context, "停用失败: ${it.message}", Toast.LENGTH_SHORT).show()
-                                                }
-                                        }
-                                    },
-                                    enabled = !isDeployingRime,
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                    shape = RoundedCornerShape(10.dp)
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = TypeFreeEmerald.copy(alpha = 0.14f)
                                 ) {
-                                    Text("卸载", fontSize = 12.sp)
+                                    Text(
+                                        text = tr("已安装", "Installed", "已安裝"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = TypeFreeEmerald,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                    )
                                 }
                             } else {
                                 FilledTonalButton(
@@ -1022,6 +1411,7 @@ private fun KeyboardDictionaryPane(
                                                     Toast.LENGTH_LONG
                                                 ).show()
                                             } catch (e: Exception) {
+                                                if (e is CancellationException) throw e
                                                 Toast.makeText(
                                                     context,
                                                     "语法模型下载失败: ${e.message ?: "请检查网络"}",
@@ -1030,7 +1420,7 @@ private fun KeyboardDictionaryPane(
                                             }
                                         }
                                     },
-                                    enabled = !isDeployingRime,
+                                    enabled = !isGrammarBusy,
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                     shape = RoundedCornerShape(10.dp)
                                 ) {
@@ -1041,6 +1431,62 @@ private fun KeyboardDictionaryPane(
                                     }
                                     Text(actionLabel, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
+                            }
+                        }
+                    }
+                }
+
+                if (hasInstalledGrammar) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.22f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.28f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = tr("全局卸载语法模型", "Global Grammar Uninstall", "全域解除安裝語法模型"),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                                Text(
+                                    text = tr(
+                                        "将删除本地模型文件并影响全拼 / 26 键 / 14 键 / T9；仅需关闭 14 键请在上方选「停用」",
+                                        "Deletes the local model for all schemes. To disable 14-key only, select Off above.",
+                                        "將刪除本機模型檔並影響全拼 / 26 鍵 / 14 鍵 / T9；僅需關閉 14 鍵請在上方選「停用」"
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    lineHeight = 15.sp
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    pendingGrammarUninstallName = installedGrammarDisplayName ?: activeGrammarId
+                                },
+                                enabled = !isGrammarBusy,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text(
+                                    text = tr("全局卸载", "Uninstall", "全域移除"),
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    color = MaterialTheme.colorScheme.error
+                                )
                             }
                         }
                     }
@@ -1318,23 +1764,17 @@ private fun KeyboardDictionaryPane(
                                 )
                             }
                             if (isInstalled) {
-                                OutlinedButton(
-                                    onClick = {
-                                        scope.launch {
-                                            runCatching { rimeDataManager.removeNeuralModel() }
-                                                .onSuccess {
-                                                    Toast.makeText(context, "已停用并删除神经重排模型", Toast.LENGTH_SHORT).show()
-                                                }
-                                                .onFailure {
-                                                    Toast.makeText(context, "停用失败: ${it.message}", Toast.LENGTH_SHORT).show()
-                                                }
-                                        }
-                                    },
-                                    enabled = !isDeployingRime,
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                    shape = RoundedCornerShape(10.dp)
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = TypeFreeEmerald.copy(alpha = 0.14f)
                                 ) {
-                                    Text("卸载", fontSize = 12.sp)
+                                    Text(
+                                        text = tr("已安装", "Installed", "已安裝"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = TypeFreeEmerald,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                    )
                                 }
                             } else {
                                 FilledTonalButton(
@@ -1367,6 +1807,62 @@ private fun KeyboardDictionaryPane(
                                     }
                                     Text(actionLabel, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
+                            }
+                        }
+                    }
+                }
+
+                if (!activeNeuralId.isNullOrBlank()) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.22f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.28f))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = tr("全局卸载神经模型", "Global Neural Uninstall", "全域解除安裝神經模型"),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                                Text(
+                                    text = tr(
+                                        "将停用并删除本地神经重排权重文件，需重新下载才能恢复",
+                                        "Disables and deletes the local neural reranker model file.",
+                                        "將停用並刪除本機神經重排權重檔，需重新下載才能恢復"
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    lineHeight = 15.sp
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    pendingNeuralUninstallName = installedNeuralDisplayName ?: activeNeuralId
+                                },
+                                enabled = !isDeployingRime,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Text(
+                                    text = tr("全局卸载", "Uninstall", "全域移除"),
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    color = MaterialTheme.colorScheme.error
+                                )
                             }
                         }
                     }
@@ -1439,7 +1935,12 @@ private fun KeyboardDictionaryPane(
                                         val gName = RimeDataManager.GRAMMAR_MODEL_PRESETS
                                             .firstOrNull { it.id == st.activeGrammarModelId }
                                             ?.displayName ?: st.activeGrammarModelId
-                                        add("语法:$gName")
+                                        val flypy14Tag = when (flypy14GrammarMode) {
+                                            Flypy14GrammarMode.STANDARD -> " · 14键标准"
+                                            Flypy14GrammarMode.LIGHT -> " · 14键轻干预"
+                                            Flypy14GrammarMode.OFF -> " · 14键停用"
+                                        }
+                                        add("语法:$gName$flypy14Tag")
                                     }
                                 }
                                 "Rime 就绪：${parts.joinToString(" · ")} (${st.wordCount} 词条)"
@@ -1509,18 +2010,17 @@ private fun KeyboardDictionaryPane(
 
                     OutlinedButton(
                         onClick = {
-                            scope.launch {
-                                try {
-                                    if (hasTencentIce) {
-                                        rimeDataManager.removeTencentRimeIceDictionary()
-                                        Toast.makeText(context, "已卸载腾讯词向量扩展库", Toast.LENGTH_SHORT).show()
-                                    } else {
+                            if (hasTencentIce) {
+                                showConfirmRemoveTencentDialog = true
+                            } else {
+                                scope.launch {
+                                    try {
                                         val ready = rimeDataManager.downloadTencentRimeIceDictionary()
                                         val count = (ready as? RimeDeploymentState.Ready)?.wordCount ?: 0
                                         Toast.makeText(context, "✓ 腾讯词向量扩展库已部署 ($count 词条)", Toast.LENGTH_LONG).show()
+                                    } catch (e: Exception) {
+                                        Toast.makeText(context, "腾讯词库操作失败: ${e.message ?: "请检查网络"}", Toast.LENGTH_LONG).show()
                                     }
-                                } catch (e: Exception) {
-                                    Toast.makeText(context, "腾讯词库操作失败: ${e.message ?: "请检查网络"}", Toast.LENGTH_LONG).show()
                                 }
                             }
                         },
@@ -1539,24 +2039,462 @@ private fun KeyboardDictionaryPane(
                         )
                     }
 
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
+
                     OutlinedButton(
-                        onClick = {
-                            scope.launch {
-                                runCatching { rimeDataManager.restoreDefaultRimeData(settings.inputScheme) }
-                                    .onSuccess { Toast.makeText(context, "已恢复默认雾凇词库", Toast.LENGTH_SHORT).show() }
-                                    .onFailure { Toast.makeText(context, "恢复失败: ${it.message}", Toast.LENGTH_SHORT).show() }
-                            }
-                        },
+                        onClick = { showConfirmRestoreDefaultRimeDialog = true },
                         enabled = !isDeployingRime,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(10.dp)
                     ) {
-                        Text("恢复默认雾凇词库（清空自定义扩展词库）", fontSize = 12.sp)
+                        Text(
+                            text = tr(
+                                "恢复默认雾凇词库（清空自定义扩展词库）",
+                                "Restore Default Rime-Ice (Clears Custom Lexicons)",
+                                "恢復預設霧凇詞庫（清空自訂擴充詞庫）"
+                            ),
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.error
+                        )
                     }
                 }
             }
 
         Spacer(modifier = Modifier.height(10.dp))
+    }
+
+    pendingGrammarUninstallName?.let { modelName ->
+        AlertDialog(
+            onDismissRequest = { pendingGrammarUninstallName = null },
+            title = { Text(tr("确认全局卸载语法模型", "Uninstall Grammar Model?", "確認全域解除安裝語法模型")) },
+            text = {
+                Text(
+                    text = tr(
+                        "确定要删除「$modelName」吗？此操作会全局停用全拼、26 键、14 键与 T9 的离线语法模型。若只想在 14 键停用，请改用「小鹤双拼 14 键 · 语法强度」中的「停用」。",
+                        "Delete \"$modelName\"? This removes the offline grammar model globally for all schemes. To disable 14-key only, select Off in the 14-Key Grammar Strength section.",
+                        "確定要刪除「$modelName」嗎？此操作會全域停用全拼、26 鍵、14 鍵與 T9 的離線語法模型。若只想在 14 鍵停用，請改用「停用」檔位。"
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    lineHeight = 18.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingGrammarUninstallName = null
+                        scope.launch {
+                            runCatching { rimeDataManager.removeGrammarModel() }
+                                .onSuccess {
+                                    flypy14GrammarError = null
+                                    Toast.makeText(
+                                        context,
+                                        "已全局卸载语法模型（全部方案均已停用）",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                                .onFailure {
+                                    if (it is CancellationException) throw it
+                                    Toast.makeText(context, "卸载失败: ${it.message}", Toast.LENGTH_SHORT).show()
+                                }
+                        }
+                    }
+                ) {
+                    Text(
+                        text = tr("确认全局卸载", "Uninstall", "確認全域移除"),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingGrammarUninstallName = null }) {
+                    Text(tr("取消", "Cancel", "取消"))
+                }
+            }
+        )
+    }
+
+    pendingNeuralUninstallName?.let { modelName ->
+        AlertDialog(
+            onDismissRequest = { pendingNeuralUninstallName = null },
+            title = { Text(tr("确认全局卸载神经模型", "Uninstall Neural Model?", "確認全域解除安裝神經模型")) },
+            text = {
+                Text(
+                    text = tr(
+                        "确定要停用并删除「$modelName」吗？删除后本地权重文件将被移除，所有方案都将停止使用神经整句重排，后续需重新下载。",
+                        "Disable and delete \"$modelName\"? The local weights file will be removed globally and must be downloaded again to re-enable.",
+                        "確定要停用並刪除「$modelName」嗎？刪除後本機權重檔將被移除，所有方案都將停止使用神經整句重排。"
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    lineHeight = 18.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingNeuralUninstallName = null
+                        scope.launch {
+                            runCatching { rimeDataManager.removeNeuralModel() }
+                                .onSuccess {
+                                    Toast.makeText(context, "已停用并删除神经重排模型", Toast.LENGTH_SHORT).show()
+                                }
+                                .onFailure {
+                                    if (it is CancellationException) throw it
+                                    Toast.makeText(context, "停用失败: ${it.message}", Toast.LENGTH_SHORT).show()
+                                }
+                        }
+                    }
+                ) {
+                    Text(
+                        text = tr("确认全局卸载", "Uninstall", "確認全域移除"),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingNeuralUninstallName = null }) {
+                    Text(tr("取消", "Cancel", "取消"))
+                }
+            }
+        )
+    }
+
+    if (showConfirmRemoveTencentDialog) {
+        AlertDialog(
+            onDismissRequest = { showConfirmRemoveTencentDialog = false },
+            title = { Text(tr("确认卸载腾讯词库", "Uninstall Tencent Dictionary?", "確認解除安裝騰訊詞庫")) },
+            text = {
+                Text(
+                    text = tr(
+                        "确定要卸载腾讯词向量扩展库吗？卸载后将重新部署雾凇词库，其他已导入词库保持不变。",
+                        "Remove the Tencent word-vector extension dictionary? Rime-Ice will redeploy while keeping your other imported lexicons.",
+                        "確定要解除安裝騰訊詞向量擴充庫嗎？移除後將重新部署霧凇詞庫，其他已匯入詞庫保持不變。"
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    lineHeight = 18.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showConfirmRemoveTencentDialog = false
+                        scope.launch {
+                            runCatching { rimeDataManager.removeTencentRimeIceDictionary() }
+                                .onSuccess {
+                                    Toast.makeText(context, "已卸载腾讯词向量扩展库", Toast.LENGTH_SHORT).show()
+                                }
+                                .onFailure {
+                                    if (it is CancellationException) throw it
+                                    Toast.makeText(context, "腾讯词库卸载失败: ${it.message}", Toast.LENGTH_LONG).show()
+                                }
+                        }
+                    }
+                ) {
+                    Text(
+                        text = tr("确认卸载", "Uninstall", "確認移除"),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showConfirmRemoveTencentDialog = false }) {
+                    Text(tr("取消", "Cancel", "取消"))
+                }
+            }
+        )
+    }
+
+    if (showConfirmRestoreDefaultRimeDialog) {
+        AlertDialog(
+            onDismissRequest = { showConfirmRestoreDefaultRimeDialog = false },
+            title = { Text(tr("确认恢复默认词库", "Restore Default Dictionary?", "確認恢復預設詞庫")) },
+            text = {
+                Text(
+                    text = tr(
+                        "确定要恢复默认雾凇词库吗？此操作会清空所有已导入的自定义扩展词库与已下载的扩展词库文件，且无法撤销。",
+                        "Restore the default Rime-Ice dictionary? This clears custom imported lexicons and downloaded extension dictionary files and cannot be undone.",
+                        "確定要恢復預設霧凇詞庫嗎？此操作會清空所有已匯入的自訂擴充詞庫與已下載的擴充詞庫檔，且無法復原。"
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    lineHeight = 18.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showConfirmRestoreDefaultRimeDialog = false
+                        scope.launch {
+                            runCatching { rimeDataManager.restoreDefaultRimeData(settings.inputScheme) }
+                                .onSuccess { Toast.makeText(context, "已恢复默认雾凇词库", Toast.LENGTH_SHORT).show() }
+                                .onFailure {
+                                    if (it is CancellationException) throw it
+                                    Toast.makeText(context, "恢复失败: ${it.message}", Toast.LENGTH_SHORT).show()
+                                }
+                        }
+                    }
+                ) {
+                    Text(
+                        text = tr("确认恢复", "Restore", "確認恢復"),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showConfirmRestoreDefaultRimeDialog = false }) {
+                    Text(tr("取消", "Cancel", "取消"))
+                }
+            }
+        )
+    }
+}
+
+private fun flypy14GrammarModeLabel(mode: Flypy14GrammarMode): String = when (mode) {
+    Flypy14GrammarMode.STANDARD -> "标准"
+    Flypy14GrammarMode.LIGHT -> "轻干预"
+    Flypy14GrammarMode.OFF -> "停用"
+}
+
+private fun flypy14GrammarModeSummary(mode: Flypy14GrammarMode): String = when (mode) {
+    Flypy14GrammarMode.STANDARD -> "仅影响 14 键：完整语法纠偏，优先整句流畅与多键消歧"
+    Flypy14GrammarMode.LIGHT -> "仅影响 14 键：温和辅助消歧，更多保留词典原序"
+    Flypy14GrammarMode.OFF -> "仅影响 14 键：停用 14 键语法，保留模型与全拼/26键/T9"
+}
+
+@Composable
+private fun Flypy14GrammarModeControl(
+    selectedMode: Flypy14GrammarMode,
+    enabled: Boolean,
+    isUpdating: Boolean,
+    errorMessage: String?,
+    onSelectMode: (Flypy14GrammarMode) -> Unit
+) {
+    val options = listOf(
+        Flypy14GrammarMode.STANDARD,
+        Flypy14GrammarMode.LIGHT,
+        Flypy14GrammarMode.OFF
+    )
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = "小鹤双拼 14 键 · 语法强度",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Bold
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                options.forEach { mode ->
+                    val selected = mode == selectedMode
+                    val containerColor = when {
+                        selected && enabled -> MaterialTheme.colorScheme.primary
+                        selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                        else -> MaterialTheme.colorScheme.surface
+                    }
+                    val contentColor = when {
+                        selected -> MaterialTheme.colorScheme.onPrimary
+                        enabled -> MaterialTheme.colorScheme.onSurface
+                        else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                    }
+                    val borderColor = when {
+                        selected -> containerColor
+                        enabled -> MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
+                    }
+                    Surface(
+                        onClick = { onSelectMode(mode) },
+                        enabled = enabled,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp),
+                        color = containerColor,
+                        border = BorderStroke(1.dp, borderColor)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 9.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = flypy14GrammarModeLabel(mode),
+                                style = MaterialTheme.typography.labelMedium,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = contentColor,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
+
+            Text(
+                text = flypy14GrammarModeSummary(selectedMode),
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            if (isUpdating) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 1.8.dp)
+                    Text(
+                        text = "正在应用 14 键语法强度设置…",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+
+            if (!errorMessage.isNullOrBlank()) {
+                Text(
+                    text = "$errorMessage（可重新点选恢复）",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun KeyboardStatusSummaryCard(
+    summary: KeyboardStatusSummary,
+    appLang: AppLang
+) {
+    val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val activeStatusColor = if (isDarkSurface) TypeFreeEmerald else Color(0xFF0F766E)
+    val warningStatusColor = if (isDarkSurface) TypeFreeAmber else Color(0xFFB45309)
+
+    val personalizationColor = when (summary.personalizationStatus) {
+        PersonalizationStatusKind.ACTIVE -> activeStatusColor
+        PersonalizationStatusKind.PAUSED_INCOGNITO,
+        PersonalizationStatusKind.PENDING_INIT,
+        PersonalizationStatusKind.UNKNOWN -> warningStatusColor
+        PersonalizationStatusKind.DISABLED_FIXED_ORDER -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val grammarColor = when (summary.grammar.kind) {
+        EffectiveGrammarStatusKind.ACTIVE -> activeStatusColor
+        EffectiveGrammarStatusKind.INSTALLED_DISABLED_FOR_SCHEME,
+        EffectiveGrammarStatusKind.INSTALLED_DEPLOYING,
+        EffectiveGrammarStatusKind.INSTALLED_NOT_READY,
+        EffectiveGrammarStatusKind.PENDING_CONFIRMATION -> warningStatusColor
+        EffectiveGrammarStatusKind.NOT_INSTALLED -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val neuralColor = when (summary.neural.kind) {
+        EffectiveNeuralStatusKind.ACTIVE -> activeStatusColor
+        EffectiveNeuralStatusKind.INSTALLED_PAUSED_FIXED_ORDER,
+        EffectiveNeuralStatusKind.INSTALLED_ENGINE_NOT_READY,
+        EffectiveNeuralStatusKind.PENDING_CONFIRMATION -> warningStatusColor
+        EffectiveNeuralStatusKind.NOT_INSTALLED -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    val labelWidth = if (appLang == AppLang.EN) 88.dp else 56.dp
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Text(
+                text = tr("输入状态", "Input Status", "輸入狀態"),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1
+            )
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.22f))
+
+            KeyboardStatusSummaryRow(
+                label = tr("个性化", "Personalization", "個人化"),
+                value = formatPersonalizationSummary(summary.personalizationStatus, appLang),
+                labelWidth = labelWidth,
+                valueColor = personalizationColor
+            )
+            KeyboardStatusSummaryRow(
+                label = tr("词库更新", "Dictionary", "詞庫更新"),
+                value = formatDictionarySummary(summary.dictionary, appLang),
+                labelWidth = labelWidth
+            )
+            KeyboardStatusSummaryRow(
+                label = tr("语法模型", "Grammar", "語法模型"),
+                value = formatGrammarSummary(summary.grammar, summary.inputScheme, appLang),
+                labelWidth = labelWidth,
+                valueColor = grammarColor
+            )
+            KeyboardStatusSummaryRow(
+                label = tr("神经重排", "Neural", "神經重排"),
+                value = formatNeuralSummary(summary.neural, appLang),
+                labelWidth = labelWidth,
+                valueColor = neuralColor
+            )
+            KeyboardStatusSummaryRow(
+                label = tr("导入来源", "Sources", "匯入來源"),
+                value = formatImportedSourcesSummary(summary.contacts, summary.gboard, appLang),
+                labelWidth = labelWidth
+            )
+        }
+    }
+}
+
+@Composable
+private fun KeyboardStatusSummaryRow(
+    label: String,
+    value: String,
+    labelWidth: androidx.compose.ui.unit.Dp,
+    valueColor: Color = MaterialTheme.colorScheme.onSurface
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(labelWidth),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Medium,
+            color = valueColor,
+            lineHeight = 16.sp,
+            modifier = Modifier.weight(1f)
+        )
     }
 }
 

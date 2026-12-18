@@ -127,6 +127,21 @@ class CandidateStripAndEmailPredictionTest {
     }
 
     @Test
+    fun staleToggleCannotReopenSheetAfterClearingComposition() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val host = FakeHost(scope)
+            val controller = TypingController(host = host, predictionStore = PredictionStore.inMemory(),
+                aiSentenceCompleter = AiSentenceCompleter(scope = scope))
+            controller.rimeInputEngine = FakeSymbolPassThroughEngine()
+            controller.toggleFlypyCandidateSheet()
+            assertFalse(host.stateFlow.value.isFlypyCandidateSheetExpanded)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun typingAtSymbol_inChineseAndEnglishModes_suggestsEmailDomainsAndCommitsCleanly() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         try {

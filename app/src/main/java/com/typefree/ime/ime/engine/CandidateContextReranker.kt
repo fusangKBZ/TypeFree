@@ -41,6 +41,17 @@ fun interface NeuralSentenceScorer {
         precedingContext: String,
         sentences: List<String>
     ): FloatArray = scoreSentences(precedingContext, sentences)
+
+    /**
+     * Optional hook allowing exact-`logZ` scores already produced by [NeuralBeamDecoder]
+     * to be seeded into a scoped cache so downstream fusion ([Flypy14CandidateFusion]) reuses
+     * them instead of running redundant full Transformer + `logZ` passes.
+     */
+    fun seedExactScore(
+        precedingContext: String,
+        sentence: String,
+        exactScore: Float
+    ) = Unit
 }
 
 /**
@@ -86,7 +97,7 @@ fun interface NeuralBeamDecoder {
  *   or Rime's user-dict learning.
  * - Guards against over-promotion:
  *   1. Completely skipped when `isFixedCandidateOrder == true`.
- *   2. Only reranks the leading [WINDOW_SIZE] (12) candidates (`O(12)` latency < 0.05ms).
+ *   2. Uses a separate, wider window for single Hanzi.
  *   3. Long-phrase protection: never lets a shorter contextual candidate overtake a much longer
  *      exact sentence/phrase anchored at rank 0 (`leadLen - candLen >= 2`).
  */
@@ -109,7 +120,8 @@ class CandidateContextReranker(
         beamSlotCharLists: List<String>? = null,
         neuralBeamDecoder: NeuralBeamDecoder? = null,
         beamSlotPriors: List<FloatArray>? = null,
-        beamBridgeWords: List<String>? = null
+        beamBridgeWords: List<String>? = null,
+        precedingContextOverride: String? = null
     ): List<IndexedCandidate> {
         if (rimeCandidates.isEmpty()) return emptyList()
         val hasBeamSlots = !beamSlotCharLists.isNullOrEmpty() && neuralBeamDecoder != null
@@ -126,6 +138,7 @@ class CandidateContextReranker(
             rimeCandidateMeta = rimeCandidateMeta,
             prevPrevWord = prevPrevWord,
             prevWord = prevWord,
+            precedingContextOverride = precedingContextOverride,
             neuralScorer = neuralScorer,
             beamSlotCharLists = beamSlotCharLists,
             beamSlotPriors = beamSlotPriors,
@@ -133,7 +146,7 @@ class CandidateContextReranker(
             neuralBeamDecoder = neuralBeamDecoder
         )
         if (neuralReranked != null) {
-            return neuralReranked
+            return balanceWordsAndSingleChars(neuralReranked, rimeCandidateMeta)
         }
         if (rimeCandidates.size == 1) {
             return listOf(IndexedCandidate(rimeCandidates[0], 0))
@@ -143,7 +156,49 @@ class CandidateContextReranker(
         val hasValidContext = contextScorer != null && cleanPrev.isNotEmpty() && PredictionStore.isValidWord(cleanPrev)
         val hasDomainHeat = domainHeatTracker.hasAnyActiveHeat()
         if (!hasValidContext && !hasDomainHeat) {
-            return rimeCandidates.mapIndexed { idx, c -> IndexedCandidate(c, idx) }
+            val baseList = rimeCandidates.mapIndexed { idx, c -> IndexedCandidate(c, idx) }
+            return balanceWordsAndSingleChars(baseList, rimeCandidateMeta)
+        }
+        val first = rimeCandidates.first().text
+        if (first.length == 1 && LocalHanziPinyinConverter.isPureHanzi(first)) {
+            val base = rimeCandidates.mapIndexed { n, item -> IndexedCandidate(item, n) }.toMutableList()
+            val window = (0 until minOf(60, base.size)).filter {
+                val text = base[it].candidate.text
+                (text.length == 1 || it < WINDOW_SIZE) && LocalHanziPinyinConverter.isPureHanzi(text)
+            }
+            val scores = if (hasValidContext) contextScorer!!.scoreCandidates(
+                prevPrevWord, cleanPrev, window.map { base[it].candidate.text }
+            ) else emptyMap()
+            // A prefix like 北京 + da can have a better phrase completion (大学).
+            val slots = window.filter {
+                val text = base[it].candidate.text
+                text.length == 1 || (scores[text] ?: 0) > 0 || domainHeatTracker.scoreBoostFor(text) > 0
+            }
+            val hasAnyContextualSignal = slots.any { n ->
+                val word = base[n].candidate.text
+                (scores[word] ?: 0) > 0 || domainHeatTracker.scoreBoostFor(word) > 0
+            }
+            if (!hasAnyContextualSignal) {
+                return base
+            }
+            // Keep the native winner unless there is actual contextual evidence.
+            // Guard empty reading (e.g. 26-key polyphones with blank comment) so charMaxWeight never
+            // scrambles polyphone readings.
+            val sorted = slots.map { n ->
+                val word = base[n].candidate.text
+                val reading = rimeCandidateMeta?.getOrNull(n)?.comment?.trim().orEmpty()
+                val freq = if (word.length == 1 && reading.isNotEmpty()) {
+                    Flypy14SlotCharIndex.shared.frequencyFor(word[0], reading)
+                } else {
+                    0
+                }
+                val prior = ln(1.0 + freq.coerceAtLeast(0)).coerceAtMost(17.0) * 0.55
+                val context = (scores[word] ?: 0).coerceIn(0, MAX_CONTEXT_BOOST) + domainHeatTracker.scoreBoostFor(word)
+                val penalty = 5.0 * ln(n + 1.0) + 0.32 * n
+                base[n] to (prior + context - penalty + if (n == 0) 7.0 else 0.0)
+            }.sortedByDescending { it.second }
+            slots.forEachIndexed { j, n -> base[n] = sorted[j].first }
+            return base
         }
 
         val windowSize = minOf(WINDOW_SIZE, rimeCandidates.size)
@@ -200,7 +255,8 @@ class CandidateContextReranker(
         }
 
         if (!anyBoost) {
-            return rimeCandidates.mapIndexed { idx, c -> IndexedCandidate(c, idx) }
+            val baseList = rimeCandidates.mapIndexed { idx, c -> IndexedCandidate(c, idx) }
+            return balanceWordsAndSingleChars(baseList, rimeCandidateMeta)
         }
 
         scoredWindow.sortWith(
@@ -215,7 +271,7 @@ class CandidateContextReranker(
         for (idx in windowSize until rimeCandidates.size) {
             out.add(IndexedCandidate(rimeCandidates[idx], idx))
         }
-        return out
+        return balanceWordsAndSingleChars(out, rimeCandidateMeta)
     }
 
     private fun tryNeuralSentenceRerank(
@@ -223,6 +279,7 @@ class CandidateContextReranker(
         rimeCandidateMeta: List<RimeCandidate>?,
         prevPrevWord: String?,
         prevWord: String?,
+        precedingContextOverride: String? = null,
         neuralScorer: NeuralSentenceScorer?,
         beamSlotCharLists: List<String>?,
         beamSlotPriors: List<FloatArray>?,
@@ -258,7 +315,11 @@ class CandidateContextReranker(
             }
         }
 
-        val precedingContext = buildString {
+        val normalizedOverride = precedingContextOverride
+            ?.trimEnd()
+            ?.takeIf { it.isNotEmpty() }
+            ?.takeLast(MAX_NEURAL_CONTEXT_CHARS)
+        val precedingContext = normalizedOverride ?: buildString {
             val p2 = prevPrevWord?.trim().orEmpty()
             val p1 = prevWord?.trim().orEmpty()
             if (p2.isNotEmpty()) append(p2)
@@ -272,13 +333,19 @@ class CandidateContextReranker(
             beamSlotCharLists.size >= Flypy14SlotCharIndex.MIN_BEAM_SYLLABLES &&
             neuralBeamDecoder != null
         ) {
+            val expectedLen = beamSlotCharLists.size
             neuralBeamDecoder.decodeSlotsWithPriorsAndBridges(
                 precedingContext,
                 beamSlotCharLists,
                 beamSlotPriors,
                 beamBridgeWords
             )
-                .filter { it.text.length >= 2 && it.meanScore.isFinite() }
+                .filter {
+                    it.text.length == expectedLen &&
+                        it.text.length >= 2 &&
+                        LocalHanziPinyinConverter.isPureHanzi(it.text) &&
+                        it.meanScore.isFinite()
+                }
         } else {
             emptyList()
         }
@@ -286,6 +353,7 @@ class CandidateContextReranker(
         if (beamCandidates.isNotEmpty()) {
             return fuseBeamAndRimeSentences(
                 rimeCandidates = rimeCandidates,
+                rimeCandidateMeta = rimeCandidateMeta,
                 sentenceIndices = sentenceIndices,
                 sentenceTexts = sentenceTexts,
                 beamCandidates = beamCandidates,
@@ -319,6 +387,7 @@ class CandidateContextReranker(
 
     private fun fuseBeamAndRimeSentences(
         rimeCandidates: List<FlypyCandidate>,
+        rimeCandidateMeta: List<RimeCandidate>,
         sentenceIndices: List<Int>,
         sentenceTexts: List<String>,
         beamCandidates: List<NeuralBeamCandidate>,
@@ -328,15 +397,35 @@ class CandidateContextReranker(
         beamSlotPriors: List<FloatArray>?
     ): List<IndexedCandidate> {
         val rimeIndexByText = HashMap<String, Int>(rimeCandidates.size * 2)
+        val partialCoverageTexts = HashSet<String>(rimeCandidates.size)
         for (i in rimeCandidates.indices) {
-            rimeIndexByText.putIfAbsent(rimeCandidates[i].text, i)
+            val text = rimeCandidates[i].text
+            rimeIndexByText.putIfAbsent(text, i)
+            if (rimeCandidateMeta.getOrNull(i)?.isFullCoverage == false) {
+                partialCoverageTexts.add(text)
+            }
         }
 
         val scoreByText = LinkedHashMap<String, Float>(beamCandidates.size + sentenceTexts.size)
         for (bc in beamCandidates) {
+            // Never promote a partial-coverage Rime candidate as a synthetic full sentence.
+            val existingIdx = rimeIndexByText[bc.text]
+            if (existingIdx != null && rimeCandidateMeta.getOrNull(existingIdx)?.isFullCoverage == false) {
+                continue
+            }
+            if (existingIdx == null && bc.text in partialCoverageTexts) {
+                continue
+            }
             val prev = scoreByText[bc.text]
             if (prev == null || bc.meanScore > prev) {
                 scoreByText[bc.text] = bc.meanScore
+                if (neuralScorer != null && bc.meanScore.isFinite()) {
+                    val meanPrior = computeMeanSlotPrior(bc.text, beamSlotCharLists, beamSlotPriors)
+                    val pureExactScore = bc.meanScore - meanPrior
+                    if (pureExactScore.isFinite()) {
+                        neuralScorer.seedExactScore(precedingContext, bc.text, pureExactScore)
+                    }
+                }
             }
         }
 
@@ -348,8 +437,10 @@ class CandidateContextReranker(
             }
         }
         if (missingRimeTexts.isNotEmpty() && neuralScorer != null) {
-            val rimeScores = neuralScorer.scoreSentencesExact(precedingContext, missingRimeTexts)
-            if (rimeScores.size == missingRimeTexts.size) {
+            val rimeScores = runCatching {
+                neuralScorer.scoreSentencesExact(precedingContext, missingRimeTexts)
+            }.getOrNull()
+            if (rimeScores != null && rimeScores.size == missingRimeTexts.size) {
                 for (i in missingRimeTexts.indices) {
                     val s = rimeScores[i]
                     if (s.isFinite()) {
@@ -382,7 +473,9 @@ class CandidateContextReranker(
 
         val emittedTexts = HashSet<String>(rimeCandidates.size + beamCandidates.size)
         val out = ArrayList<IndexedCandidate>(rimeCandidates.size + beamCandidates.size)
+        val overflowSentences = ArrayList<IndexedCandidate>(MAX_MERGED_SENTENCES)
         val cap = minOf(MAX_MERGED_SENTENCES, merged.size)
+        var frontSentenceCount = 0
         for (i in 0 until cap) {
             val m = merged[i]
             if (!emittedTexts.add(m.text)) continue
@@ -391,17 +484,130 @@ class CandidateContextReranker(
             } else {
                 FlypyCandidate(text = m.text, codeHint = "")
             }
-            out.add(IndexedCandidate(cand, m.originalRimeIndex))
+            val item = IndexedCandidate(cand, m.originalRimeIndex)
+            if (frontSentenceCount < MAX_FRONT_SENTENCES) {
+                out.add(item)
+                frontSentenceCount++
+            } else {
+                overflowSentences.add(item)
+            }
         }
 
-        // Preserve any remaining Rime candidates (e.g. partial prefixes & un-rescued sentences)
+        // Surface shorter words and single characters immediately after Top-2 full sentences
+        val extraRimeSentences = ArrayList<IndexedCandidate>(4)
         for (i in rimeCandidates.indices) {
             val c = rimeCandidates[i]
-            if (emittedTexts.add(c.text)) {
+            if (!emittedTexts.add(c.text)) continue
+            val meta = rimeCandidateMeta.getOrNull(i)
+            val isFullSentence = meta != null && meta.isSentence && meta.isFullCoverage
+            if (isFullSentence) {
+                extraRimeSentences.add(IndexedCandidate(c, i))
+            } else {
                 out.add(IndexedCandidate(c, i))
             }
         }
+        out.addAll(overflowSentences)
+        out.addAll(extraRimeSentences)
         return out
+    }
+
+    /**
+     * Prevents candidate-bar flooding so users can quickly reach 2–4 char words and single
+     * characters without scrolling past 4–8 near-duplicate sentences or dozens of 2-char collisions:
+     * 1. Caps leading full-coverage assembled sentences to [MAX_FRONT_SENTENCES] (2), moving
+     *    overflow sentences behind shorter words & single characters.
+     * 2. On multi-character compositions (`leadLen >= 2`), if slots 0..3 contain zero single-char
+     *    Hanzi candidates while later Rime slots do, promotes up to [PROMOTED_SINGLE_CHAR_COUNT] (2)
+     *    highest-ranked single characters right after slot #4 (index 4), strictly preserving each
+     *    candidate's native `originalRimeIndex` for partial selection and user-dict learning.
+     */
+    internal fun balanceWordsAndSingleChars(
+        items: List<IndexedCandidate>,
+        rimeCandidateMeta: List<RimeCandidate>?
+    ): List<IndexedCandidate> {
+        if (items.size < 3) return items
+
+        // Pass 1: Keep at most MAX_FRONT_SENTENCES leading full-coverage assembled sentences
+        val afterSentenceCap = if (rimeCandidateMeta != null && rimeCandidateMeta.isNotEmpty()) {
+            val frontSentences = ArrayList<IndexedCandidate>(MAX_FRONT_SENTENCES)
+            val nonSentences = ArrayList<IndexedCandidate>(items.size)
+            val overflowSentences = ArrayList<IndexedCandidate>(4)
+            var leadingSentenceBlock = true
+            for (item in items) {
+                val meta = if (item.originalRimeIndex in rimeCandidateMeta.indices) {
+                    rimeCandidateMeta[item.originalRimeIndex]
+                } else {
+                    null
+                }
+                val isAssembledSentence = meta != null && meta.isSentence && meta.isFullCoverage
+                if (leadingSentenceBlock && isAssembledSentence) {
+                    if (frontSentences.size < MAX_FRONT_SENTENCES) {
+                        frontSentences.add(item)
+                    } else {
+                        overflowSentences.add(item)
+                    }
+                } else {
+                    leadingSentenceBlock = false
+                    nonSentences.add(item)
+                }
+            }
+            if (overflowSentences.isNotEmpty() && nonSentences.isNotEmpty()) {
+                val rebuilt = ArrayList<IndexedCandidate>(items.size)
+                rebuilt.addAll(frontSentences)
+                rebuilt.addAll(nonSentences)
+                rebuilt.addAll(overflowSentences)
+                rebuilt
+            } else {
+                items
+            }
+        } else {
+            items
+        }
+
+        // Pass 2: Guarantee top single-character accessibility on multi-char inputs without disturbing ranks 0..3
+        return promoteAccessibleSingleChars(afterSentenceCap)
+    }
+
+    internal fun promoteAccessibleSingleChars(
+        items: List<IndexedCandidate>
+    ): List<IndexedCandidate> {
+        if (items.size <= SINGLE_CHAR_PROMOTE_ANCHOR) return items
+        val leadText = items[0].candidate.text
+        if (leadText.length < 2 || !LocalHanziPinyinConverter.isPureHanzi(leadText)) {
+            return items
+        }
+
+        val hasSingleCharInAnchor = (0 until SINGLE_CHAR_PROMOTE_ANCHOR).any { idx ->
+            val t = items[idx].candidate.text
+            t.length == 1 && LocalHanziPinyinConverter.isPureHanzi(t)
+        }
+        if (hasSingleCharInAnchor) return items
+
+        val promotedIndices = ArrayList<Int>(PROMOTED_SINGLE_CHAR_COUNT)
+        for (idx in SINGLE_CHAR_PROMOTE_ANCHOR until items.size) {
+            val item = items[idx]
+            val t = item.candidate.text
+            if (item.originalRimeIndex >= 0 && t.length == 1 && LocalHanziPinyinConverter.isPureHanzi(t)) {
+                promotedIndices.add(idx)
+                if (promotedIndices.size >= PROMOTED_SINGLE_CHAR_COUNT) break
+            }
+        }
+        if (promotedIndices.isEmpty()) return items
+
+        val promotedSet = promotedIndices.toHashSet()
+        val finalList = ArrayList<IndexedCandidate>(items.size)
+        for (idx in 0 until SINGLE_CHAR_PROMOTE_ANCHOR) {
+            finalList.add(items[idx])
+        }
+        for (idx in promotedIndices) {
+            finalList.add(items[idx])
+        }
+        for (idx in SINGLE_CHAR_PROMOTE_ANCHOR until items.size) {
+            if (idx !in promotedSet) {
+                finalList.add(items[idx])
+            }
+        }
+        return finalList
     }
 
     /**
@@ -462,32 +668,47 @@ class CandidateContextReranker(
         beamSlotCharLists: List<String>?,
         beamSlotPriors: List<FloatArray>?
     ): Float {
-        if (beamSlotCharLists == null || beamSlotPriors == null) return 0f
-        if (beamSlotCharLists.size != beamSlotPriors.size || text.length != beamSlotCharLists.size) {
+        if (beamSlotCharLists == null || text.length != beamSlotCharLists.size) {
             return 0f
         }
+        val alignedPriors = beamSlotPriors?.takeIf { it.size == beamSlotCharLists.size }
         var sum = 0f
         for (i in text.indices) {
             val slotChars = beamSlotCharLists[i]
-            val slotPriors = beamSlotPriors[i]
             val charIdx = slotChars.indexOf(text[i])
-            if (charIdx in slotPriors.indices) {
-                sum += slotPriors[charIdx]
+            if (charIdx >= 0) {
+                if (alignedPriors != null && charIdx in alignedPriors[i].indices) {
+                    sum += alignedPriors[i][charIdx]
+                }
+            } else if (slotChars.isNotEmpty()) {
+                // Smooth penalty strictly below Flypy14SlotCharIndex.SOFT_PRIOR_FLOOR (-2.5f) so
+                // characters pruned out of the top-80/100 beam slot never outscore rare in-slot chars.
+                sum += PRUNED_CHAR_SLOT_PRIOR_PENALTY
             }
         }
         return sum / text.length.toFloat()
     }
 
     companion object {
+        const val PRUNED_CHAR_SLOT_PRIOR_PENALTY: Float = -2.8f
         const val WINDOW_SIZE: Int = 12
         const val LONG_SENTENCE_BEAM_MIN_SLOTS: Int = 5
         const val MAX_NEURAL_CANDIDATES: Int = 6
         const val MAX_FUSED_MISSING_RIME_SENTENCES: Int = 2
         const val MAX_MERGED_SENTENCES: Int = 8
+        const val MAX_FRONT_SENTENCES: Int = 2
+        const val SINGLE_CHAR_PROMOTE_ANCHOR: Int = 4
+        const val PROMOTED_SINGLE_CHAR_COUNT: Int = 2
         const val MAX_NEURAL_SCAN_WINDOW: Int = 10
         const val BASE_RANK_SCORE: Int = 100
         const val RANK_STEP_PENALTY: Int = 12
         const val MAX_CONTEXT_BOOST: Int = 42
+        const val MAX_NEURAL_CONTEXT_CHARS: Int = 64
+        const val TRIGRAM_BASE_BOOST: Int = 26
+        const val BIGRAM_BASE_BOOST: Int = 20
+        const val MAX_BIGRAM_BOOST: Int = 36
+        const val MAX_PREFIX_CONTEXT_BOOST: Int = 14
+        const val MIN_DECAYED_CONTEXT_SCORE: Double = 0.35
 
         fun baseScore(rank: Int): Int = BASE_RANK_SCORE - rank * RANK_STEP_PENALTY
 
@@ -540,13 +761,17 @@ class CandidateContextReranker(
 
         /**
          * Creates the default production [ContextMatchScorer] combining personal L2 [PredictionStore]
-         * and local L1 [StaticPredictor] via `max(L2, L1)` (never additive, preventing double counting).
+         * (with 30-day recency decay and smooth logarithmic trigram/bigram ramps) and local L1
+         * [StaticPredictor] via `max(L2, L1)` (never additive, preventing double counting), plus
+         * bounded prefix-match affinity for 3+ char phrases.
          */
         fun defaultScorer(
             predictionStore: PredictionStore,
-            staticPredictor: StaticPredictor
+            staticPredictor: StaticPredictor,
+            nowMsProvider: () -> Long = { System.currentTimeMillis() }
         ): ContextMatchScorer {
             return ContextMatchScorer { prevPrevWord, prevWord, candidates ->
+                val nowMs = nowMsProvider()
                 val result = HashMap<String, Int>(candidates.size)
                 val l1List = staticPredictor.predictWords(prevWord, limit = 12)
                 val l1ScoreByWord = if (l1List.isNotEmpty()) {
@@ -566,19 +791,44 @@ class CandidateContextReranker(
                     val l1Score = l1ScoreByWord[cand] ?: 0
                     var l2Score = 0
                     if (!prevPrevWord.isNullOrEmpty()) {
-                        val tri = predictionStore.getTrigramCount(prevPrevWord, prevWord, cand)
-                        if (tri > 0) {
-                            l2Score = MAX_CONTEXT_BOOST
+                        val triScore = predictionStore.getTrigramDecayedScore(prevPrevWord, prevWord, cand, nowMs)
+                        if (triScore >= MIN_DECAYED_CONTEXT_SCORE) {
+                            l2Score = if (triScore >= 1.0) {
+                                // Smooth logarithmic ramp: decayed=1.0 -> 26, 3.0 -> 34, cap at 42
+                                (TRIGRAM_BASE_BOOST + (ln(triScore) * 8.0).toInt())
+                                    .coerceIn(TRIGRAM_BASE_BOOST, MAX_CONTEXT_BOOST)
+                            } else {
+                                (TRIGRAM_BASE_BOOST * triScore).toInt().coerceAtLeast(1)
+                            }
                         }
                     }
                     if (l2Score == 0) {
-                        val bi = predictionStore.getBigramCount(prevWord, cand)
-                        if (bi > 0) {
-                            // Smooth logarithmic ramp: count=1 -> 20, count=2 -> 24, count=5 -> 30, cap at 36
-                            l2Score = (20 + (ln(bi.toDouble()) * 6.0).toInt()).coerceIn(20, 36)
+                        val biScore = predictionStore.getBigramDecayedScore(prevWord, cand, nowMs)
+                        if (biScore >= MIN_DECAYED_CONTEXT_SCORE) {
+                            l2Score = if (biScore >= 1.0) {
+                                // Smooth logarithmic ramp: decayed=1.0 -> 20, 2.0 -> 24, 5.0 -> 30, cap at 36
+                                (BIGRAM_BASE_BOOST + (ln(biScore) * 6.0).toInt())
+                                    .coerceIn(BIGRAM_BASE_BOOST, MAX_BIGRAM_BOOST)
+                            } else {
+                                (BIGRAM_BASE_BOOST * biScore).toInt().coerceAtLeast(1)
+                            }
                         }
                     }
-                    val merged = maxOf(l2Score, l1Score)
+                    var merged = maxOf(l2Score, l1Score)
+                    if (merged == 0 && cand.length >= 3 && LocalHanziPinyinConverter.isPureHanzi(cand)) {
+                        val prefix2 = cand.substring(0, 2)
+                        val pL1 = l1ScoreByWord[prefix2] ?: 0
+                        val pBi = predictionStore.getBigramDecayedScore(prevWord, prefix2, nowMs)
+                        val pL2 = if (pBi >= 1.0) {
+                            (BIGRAM_BASE_BOOST + (ln(pBi) * 6.0).toInt()).coerceIn(BIGRAM_BASE_BOOST, MAX_BIGRAM_BOOST)
+                        } else {
+                            0
+                        }
+                        val bestPrefix = maxOf(pL1, pL2)
+                        if (bestPrefix > 0) {
+                            merged = (bestPrefix * 6 / 10).coerceAtMost(MAX_PREFIX_CONTEXT_BOOST)
+                        }
+                    }
                     if (merged > 0) {
                         result[cand] = merged
                     }

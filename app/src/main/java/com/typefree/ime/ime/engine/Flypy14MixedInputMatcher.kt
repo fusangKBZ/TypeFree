@@ -29,7 +29,8 @@ class Flypy14MixedInputMatcher {
         val lowerCode: String,
         val signature: String,
         val weight: Int,
-        val isCnEnMixed: Boolean
+        val isCnEnMixed: Boolean,
+        val isCuratedHighFreq: Boolean = false
     )
 
     private class SigTrieNode {
@@ -138,7 +139,8 @@ class Flypy14MixedInputMatcher {
                                             lowerCode = rawCode,
                                             signature = toFlypy14Signature(rawCode),
                                             weight = if (containsCjk(word)) 835 else 660,
-                                            isCnEnMixed = containsCjk(word)
+                                            isCnEnMixed = containsCjk(word),
+                                            isCuratedHighFreq = containsCjk(word) || CompactEnglishLexicon.isCuratedMixedEnglish(word)
                                         )
                                     )
                                     addedFromStream++
@@ -192,11 +194,13 @@ class Flypy14MixedInputMatcher {
 
         val snap = snapshot
         val isAllExactLower = clean.all { it in 'a'..'z' }
+        val strictChineseMode = hasRimeChineseCandidates && !isAllExactLower
+        val effectiveMax = if (strictChineseMode) minOf(maxResults, MAX_RESULTS_WITH_CHINESE) else maxResults
         val minWeightWhenChinesePresent = when {
-            !hasRimeChineseCandidates || isAllExactLower -> 0
-            clean.length == 2 -> 920
-            clean.length == 3 -> 740
-            else -> 0
+            !strictChineseMode -> 0
+            clean.length == 2 -> 930
+            clean.length == 3 -> 850
+            else -> 820
         }
 
         val sig = toFlypy14Signature(clean)
@@ -204,26 +208,28 @@ class Flypy14MixedInputMatcher {
             .filter { entry ->
                 entry.text !in existingTexts &&
                     matchesFlypy14Code(clean, entry.lowerCode) &&
+                    (!strictChineseMode || entry.isCuratedHighFreq || entry.isCnEnMixed) &&
                     effectiveWeight(entry) >= minWeightWhenChinesePresent
             }
             .sortedWith(
-                compareByDescending<MixedEntry> { effectiveWeight(it) }
-                    .thenByDescending { it.isCnEnMixed }
+                compareByDescending<MixedEntry> { it.isCnEnMixed }
+                    .thenByDescending { effectiveWeight(it) }
                     .thenBy { it.text.length }
             )
 
-        val results = ArrayList<FlypyCandidate>(maxResults)
+        val results = ArrayList<FlypyCandidate>(effectiveMax)
         val seenText = HashSet<String>(existingTexts)
 
         for (hit in exactHits) {
             if (seenText.add(hit.text)) {
                 results.add(FlypyCandidate(text = hit.text, codeHint = ""))
-                if (results.size >= maxResults) return results
+                if (results.size >= effectiveMax) return results
             }
         }
 
-        // Prefix completion for 4+ char inputs via compact 14-way signature Trie
-        if (clean.length >= 4 && results.size < maxResults) {
+        // Prefix completion for 4+ char inputs via compact 14-way signature Trie:
+        // disabled in Chinese-first ambiguous mode so general English prefixes never hijack Chinese typing.
+        if (!strictChineseMode && clean.length >= 4 && results.size < effectiveMax) {
             val prefixNode = findTrieNode(snap.prefixTrieRoot, sig)
             if (prefixNode != null) {
                 val prefixHits = prefixNode.topEntries.orEmpty()
@@ -240,14 +246,14 @@ class Flypy14MixedInputMatcher {
                 for (entry in prefixHits) {
                     if (seenText.add(entry.text)) {
                         results.add(FlypyCandidate(text = entry.text, codeHint = ""))
-                        if (results.size >= maxResults) return results
+                        if (results.size >= effectiveMax) return results
                     }
                 }
             }
         }
 
         // Exact lowercase swipe fallback: always let users commit an exact English token directly
-        if (isAllExactLower && clean.length >= 2 && results.size < maxResults && seenText.add(clean)) {
+        if (isAllExactLower && clean.length >= 2 && results.size < effectiveMax && seenText.add(clean)) {
             results.add(FlypyCandidate(text = clean, codeHint = ""))
         }
 
@@ -265,7 +271,8 @@ class Flypy14MixedInputMatcher {
             lowerCode = lowerCode,
             signature = toFlypy14Signature(lowerCode),
             weight = weight,
-            isCnEnMixed = false
+            isCnEnMixed = false,
+            isCuratedHighFreq = false
         )
     }
 
@@ -348,6 +355,7 @@ class Flypy14MixedInputMatcher {
         private const val MAX_TRIE_PREFIX_DEPTH = 10
         private const val MAX_TOP_PER_PREFIX_NODE = 16
         private const val MAX_LEARNED_BOOSTS = 256
+        private const val MAX_RESULTS_WITH_CHINESE = 2
 
         private fun sigCharToIndex(ch: Char): Int {
             return when (ch) {
@@ -487,19 +495,29 @@ class Flypy14MixedInputMatcher {
             )
         }
 
-        private fun entry(text: String, code: String, weight: Int = 800): MixedEntry {
+        private fun entry(
+            text: String,
+            code: String,
+            weight: Int = 800,
+            curated: Boolean = true
+        ): MixedEntry {
             val lower = code.lowercase()
             return MixedEntry(
                 text = text,
                 lowerCode = lower,
                 signature = toFlypy14Signature(lower),
                 weight = weight,
-                isCnEnMixed = containsCjk(text)
+                isCnEnMixed = containsCjk(text),
+                isCuratedHighFreq = curated
             )
         }
 
         private val BUILTIN_ENTRIES: List<MixedEntry> = listOf(
             // 高频中英混输（小鹤双拼编码）
+            entry("卡拉OK", "kalaok", 980),
+            entry("OK了", "okle", 955),
+            entry("很OK", "hfok", 950),
+            entry("不OK", "buok", 950),
             entry("B站", "bvj", 980),
             entry("U盘", "upj", 970),
             entry("T恤", "txu", 960),
@@ -517,6 +535,7 @@ class Flypy14MixedInputMatcher {
             entry("AI助手", "aivuuz", 950),
             entry("AI工具", "aigsju", 940),
             entry("AI写作", "aixpzo", 930),
+            entry("AI模型", "aimoxk", 940),
             entry("IP地址", "ipdivi", 930),
             entry("VIP会员", "viphvyr", 920),
             entry("WiFi密码", "wifimima", 940),
@@ -527,25 +546,25 @@ class Flypy14MixedInputMatcher {
             entry("Word文档", "wordwfdh", 910),
             entry("iPhone手机", "iphoneszji", 900),
             entry("Mac电脑", "macdmnc", 910),
-            // 高频 2 字母日常缩写（weight >= 920，不抢中文 0 号位，放在候选前排可一键点选）
-            entry("AI", "ai", 960),
-            entry("OK", "ok", 960),
-            entry("UI", "ui", 930),
-            entry("PR", "pr", 925),
-            entry("HR", "hr", 925),
-            entry("PS", "ps", 925),
-            entry("IP", "ip", 925),
-            entry("IT", "it", 920),
-            entry("VR", "vr", 920),
-            entry("AR", "ar", 920),
-            entry("PC", "pc", 920),
-            entry("OS", "os", 920),
-            entry("PM", "pm", 920),
-            entry("QA", "qa", 920),
-            entry("ID", "id", 920),
-            entry("QQ", "qq", 930),
-            entry("VS", "vs", 910),
-            // 高频 3~4 字母缩写与科技/日常词
+            // 高频 2 字母日常缩写
+            entry("AI", "ai", 970),
+            entry("OK", "ok", 970),
+            entry("UI", "ui", 935),
+            entry("PR", "pr", 930),
+            entry("HR", "hr", 930),
+            entry("PS", "ps", 930),
+            entry("IP", "ip", 930),
+            entry("IT", "it", 930),
+            entry("VR", "vr", 930),
+            entry("AR", "ar", 930),
+            entry("PC", "pc", 930),
+            entry("OS", "os", 930),
+            entry("PM", "pm", 930),
+            entry("QA", "qa", 930),
+            entry("ID", "id", 930),
+            entry("QQ", "qq", 935),
+            entry("VS", "vs", 930),
+            // 高频 3~4 字母缩写与 AI/科技核心词
             entry("App", "app", 960),
             entry("API", "api", 960),
             entry("APK", "apk", 950),
@@ -556,19 +575,27 @@ class Flypy14MixedInputMatcher {
             entry("iOS", "ios", 950),
             entry("Mac", "mac", 940),
             entry("iPad", "ipad", 940),
-            entry("SDK", "sdk", 940),
-            entry("LLM", "llm", 950),
-            entry("MCP", "mcp", 940),
-            entry("CLI", "cli", 930),
-            entry("IDE", "ide", 930),
+            entry("SDK", "sdk", 945),
+            entry("GPT", "gpt", 965),
+            entry("LLM", "llm", 960),
+            entry("VLM", "vlm", 940),
+            entry("MoE", "moe", 935),
+            entry("RAG", "rag", 945),
+            entry("MCP", "mcp", 955),
+            entry("xAI", "xai", 945),
+            entry("GLM", "glm", 945),
+            entry("CLI", "cli", 935),
+            entry("IDE", "ide", 935),
             entry("CPU", "cpu", 940),
-            entry("GPU", "gpu", 940),
+            entry("GPU", "gpu", 950),
+            entry("TPU", "tpu", 940),
+            entry("NPU", "npu", 935),
             entry("RAM", "ram", 920),
             entry("SSD", "ssd", 920),
             entry("USB", "usb", 930),
             entry("NFC", "nfc", 930),
             entry("GPS", "gps", 930),
-            entry("VPN", "vpn", 930),
+            entry("VPN", "vpn", 935),
             entry("URL", "url", 930),
             entry("HTTP", "http", 920),
             entry("HTTPS", "https", 920),
@@ -583,43 +610,59 @@ class Flypy14MixedInputMatcher {
             entry("JNI", "jni", 920),
             entry("ANR", "anr", 920),
             entry("OOM", "oom", 920),
-            entry("KTV", "ktv", 930),
+            entry("KTV", "ktv", 940),
             entry("ATM", "atm", 920),
             entry("CBD", "cbd", 920),
-            entry("CEO", "ceo", 930),
-            entry("CTO", "cto", 920),
-            entry("KPI", "kpi", 930),
-            entry("OKR", "okr", 930),
-            entry("DNA", "dna", 920),
-            entry("BMI", "bmi", 910),
-            entry("DIY", "diy", 920),
-            entry("BGM", "bgm", 930),
-            entry("FPS", "fps", 920),
-            entry("RPG", "rpg", 910),
-            entry("LOL", "lol", 920),
-            entry("MVP", "mvp", 920),
-            entry("Buff", "buff", 920),
+            entry("CEO", "ceo", 935),
+            entry("CTO", "cto", 925),
+            entry("KPI", "kpi", 935),
+            entry("OKR", "okr", 935),
+            entry("DIY", "diy", 925),
+            entry("BGM", "bgm", 935),
             entry("Bug", "bug", 940),
             entry("Git", "git", 940),
-            entry("Log", "log", 910),
-            entry("Pro", "pro", 920),
-            entry("Max", "max", 920),
-            entry("Mini", "mini", 910),
-            entry("Plus", "plus", 910),
-            entry("Ultra", "ultra", 920),
-            entry("Demo", "demo", 930),
-            entry("Test", "test", 920),
-            entry("Todo", "todo", 920),
-            entry("Code", "code", 920),
-            entry("Word", "word", 920),
-            entry("Chat", "chat", 920),
+            entry("CUDA", "cuda", 940),
+            entry("LoRA", "lora", 940),
+            entry("vLLM", "vllm", 945),
+            entry("Dify", "dify", 940),
+            entry("Coze", "coze", 940),
+            entry("Qwen", "qwen", 960),
+            entry("Kimi", "kimi", 960),
+            entry("Grok", "grok", 955),
+            entry("Sora", "sora", 950),
+            entry("Meta", "meta", 940),
             entry("Rime", "rime", 930),
-            // 高频品牌、AI 模型与开发工具
-            entry("ChatGPT", "chatgpt", 970),
-            entry("DeepSeek", "deepseek", 970),
-            entry("Gemini", "gemini", 960),
-            entry("Claude", "claude", 960),
-            entry("OpenAI", "openai", 950),
+            // 高频 AI 大模型产品、企业与开发生态
+            entry("ChatGPT", "chatgpt", 975),
+            entry("DeepSeek", "deepseek", 975),
+            entry("Gemini", "gemini", 970),
+            entry("Claude", "claude", 970),
+            entry("OpenAI", "openai", 965),
+            entry("Anthropic", "anthropic", 965),
+            entry("Doubao", "doubao", 950),
+            entry("MiniMax", "minimax", 950),
+            entry("Llama", "llama", 950),
+            entry("Mistral", "mistral", 945),
+            entry("Cursor", "cursor", 960),
+            entry("Copilot", "copilot", 955),
+            entry("Windsurf", "windsurf", 950),
+            entry("Antigravity", "antigravity", 955),
+            entry("Codex", "codex", 950),
+            entry("Devin", "devin", 940),
+            entry("Perplexity", "perplexity", 950),
+            entry("Midjourney", "midjourney", 950),
+            entry("Runway", "runway", 940),
+            entry("Manus", "manus", 950),
+            entry("OpenClaw", "openclaw", 945),
+            entry("HuggingFace", "huggingface", 950),
+            entry("NVIDIA", "nvidia", 960),
+            entry("Ollama", "ollama", 950),
+            entry("LMStudio", "lmstudio", 940),
+            entry("ComfyUI", "comfyui", 945),
+            entry("LangChain", "langchain", 945),
+            entry("Agent", "agent", 955),
+            entry("Token", "token", 945),
+            entry("Prompt", "prompt", 950),
             entry("TypeNeo", "typeneo", 960),
             entry("TypeFree", "typefree", 940),
             entry("iPhone", "iphone", 960),
@@ -633,7 +676,8 @@ class Flypy14MixedInputMatcher {
             entry("Alipay", "alipay", 940),
             entry("GitHub", "github", 960),
             entry("Google", "google", 960),
-            entry("Apple", "apple", 940),
+            entry("Apple", "apple", 945),
+            entry("Microsoft", "microsoft", 945),
             entry("Python", "python", 950),
             entry("Kotlin", "kotlin", 950),
             entry("Java", "java", 940),
@@ -643,7 +687,6 @@ class Flypy14MixedInputMatcher {
             entry("Gradle", "gradle", 930),
             entry("CMake", "cmake", 920),
             entry("VSCode", "vscode", 950),
-            entry("Cursor", "cursor", 940),
             entry("Notion", "notion", 940),
             entry("Figma", "figma", 940),
             entry("Excel", "excel", 940),
@@ -659,49 +702,44 @@ class Flypy14MixedInputMatcher {
             entry("Slack", "slack", 920),
             entry("Steam", "steam", 930),
             entry("Switch", "switch", 930),
-            entry("Bluetooth", "bluetooth", 920),
             entry("TypeScript", "typescript", 940),
             entry("JavaScript", "javascript", 940),
-            // 高频日常英文短词
-            entry("hello", "hello", 930),
-            entry("thanks", "thanks", 930),
-            entry("sorry", "sorry", 930),
-            entry("please", "please", 930),
-            entry("good", "good", 920),
-            entry("nice", "nice", 920),
-            entry("cool", "cool", 910),
-            entry("done", "done", 920),
-            entry("wait", "wait", 910),
-            entry("soon", "soon", 900),
-            entry("push", "push", 920),
-            entry("pull", "pull", 910),
-            entry("merge", "merge", 920),
-            entry("commit", "commit", 920),
-            entry("build", "build", 920),
-            entry("check", "check", 920),
-            entry("debug", "debug", 930),
-            entry("release", "release", 920),
-            entry("deploy", "deploy", 920),
-            entry("update", "update", 920),
-            entry("review", "review", 920),
-            entry("issue", "issue", 910),
-            entry("token", "token", 930),
-            entry("model", "model", 930),
-            entry("prompt", "prompt", 940),
-            entry("agent", "agent", 940),
-            entry("email", "email", 930),
-            entry("login", "login", 920),
-            entry("share", "share", 910),
-            entry("cloud", "cloud", 920),
-            entry("local", "local", 920),
-            entry("server", "server", 920),
-            entry("client", "client", 920),
-            entry("coffee", "coffee", 910),
-            entry("happy", "happy", 910),
-            entry("today", "today", 900),
-            entry("office", "office", 900),
-            entry("online", "online", 910),
-            entry("offline", "offline", 910)
+            // 常规英文高频词（仅无中文匹配或精确小写滑动时启用，避免中文输入时抢占前排）
+            entry("hello", "hello", 930, curated = false),
+            entry("thanks", "thanks", 930, curated = false),
+            entry("sorry", "sorry", 930, curated = false),
+            entry("please", "please", 930, curated = false),
+            entry("good", "good", 920, curated = false),
+            entry("nice", "nice", 920, curated = false),
+            entry("cool", "cool", 910, curated = false),
+            entry("done", "done", 920, curated = false),
+            entry("wait", "wait", 910, curated = false),
+            entry("soon", "soon", 900, curated = false),
+            entry("push", "push", 920, curated = false),
+            entry("pull", "pull", 910, curated = false),
+            entry("merge", "merge", 920, curated = false),
+            entry("commit", "commit", 920, curated = false),
+            entry("build", "build", 920, curated = false),
+            entry("check", "check", 920, curated = false),
+            entry("debug", "debug", 930, curated = false),
+            entry("release", "release", 920, curated = false),
+            entry("deploy", "deploy", 920, curated = false),
+            entry("update", "update", 920, curated = false),
+            entry("review", "review", 920, curated = false),
+            entry("issue", "issue", 910, curated = false),
+            entry("email", "email", 930, curated = false),
+            entry("login", "login", 920, curated = false),
+            entry("share", "share", 910, curated = false),
+            entry("cloud", "cloud", 920, curated = false),
+            entry("local", "local", 920, curated = false),
+            entry("server", "server", 920, curated = false),
+            entry("client", "client", 920, curated = false),
+            entry("coffee", "coffee", 910, curated = false),
+            entry("happy", "happy", 910, curated = false),
+            entry("today", "today", 900, curated = false),
+            entry("office", "office", 900, curated = false),
+            entry("online", "online", 910, curated = false),
+            entry("offline", "offline", 910, curated = false)
         )
     }
 }

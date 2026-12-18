@@ -338,6 +338,47 @@ class Flypy14KeyTest {
     }
 
     @Test
+    fun swipeSwitchesTheSameSlotAndKeepsTheNativeSelectionInSync() {
+        val engine = RimeInputEngine(FakeFlypy14RimeClient(), InputScheme.RIME_DOUBLE_PINYIN_FLYPY_14)
+        "CAGO".forEach { engine.onKey(KeyInput.CharKey(it)) }
+        val pages = engine.state.value.t9Syllables
+        engine.browseSyllable("cong")
+        assertEquals("从过", engine.state.value.candidates.first().text)
+        assertEquals(pages, engine.syllableBrowse?.options)
+        engine.browseSyllable("zhong")
+        assertEquals("vs'GO", engine.state.value.rawCode)
+        assertEquals(listOf("zhong"), engine.state.value.lockedSyllables)
+        engine.browseSyllable("")
+        assertEquals("CAGO", engine.state.value.rawCode)
+        assertTrue(engine.state.value.lockedSyllables.isEmpty())
+        engine.browseSyllable("cong")
+        engine.browseSyllable("zhong")
+        assertEquals(EngineResult.Commit("钟锅", false), engine.select(1))
+        assertEquals(null, engine.syllableBrowse)
+    }
+
+    @Test
+    fun browsingCombosRestoresOriginalSlotsAndAllowsPickingTheNextSound() {
+        val engine = RimeInputEngine(FakeFlypy14RimeClient(), InputScheme.RIME_DOUBLE_PINYIN_FLYPY_14)
+        "BUGC".forEach { engine.onKey(KeyInput.CharKey(it)) }
+        engine.browseSyllable("ni hao")
+        assertEquals("ni'hc", engine.state.value.rawCode)
+        engine.browseSyllable("bu")
+        assertEquals("bu'GC", engine.state.value.rawCode)
+        engine.browseSyllable(null)
+        assertEquals(null, engine.syllableBrowse)
+        engine.browseSyllable("hui")
+        assertEquals("bu'hv", engine.state.value.rawCode)
+        assertEquals(listOf("bu", "hui"), engine.state.value.lockedSyllables)
+        engine.browseSyllable("")
+        assertEquals("bu'GC", engine.state.value.rawCode)
+        engine.browseSyllable("hui")
+        engine.onKey(KeyInput.Backspace())
+        assertEquals(null, engine.syllableBrowse)
+        assertEquals("bu'GC", engine.state.value.rawCode)
+    }
+
+    @Test
     fun partialSelection_clearsLockedSyllables_andAdvancesPinyinOptionsToNextSyllable() {
         val client = FakeFlypy14RimeClient()
         val engine = RimeInputEngine(
@@ -590,11 +631,34 @@ class Flypy14KeyTest {
             attestedTwoSyllablePairs = attestedPairs,
             preferredSyllable = "ni"
         )
+        assertEquals("nihao", Flypy14KeyHelper.formatSyllableOptionLabel(options.first()))
         val combos = options.filter { it.contains(' ') }
         val singles = options.filter { !it.contains(' ') }
-        assertEquals(listOf("nihao", "buhui", "nihui", "buhao"), combos.take(4).map { Flypy14KeyHelper.formatSyllableOptionLabel(it) })
+        assertTrue("Expected top attested word combos in $combos", combos.map { Flypy14KeyHelper.formatSyllableOptionLabel(it) }.containsAll(listOf("nihao", "buhui", "nihui")))
         assertTrue(singles.containsAll(listOf("ni", "bu", "bi", "nu")))
         assertEquals("ni", singles.first())
+
+        // With real 8105 char weights + base word weights: slot 0 is strictly 1 multi-syllable lead,
+        // and the tail interleaves single-char syllables and 2-char word combos by frequency
+        // instead of stacking all multi-syllables ahead of single syllables.
+        val weighted = Flypy14KeyHelper.matchSyllableCombinations(
+            tailCode = "BUGCmA",
+            candidateComments = listOf("ni hao ma", "bu hui ma", "ni hao", "bu hui"),
+            attestedPairWeights = listOf("bu hui" to 500_926, "ni hao" to 332_885, "ni hui" to 180_000),
+            singleSyllableWeights = mapOf("ni" to 5_200_000, "bu" to 2_985_809, "bi" to 450_000, "nu" to 80_000),
+            preferredSyllable = "ni"
+        )
+        assertEquals("ni hao ma", weighted.first())
+        val threeSylCount = weighted.count { it.split(' ').size >= 3 }
+        assertEquals("At most 1 multi-syllable (3+) combo may appear in top Pinyin bar", 1, threeSylCount)
+        assertTrue(
+            "Single syllable 'ni' must appear right after lead combo (not pushed behind 5 combos): $weighted",
+            weighted.indexOf("ni") in 1..2
+        )
+        assertTrue(
+            "High-freq 2-char word 'bu hui' should interleave ahead of rare single 'nu': $weighted",
+            weighted.indexOf("bu hui") in 1 until weighted.indexOf("nu")
+        )
     }
 
     @Test

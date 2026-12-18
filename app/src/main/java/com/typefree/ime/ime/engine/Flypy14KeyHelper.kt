@@ -291,18 +291,23 @@ object Flypy14KeyHelper {
     private val ZERO_INITIAL_VOWELS: Set<Char> = setOf('a', 'o', 'e')
 
     /**
-     * Resolves multi-syllable Pinyin combinations (e.g. `"ni hao"`, `"bu hui"`, `"ni hui"` for
-     * `BUGC`) followed by single-syllable options for the first ambiguous slot (`"ni"`, `"bu"`, ...).
-     * Multi-syllable options are stored space-separated internally for unambiguous locking and
-     * rendered compactly via [formatSyllableOptionLabel].
+     * Resolves a compact, frequency-ordered list of Pinyin locking options for the 14-key top bar:
+     * - Slot 0: strictly **1** top multi-syllable combo (e.g. `"ni hao ma"` for 3+ slots, or
+     *   `"ni hao"` for 2 slots) matching the lead candidate / highest word frequency.
+     * - Slots 1+: single-syllable options (单字拼音) and high-frequency 2-syllable word combos
+     *   (词语拼音) interleaved together by real dictionary frequency (`8105.dict.yaml` char weight
+     *   vs `base.dict.yaml` 2-char word weight), instead of stacking 6 multi-syllables ahead of
+     *   all single syllables.
      */
     fun matchSyllableCombinations(
         tailCode: String,
         candidateComments: List<String> = emptyList(),
         attestedTwoSyllablePairs: List<String> = emptyList(),
         preferredSyllable: String? = null,
-        maxCombos: Int = 6,
-        maxSingleSyllables: Int = 8
+        maxCombos: Int = 4,
+        maxSingleSyllables: Int = 8,
+        attestedPairWeights: List<Pair<String, Int>> = emptyList(),
+        singleSyllableWeights: Map<String, Int> = emptyMap()
     ): List<String> {
         val slots = findTrailingSlotsFromFirstAmbiguous(tailCode, maxSlots = 3)
         if (slots.isEmpty()) return emptyList()
@@ -310,7 +315,8 @@ object Flypy14KeyHelper {
         val singleOptions = matchLeadingSyllables(
             tailCode = tailCode,
             preferredSyllable = preferredSyllable,
-            maxResults = maxSingleSyllables
+            maxResults = maxSingleSyllables,
+            singleSyllableWeights = singleSyllableWeights
         )
         val completeSlots = slots.takeWhile { it.rawTokens.length == 2 }
         if (completeSlots.size < 2 || maxCombos <= 0) {
@@ -331,68 +337,138 @@ object Flypy14KeyHelper {
         val valid2Set = valid2.toHashSet()
         val baseIdx = s0.syllableIndex
 
-        val combos = LinkedHashSet<String>()
-        val twoSylFromComments = LinkedHashSet<String>()
-        var threeSylCount = 0
+        val attestedWeightMap = LinkedHashMap<String, Int>(attestedPairWeights.size + attestedTwoSyllablePairs.size)
+        for ((pair, wt) in attestedPairWeights) {
+            val parts = pair.trim().lowercase().split(' ')
+            if (parts.size == 2 && parts[0] in valid0Set && parts[1] in valid1Set) {
+                val key = "${parts[0]} ${parts[1]}"
+                val prev = attestedWeightMap[key]
+                if (prev == null || wt > prev) {
+                    attestedWeightMap[key] = wt
+                }
+            }
+        }
+        attestedTwoSyllablePairs.forEachIndexed { idx, pair ->
+            val parts = pair.trim().lowercase().split(' ')
+            if (parts.size == 2 && parts[0] in valid0Set && parts[1] in valid1Set) {
+                val key = "${parts[0]} ${parts[1]}"
+                attestedWeightMap.putIfAbsent(key, (500_000 - idx * 45_000).coerceAtLeast(120_000))
+            }
+        }
 
-        // 1. Prioritize actual Pinyin sequences from ranked Rime candidate comments
-        for (comment in candidateComments) {
+        var leadThreeSyl: String? = null
+        val twoSylFromComments = LinkedHashMap<String, Int>()
+        candidateComments.forEachIndexed { commentIdx, comment ->
             val syls = comment.trim().lowercase().split(' ').filter { it.isNotBlank() }
-            if (valid2Set.isNotEmpty() && threeSylCount < 2 && syls.size >= baseIdx + 3) {
+            if (leadThreeSyl == null && valid2Set.isNotEmpty() && syls.size >= baseIdx + 3) {
                 val p0 = syls[baseIdx]
                 val p1 = syls[baseIdx + 1]
                 val p2 = syls[baseIdx + 2]
                 if (p0 in valid0Set && p1 in valid1Set && p2 in valid2Set) {
-                    if (combos.add("$p0 $p1 $p2")) {
-                        threeSylCount++
-                    }
+                    leadThreeSyl = "$p0 $p1 $p2"
                 }
             }
             if (syls.size >= baseIdx + 2) {
                 val p0 = syls[baseIdx]
                 val p1 = syls[baseIdx + 1]
                 if (p0 in valid0Set && p1 in valid1Set) {
-                    twoSylFromComments.add("$p0 $p1")
-                }
-            }
-        }
-        for (pair in twoSylFromComments) {
-            if (combos.size >= maxCombos) break
-            combos.add(pair)
-        }
-
-        // 2. Backfill from attested high-frequency 2-char lexicon pairs
-        if (combos.size < maxCombos) {
-            for (pair in attestedTwoSyllablePairs) {
-                if (combos.size >= maxCombos) break
-                val parts = pair.trim().lowercase().split(' ')
-                if (parts.size == 2 && parts[0] in valid0Set && parts[1] in valid1Set) {
-                    combos.add("${parts[0]} ${parts[1]}")
+                    val key = "$p0 $p1"
+                    twoSylFromComments.putIfAbsent(key, commentIdx)
                 }
             }
         }
 
-        // 3. Backfill from frequency-ranked valid (slot0 x slot1) Cartesian combinations
-        if (combos.size < maxCombos) {
-            val fallbackPairs = ArrayList<Pair<String, Int>>(valid0.size * valid1.size)
-            for (p0 in valid0) {
-                val r0 = HIGH_FREQ_RANK[p0] ?: 999
-                for (p1 in valid1) {
-                    val r1 = HIGH_FREQ_RANK[p1] ?: 999
-                    fallbackPairs.add("$p0 $p1" to (r0 + r1))
+        // Step 1: Pick strictly ONE lead multi-syllable combo (3-syllable when available, else top 2-syllable)
+        val leadMultiCombo: String? = leadThreeSyl
+            ?: twoSylFromComments.keys.firstOrNull()
+            ?: attestedWeightMap.entries.maxByOrNull { it.value }?.key
+            ?: run {
+                var bestPair: String? = null
+                var bestScore = Int.MAX_VALUE
+                for (p0 in valid0) {
+                    val r0 = HIGH_FREQ_RANK[p0] ?: 999
+                    for (p1 in valid1) {
+                        val r1 = HIGH_FREQ_RANK[p1] ?: 999
+                        val s = r0 + r1
+                        val pair = "$p0 $p1"
+                        if (s < bestScore || (s == bestScore && (bestPair == null || pair < bestPair))) {
+                            bestScore = s
+                            bestPair = pair
+                        }
+                    }
                 }
+                bestPair
             }
-            fallbackPairs.sortWith(compareBy<Pair<String, Int>> { it.second }.thenBy { it.first })
-            for ((pair, _) in fallbackPairs) {
-                if (combos.size >= maxCombos) break
-                combos.add(pair)
-            }
-        }
 
-        if (combos.size <= 1 && singleOptions.size <= 1) {
+        if (leadMultiCombo == null) {
             return singleOptions
         }
-        return combos.toList() + singleOptions
+        if (singleOptions.size <= 1 && attestedWeightMap.size <= 1 && twoSylFromComments.size <= 1) {
+            return singleOptions
+        }
+
+        // Step 2: Build frequency-ranked tail mixing single-char syllables and high-freq 2-char word combos
+        data class TailOption(
+            val option: String,
+            val freqScore: Long,
+            val isWordCombo: Boolean
+        )
+
+        val tail = ArrayList<TailOption>(singleOptions.size + maxCombos)
+        val seenTail = HashSet<String>(singleOptions.size + maxCombos + 2).apply { add(leadMultiCombo) }
+        val cleanPreferred = preferredSyllable?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+
+        for (syl in singleOptions) {
+            if (!seenTail.add(syl)) continue
+            val dictWeight = singleSyllableWeights[syl]?.toLong() ?: 0L
+            val baseScore = if (dictWeight > 0L) {
+                dictWeight
+            } else {
+                val rank = HIGH_FREQ_RANK[syl] ?: 200
+                ((220 - rank).coerceAtLeast(10)).toLong() * 20_000L
+            }
+            val prefBoost = if (syl == cleanPreferred) 350_000L else 0L
+            tail.add(TailOption(option = syl, freqScore = baseScore + prefBoost, isWordCombo = false))
+        }
+
+        // Add up to (maxCombos - 1) additional high-frequency 2-syllable word combos (词语拼音)
+        val extraWordLimit = (maxCombos - 1).coerceAtLeast(0)
+        if (extraWordLimit > 0) {
+            val wordCandidates = LinkedHashMap<String, Long>()
+            for ((pair, wt) in attestedWeightMap) {
+                if (pair == leadMultiCombo) continue
+                // Scale base.dict 2-char word weight (~300k-600k) to 8105 single-char scale (~2M-5M)
+                wordCandidates[pair] = wt.toLong() * 8L
+            }
+            for ((pair, commentIdx) in twoSylFromComments) {
+                if (pair == leadMultiCombo) continue
+                if (!wordCandidates.containsKey(pair)) {
+                    val synthetic = ((480_000 - commentIdx * 55_000).coerceAtLeast(110_000)).toLong() * 8L
+                    wordCandidates[pair] = synthetic
+                }
+            }
+            val topExtraWords = wordCandidates.entries
+                .sortedWith(compareByDescending<Map.Entry<String, Long>> { it.value }.thenBy { it.key })
+                .take(extraWordLimit)
+            for ((pair, score) in topExtraWords) {
+                if (seenTail.add(pair)) {
+                    tail.add(TailOption(option = pair, freqScore = score, isWordCombo = true))
+                }
+            }
+        }
+
+        tail.sortWith(
+            compareByDescending<TailOption> { it.freqScore }
+                .thenBy { if (it.isWordCombo) 1 else 0 }
+                .thenBy { it.option }
+        )
+
+        val result = ArrayList<String>(1 + tail.size)
+        result.add(leadMultiCombo)
+        for (item in tail) {
+            result.add(item.option)
+        }
+        return result
     }
 
     /**
@@ -403,7 +479,8 @@ object Flypy14KeyHelper {
     fun matchLeadingSyllables(
         tailCode: String,
         preferredSyllable: String? = null,
-        maxResults: Int = 8
+        maxResults: Int = 8,
+        singleSyllableWeights: Map<String, Int> = emptyMap()
     ): List<String> {
         val slot = findFirstAmbiguousSlot(tailCode) ?: return emptyList()
         val preferred = preferredSyllable?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
@@ -431,6 +508,7 @@ object Flypy14KeyHelper {
 
         val sorted = candidates.sortedWith(
             compareBy<String> { if (it == preferred) -1 else 0 }
+                .thenByDescending { singleSyllableWeights[it] ?: 0 }
                 .thenBy { HIGH_FREQ_RANK[it] ?: Int.MAX_VALUE }
                 .thenBy { it }
         )

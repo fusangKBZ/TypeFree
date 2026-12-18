@@ -205,6 +205,21 @@ class StaticPredictor(
             }
         }
 
+        // 5b. Multi-char tail phrase backoff for long words / assembled sentences
+        // (e.g. "今天下午去公司开会" -> tail 2-char "开会" -> "讨论", "确认", "同步", "时间", "纪要")
+        if (cleanPrev.length >= 3) {
+            val maxTail = minOf(3, cleanPrev.length - 1)
+            for (tailLen in maxTail downTo 2) {
+                val tailPhrase = cleanPrev.substring(cleanPrev.length - tailLen)
+                if (!PredictionStore.isValidWord(tailPhrase)) continue
+                customBigrams[tailPhrase]?.let { if (appendCandidates(it)) return result }
+                BUILTIN_BIGRAMS[tailPhrase]?.let { if (appendCandidates(it)) return result }
+                bundledBigrams[tailPhrase]?.let { if (appendCandidates(it)) return result }
+                val tailPhraseSuffixes = lexiconPrefixIndex.querySuffixes(tailPhrase, limit = limit)
+                if (tailPhraseSuffixes.isNotEmpty() && appendCandidates(tailPhraseSuffixes)) return result
+            }
+        }
+
         // 6. Tail character association if prevWord is multi-char
         if (cleanPrev.length >= 2) {
             val tailCharStr = cleanPrev.last().toString()
@@ -227,12 +242,73 @@ class StaticPredictor(
         return predictWords(prevWord, limit).map { FlypyCandidate(text = it) }
     }
 
+    /**
+     * Checks whether [word] has a direct entry in custom/built-in/bundled bigram tables
+     * or the dynamic installed-lexicon prefix index.
+     */
+    fun hasDirectAssociation(word: String): Boolean {
+        val clean = word.trim()
+        if (clean.isEmpty()) return false
+        if (customBigrams.containsKey(clean) ||
+            BUILTIN_BIGRAMS.containsKey(clean) ||
+            bundledBigrams.containsKey(clean)
+        ) {
+            return true
+        }
+        return clean.length in 1..LexiconPrefixIndex.MAX_PREFIX_LEN &&
+            lexiconPrefixIndex.querySuffixes(clean, limit = 1).isNotEmpty()
+    }
+
+    /**
+     * Extracts the semantic tail phrase from a long assembled pure-CJK sentence (`len >= 5`)
+     * so next-word prediction and L2 personal n-gram chains anchor on real tail words
+     * (e.g. `"今天下午去公司开会"` -> `"开会"`) instead of isolated one-off full sentences.
+     * Regular 1–4 char words and non-pure-CJK strings are returned unchanged.
+     */
+    fun resolveSemanticTailWord(text: String): String {
+        val clean = text.trim()
+        if (clean.length <= MAX_ATOMIC_WORD_LEN || !isPureCjk(clean)) return clean
+        if (hasDirectAssociation(clean)) return clean
+        for (tailLen in 3 downTo 2) {
+            val candidate = clean.substring(clean.length - tailLen)
+            if (hasDirectAssociation(candidate)) {
+                return candidate
+            }
+        }
+        return clean.takeLast(2)
+    }
+
+    /**
+     * Extracts `(prevTailWord, tailWord)` from a long pure-CJK assembled sentence (`len >= 5`),
+     * or `(null, clean)` for normal `<= 4` char words.
+     */
+    fun resolveSemanticTailPair(text: String): Pair<String?, String> {
+        val clean = text.trim()
+        if (clean.length <= MAX_ATOMIC_WORD_LEN || !isPureCjk(clean)) return null to clean
+        val tail = resolveSemanticTailWord(clean)
+        if (tail.length >= clean.length) return null to clean
+        val prefixPart = clean.substring(0, clean.length - tail.length)
+        if (prefixPart.length < 2) return null to tail
+        for (len in minOf(3, prefixPart.length) downTo 2) {
+            val prevCand = prefixPart.substring(prefixPart.length - len)
+            if (hasDirectAssociation(prevCand)) {
+                return prevCand to tail
+            }
+        }
+        return prefixPart.takeLast(2) to tail
+    }
+
     companion object {
         const val DEFAULT_LIMIT = 8
+        const val MAX_ATOMIC_WORD_LEN = 4
         const val BUNDLED_BIGRAMS_ASSET_PATH = "predict/zh_bigrams_compact.tsv"
 
         private fun containsCjk(text: String): Boolean {
             return text.any { ch -> ch.code in 0x4E00..0x9FFF }
+        }
+
+        private fun isPureCjk(text: String): Boolean {
+            return text.isNotEmpty() && text.all { ch -> ch.code in 0x4E00..0x9FFF }
         }
 
         private val DEFAULT_CJK_FOLLOWUPS: List<String> = listOf(

@@ -47,6 +47,14 @@ class VoiceController(
         ignoreChatContextForTurn: Boolean
     ) -> CapturedChatContext = { pkg, app, s, inc, pwd, ign ->
         TypeFreeAccessibilityService.captureChatContextIfAvailable(pkg, app, s, inc, pwd, ign)
+    },
+    private val onFlushFlypy14Composing: () -> Unit = {},
+    private val flypy14ComposingSnapshotProvider: () -> Flypy14VoiceGuard.ComposingState = {
+        Flypy14VoiceGuard.ComposingState.fromUiState(host.stateFlow.value)
+    },
+    private val flypy14VoiceGuard: Flypy14VoiceGuard = Flypy14VoiceGuard(),
+    private val onShowProtectedVoiceHint: (String) -> Unit = { message ->
+        host.showQuickActionToast(message)
     }
 ) {
     private var activePipelineJob: Job? = null
@@ -85,6 +93,7 @@ class VoiceController(
 
     fun openOrRestoreVoicePenPanel() {
         host.performKeyFeedback(strong = false)
+        cancelFlypy14VoiceIfActive()
         onResetComposing()
         val stateSnap = host.stateFlow.value
         val isPassword = ImeLogic.isPasswordEditorInputType(stateSnap.currentInputType)
@@ -385,10 +394,135 @@ class VoiceController(
         }
     }
 
-    fun handleMicPressDown(intentMode: VoiceIntentMode = VoiceIntentMode.DICTATE) {
+    fun handleFlypy14VoiceDown() {
         val currentPhase = host.stateFlow.value.voicePhase
-        if (currentPhase is VoicePhase.Processing) return
-        if (currentPhase is VoicePhase.Recording && currentPhase.isHandsFree) return
+        if (currentPhase is VoicePhase.Processing || currentPhase is VoicePhase.Recording) return
+
+        val audioRecorder = audioRecorderProvider()
+        if (!audioRecorder.hasRecordPermission()) {
+            host.performHaptic(strong = true)
+            host.stateFlow.update {
+                it.copy(
+                    voicePhase = VoicePhase.Error(
+                        message = "尚未授予麦克风录音权限，请先授权后使用",
+                        canRetryAudio = false,
+                        needsApiSetup = false,
+                        needsMicPermission = true
+                    )
+                )
+            }
+            return
+        }
+
+        val stateSnap = host.stateFlow.value
+        val composing = flypy14ComposingSnapshotProvider()
+        val turn = flypy14VoiceGuard.beginPress(
+            sessionToken = stateSnap.inputSessionToken,
+            editorFieldId = host.currentEditorFieldId(),
+            composing = composing
+        )
+        startVoicePressDown(
+            intentMode = VoiceIntentMode.DICTATE,
+            flypy14Turn = turn
+        )
+    }
+
+    fun handleFlypy14VoiceUp() {
+        val turn = flypy14VoiceGuard.consumeRecordingForStop() ?: return
+        micPressDownTimeMs = 0L
+        val phase = host.stateFlow.value.voicePhase
+        if (phase !is VoicePhase.Recording || phase.isHandsFree) {
+            flypy14VoiceGuard.markFailed(turn.turnId)
+            return
+        }
+        host.performKeyFeedback(strong = false)
+        stopRecordingAndRunPipelineInternal(
+            intentOverride = if (turn.protectComposing) VoiceIntentMode.DICTATE else null,
+            translateLangOverride = null,
+            flypy14Turn = turn
+        )
+    }
+
+    fun handleFlypy14VoiceCancel() {
+        if (flypy14VoiceGuard.cancelActiveTurn() == null) return
+        cancelRecordingOrProcessing()
+    }
+
+    fun cancelFlypy14VoiceIfActive(): Boolean {
+        if (flypy14VoiceGuard.cancelActiveTurn() == null) return false
+        micPressDownTimeMs = 0L
+        handsFreeSilenceJob?.cancel()
+        handsFreeSilenceJob = null
+        abortActiveStreamingSession()
+        activeComposer?.cancelSession(rollbackWrittenText = false)
+        activeComposer = null
+        activePipelineJob?.cancel()
+        activePipelineJob = null
+        val audioRecorder = runCatching { audioRecorderProvider() }.getOrNull()
+        if (audioRecorder != null) {
+            host.scope.launch {
+                audioRecorder.cancelRecording()
+            }
+        }
+        host.stateFlow.update { prev ->
+            val nextPhase = if (prev.voicePhase is VoicePhase.Recording || prev.voicePhase is VoicePhase.Processing) {
+                VoicePhase.Idle
+            } else {
+                prev.voicePhase
+            }
+            prev.copy(
+                voicePhase = nextPhase,
+                isArcTranslateActive = false,
+                arcStartedFromHandsFree = false,
+                isArcCancelHovered = false,
+                streamingPartialPreview = "",
+                liveWriteStatus = LiveWriteUiStatus.INACTIVE
+            )
+        }
+        return true
+    }
+
+    private fun finishProtectedFlypy14Failure(
+        hintMessage: String,
+        wavFileToDelete: File? = null
+    ) {
+        if (wavFileToDelete != null) {
+            runCatching { wavFileToDelete.delete() }
+        }
+        host.stateFlow.update {
+            it.copy(
+                voicePhase = VoicePhase.Idle,
+                isArcTranslateActive = false,
+                arcStartedFromHandsFree = false,
+                isArcCancelHovered = false,
+                streamingPartialPreview = "",
+                hasCachedAudioForRetry = false,
+                liveWriteStatus = LiveWriteUiStatus.INACTIVE
+            )
+        }
+        onShowProtectedVoiceHint(hintMessage)
+    }
+
+    fun handleMicPressDown(intentMode: VoiceIntentMode = VoiceIntentMode.DICTATE) {
+        startVoicePressDown(intentMode = intentMode, flypy14Turn = null)
+    }
+
+    private fun startVoicePressDown(
+        intentMode: VoiceIntentMode,
+        flypy14Turn: Flypy14VoiceGuard.Turn?
+    ) {
+        val currentPhase = host.stateFlow.value.voicePhase
+        if (currentPhase is VoicePhase.Processing) {
+            flypy14Turn?.let { flypy14VoiceGuard.markFailed(it.turnId) }
+            return
+        }
+        if (currentPhase is VoicePhase.Recording && (currentPhase.isHandsFree || flypy14Turn != null)) {
+            flypy14Turn?.let { flypy14VoiceGuard.markFailed(it.turnId) }
+            return
+        }
+        if (flypy14Turn == null) {
+            flypy14VoiceGuard.invalidateAll()
+        }
 
         host.tryAutoLearnFromRecentEdit()
         toastDismissJob?.cancel()
@@ -409,6 +543,7 @@ class VoiceController(
 
         val audioRecorder = audioRecorderProvider()
         if (!audioRecorder.hasRecordPermission()) {
+            flypy14Turn?.let { flypy14VoiceGuard.markFailed(it.turnId) }
             micPressDownTimeMs = 0L
             host.performHaptic(strong = true)
             host.stateFlow.update {
@@ -435,9 +570,11 @@ class VoiceController(
 
         val settingsSnap = host.repository.settings.value
         val prevState = host.stateFlow.value
+        val protectComposing = flypy14Turn?.protectComposing == true
         val liveSelected = host.readSelectedTextSafely().ifBlank { prevState.rawSelectedText }
         val effectiveSelected = if (prevState.ignoreSelectionForThisTurn) "" else liveSelected
         val resolvedStartIntent = when {
+            protectComposing -> VoiceIntentMode.DICTATE
             intentMode != VoiceIntentMode.DICTATE -> intentMode
             effectiveSelected.isNotBlank() -> VoiceIntentMode.SPEAK_TO_EDIT
             else -> VoiceIntentMode.DICTATE
@@ -467,7 +604,7 @@ class VoiceController(
             settings = settingsSnap,
             routePlan = startRoutePlan
         )
-        val enableLiveWrite = StreamingComposer.shouldEnableLiveWrite(
+        val enableLiveWrite = !protectComposing && StreamingComposer.shouldEnableLiveWrite(
             settings = settingsSnap,
             intentMode = resolvedStartIntent,
             effectiveSelectedText = effectiveSelected,
@@ -499,6 +636,11 @@ class VoiceController(
         )
         startRes.fold(
             onSuccess = {
+                if (flypy14Turn != null && flypy14VoiceGuard.markRecordingStarted(flypy14Turn.turnId) == null) {
+                    streamSession?.cancel()
+                    host.scope.launch { audioRecorder.cancelRecording() }
+                    return
+                }
                 micPressDownTimeMs = System.currentTimeMillis()
                 activeStreamingSession = streamSession
                 if (enableLiveWrite) {
@@ -555,10 +697,15 @@ class VoiceController(
                 }
             },
             onFailure = { err ->
+                flypy14Turn?.let { flypy14VoiceGuard.markFailed(it.turnId) }
                 streamSession?.cancel()
                 activeComposer = null
                 micPressDownTimeMs = 0L
                 host.performHaptic(strong = true)
+                if (protectComposing) {
+                    finishProtectedFlypy14Failure(hintMessage = PROTECTED_VOICE_FAILED_HINT)
+                    return
+                }
                 val errorPhase = ImeLogic.classifyErrorFlags(
                     errorMessage = err.message ?: "无法启动麦克风录音",
                     hasCachedAudio = host.hasRetryWavFile(),
@@ -682,6 +829,7 @@ class VoiceController(
 
     fun cancelRecordingOrProcessing() {
         host.performKeyFeedback(strong = false)
+        flypy14VoiceGuard.cancelActiveTurn()
         micPressDownTimeMs = 0L
         handsFreeSilenceJob?.cancel()
         handsFreeSilenceJob = null
@@ -712,6 +860,20 @@ class VoiceController(
         intentOverride: VoiceIntentMode? = null,
         translateLangOverride: String? = null
     ) {
+        stopRecordingAndRunPipelineInternal(
+            intentOverride = intentOverride,
+            translateLangOverride = translateLangOverride,
+            flypy14Turn = null
+        )
+    }
+
+    private fun stopRecordingAndRunPipelineInternal(
+        intentOverride: VoiceIntentMode? = null,
+        translateLangOverride: String? = null,
+        flypy14Turn: Flypy14VoiceGuard.Turn? = null
+    ) {
+        val turnId = flypy14Turn?.turnId
+        val protectComposing = flypy14Turn?.protectComposing == true
         val liveSession = activeStreamingSession
         activeStreamingSession = null
         streamingPreviewJob?.cancel()
@@ -723,6 +885,10 @@ class VoiceController(
         activePipelineJob?.cancel()
         activePipelineJob = host.scope.launch {
             val stopResult = audioRecorder.stopRecording()
+            if (turnId != null && !flypy14VoiceGuard.isTurnActive(turnId)) {
+                liveSession?.cancel()
+                return@launch
+            }
             stopResult.fold(
                 onSuccess = { recorded ->
                     var preTranscribed: String? = null
@@ -741,11 +907,22 @@ class VoiceController(
                         val tailStart = System.currentTimeMillis()
                         val streamRes = liveSession.finishAndAwaitFinal(timeoutMs = 1200L)
                         tailWaitMs = (System.currentTimeMillis() - tailStart).coerceAtLeast(0L)
+                        if (turnId != null && !flypy14VoiceGuard.isTurnActive(turnId)) {
+                            return@launch
+                        }
 
                         val streamErr = streamRes.exceptionOrNull()
                         if (streamErr is IllegalStateException) {
+                            if (turnId != null && !flypy14VoiceGuard.markFailed(turnId)) return@launch
                             activeComposer?.cancelSession(rollbackWrittenText = true)
                             activeComposer = null
+                            if (protectComposing) {
+                                finishProtectedFlypy14Failure(
+                                    hintMessage = PROTECTED_VOICE_FAILED_HINT,
+                                    wavFileToDelete = recorded.wavFile
+                                )
+                                return@launch
+                            }
                             val errorPhase = ImeLogic.classifyErrorFlags(
                                 errorMessage = streamErr.message ?: "请先完成语音 API 配置",
                                 hasCachedAudio = recorded.wavFile.exists(),
@@ -769,8 +946,16 @@ class VoiceController(
 
                     if (preTranscribed == null && !recorded.hasValidSpeech) {
                         liveSession?.cancel()
+                        if (turnId != null && !flypy14VoiceGuard.markFailed(turnId)) return@launch
                         activeComposer?.cancelSession(rollbackWrittenText = true)
                         activeComposer = null
+                        if (protectComposing) {
+                            finishProtectedFlypy14Failure(
+                                hintMessage = PROTECTED_VOICE_SILENCE_HINT,
+                                wavFileToDelete = recorded.wavFile
+                            )
+                            return@launch
+                        }
                         val errorPhase = ImeLogic.classifyErrorFlags(
                             errorMessage = "未检测到清晰说话声，请靠近麦克风重试",
                             hasCachedAudio = false,
@@ -796,14 +981,20 @@ class VoiceController(
                         intentOverride = intentOverride,
                         translateLangOverride = translateLangOverride,
                         preTranscribedText = preTranscribed,
-                        sttTailWaitMs = tailWaitMs
+                        sttTailWaitMs = tailWaitMs,
+                        flypy14Turn = flypy14Turn
                     )
                 },
                 onFailure = { err ->
                     liveSession?.cancel()
+                    if (turnId != null && !flypy14VoiceGuard.markFailed(turnId)) return@launch
                     activeComposer?.cancelSession(rollbackWrittenText = true)
                     activeComposer = null
                     if (err is CancellationException) return@launch
+                    if (protectComposing) {
+                        finishProtectedFlypy14Failure(hintMessage = PROTECTED_VOICE_SILENCE_HINT)
+                        return@launch
+                    }
                     val errorPhase = ImeLogic.classifyErrorFlags(
                         errorMessage = err.message ?: "录音时间过短，请重试",
                         hasCachedAudio = host.hasRetryWavFile(),
@@ -831,8 +1022,11 @@ class VoiceController(
         intentOverride: VoiceIntentMode? = null,
         translateLangOverride: String? = null,
         preTranscribedText: String? = null,
-        sttTailWaitMs: Long = 0L
+        sttTailWaitMs: Long = 0L,
+        flypy14Turn: Flypy14VoiceGuard.Turn? = null
     ) {
+        val turnId = flypy14Turn?.turnId
+        val protectComposing = flypy14Turn?.protectComposing == true
         val settings = host.repository.settings.value
         val snapshot = host.stateFlow.value
         val targetPkg = snapshot.targetPackage
@@ -843,6 +1037,7 @@ class VoiceController(
         val effectiveSelected = if (snapshot.ignoreSelectionForThisTurn) "" else liveSelection
 
         val resolvedIntent = when {
+            protectComposing -> VoiceIntentMode.DICTATE
             intentOverride != null -> intentOverride
             snapshot.activeIntentMode == VoiceIntentMode.TRANSLATE -> VoiceIntentMode.TRANSLATE
             snapshot.activeIntentMode == VoiceIntentMode.HELP_ME_WRITE -> VoiceIntentMode.HELP_ME_WRITE
@@ -911,7 +1106,7 @@ class VoiceController(
                 arcStartedFromHandsFree = false,
                 isArcCancelHovered = false,
                 streamingPartialPreview = "",
-                hasCachedAudioForRetry = wavFile.exists(),
+                hasCachedAudioForRetry = if (protectComposing) false else wavFile.exists(),
                 liveWriteStatus = activeComposer?.uiStatus ?: LiveWriteUiStatus.INACTIVE
             )
         }
@@ -948,20 +1143,23 @@ class VoiceController(
             attitudeInstruction = activeAttitudeInstruction,
             editorDraft = if (resolvedIntent == VoiceIntentMode.HELP_ME_WRITE) snapshot.currentEditorText.trim() else "",
             onStageChanged = { stage ->
-                host.stateFlow.update { curr ->
-                    curr.copy(
-                        voicePhase = VoicePhase.Processing(
-                            stageText = ImeLogic.stageDisplayTextForIntent(
-                                stage = stage,
-                                intentMode = resolvedIntent,
-                                targetLanguage = targetTranslateLang,
-                                isChineseLocale = isZhLocale
+                if (turnId == null || flypy14VoiceGuard.isTurnActive(turnId)) {
+                    host.stateFlow.update { curr ->
+                        curr.copy(
+                            voicePhase = VoicePhase.Processing(
+                                stageText = ImeLogic.stageDisplayTextForIntent(
+                                    stage = stage,
+                                    intentMode = resolvedIntent,
+                                    targetLanguage = targetTranslateLang,
+                                    isChineseLocale = isZhLocale
+                                )
                             )
                         )
-                    )
+                    }
                 }
             },
             onRawTranscriptReady = if (
+                !protectComposing &&
                 resolvedIntent == VoiceIntentMode.DICTATE &&
                 composer == null &&
                 settings.liveWriteToEditor &&
@@ -969,6 +1167,7 @@ class VoiceController(
             ) { rawText ->
                 if (SnippetMatcher.matchVoiceTranscript(rawText, settings.snippets) == null) {
                     withContext(host.scope.coroutineContext.minusKey(Job)) {
+                        if (turnId != null && !flypy14VoiceGuard.isTurnActive(turnId)) return@withContext
                         if (activeComposer == null) {
                             val anchor = resolveCurrentCursorAnchor()
                             val instantComposer = StreamingComposer(
@@ -1004,45 +1203,120 @@ class VoiceController(
                     pipelineLatencyMs = exec.latencyMs,
                     recordingDurationMs = durationMs
                 )
-                val activeComp = activeComposer
-                activeComposer = null
-                if (activeComp != null) {
-                    finalizeLiveWriteOutput(
-                        composer = activeComp,
-                        finalText = finalOutput,
-                        rawTranscript = exec.rawTranscript,
-                        latencyMs = displayLatencyMs
-                    )
-                } else {
-                    if (resolvedIntent == VoiceIntentMode.HELP_ME_WRITE && snapshot.currentEditorText.isNotBlank()) {
-                        replaceFullEditorTextSafely(
-                            finalOutput = finalOutput,
-                            originalText = snapshot.currentEditorText
+                if (flypy14Turn != null) {
+                    val committed = withContext(host.scope.coroutineContext.minusKey(Job)) {
+                        val currState = host.stateFlow.value
+                        val decision = flypy14VoiceGuard.evaluateCommit(
+                            turnId = flypy14Turn.turnId,
+                            current = Flypy14VoiceGuard.CommitCheckContext(
+                                sessionToken = currState.inputSessionToken,
+                                editorFieldId = host.currentEditorFieldId(),
+                                composing = flypy14ComposingSnapshotProvider(),
+                                hasInputConnection = host.currentInputConnection() != null
+                            ),
+                            finalText = finalOutput
                         )
-                        host.stateFlow.update {
-                            it.copy(
-                                voicePhase = VoicePhase.SuccessToast(
-                                    preview = formatSuccessToastPreview(finalOutput),
-                                    latencyMs = displayLatencyMs
-                                ),
-                                voiceSubPanel = VoiceSubPanel.NONE,
-                                activeIntentMode = VoiceIntentMode.DICTATE,
-                                currentEditorText = finalOutput,
-                                selectedHelpWritePreset = null,
-                                undoSnapshot = host.peekTopUndoSnapshot(),
-                                rawSelectedText = "",
-                                ignoreSelectionForThisTurn = false,
-                                liveWriteStatus = LiveWriteUiStatus.INACTIVE
-                            )
+                        when (decision) {
+                            is Flypy14VoiceGuard.CommitDecision.Abort -> {
+                                if (decision.reason.isOwnedCurrentTurnFailure) {
+                                    activeComposer?.cancelSession(rollbackWrittenText = false)
+                                    activeComposer = null
+                                    if (protectComposing && decision.reason == Flypy14VoiceGuard.AbortReason.EMPTY_RESULT) {
+                                        finishProtectedFlypy14Failure(
+                                            hintMessage = PROTECTED_VOICE_SILENCE_HINT,
+                                            wavFileToDelete = wavFile
+                                        )
+                                    } else {
+                                        if (protectComposing) {
+                                            runCatching { wavFile.delete() }
+                                        }
+                                        host.stateFlow.update { curr ->
+                                            val nextPhase = if (curr.voicePhase is VoicePhase.Processing) {
+                                                VoicePhase.Idle
+                                            } else {
+                                                curr.voicePhase
+                                            }
+                                            curr.copy(
+                                                voicePhase = nextPhase,
+                                                hasCachedAudioForRetry = if (protectComposing) false else curr.hasCachedAudioForRetry,
+                                                liveWriteStatus = LiveWriteUiStatus.INACTIVE
+                                            )
+                                        }
+                                    }
+                                }
+                                false
+                            }
+                            is Flypy14VoiceGuard.CommitDecision.Commit -> {
+                                val activeComp = activeComposer
+                                activeComposer = null
+                                if (decision.flushComposingFirst) {
+                                    onFlushFlypy14Composing()
+                                    commitPipelineOutput(
+                                        finalText = finalOutput,
+                                        overwrittenSelection = "",
+                                        latencyMs = displayLatencyMs
+                                    )
+                                } else if (activeComp != null) {
+                                    finalizeLiveWriteOutput(
+                                        composer = activeComp,
+                                        finalText = finalOutput,
+                                        rawTranscript = exec.rawTranscript,
+                                        latencyMs = displayLatencyMs
+                                    )
+                                } else {
+                                    val overwritten = if (isSpeakToEdit) liveSelection else host.readSelectedTextSafely()
+                                    commitPipelineOutput(
+                                        finalText = finalOutput,
+                                        overwrittenSelection = overwritten,
+                                        latencyMs = displayLatencyMs
+                                    )
+                                }
+                                true
+                            }
                         }
-                        scheduleToastReset()
-                    } else {
-                        val overwritten = if (isSpeakToEdit) liveSelection else host.readSelectedTextSafely()
-                        commitPipelineOutput(
+                    }
+                    if (!committed) return
+                } else {
+                    val activeComp = activeComposer
+                    activeComposer = null
+                    if (activeComp != null) {
+                        finalizeLiveWriteOutput(
+                            composer = activeComp,
                             finalText = finalOutput,
-                            overwrittenSelection = overwritten,
+                            rawTranscript = exec.rawTranscript,
                             latencyMs = displayLatencyMs
                         )
+                    } else {
+                        if (resolvedIntent == VoiceIntentMode.HELP_ME_WRITE && snapshot.currentEditorText.isNotBlank()) {
+                            replaceFullEditorTextSafely(
+                                finalOutput = finalOutput,
+                                originalText = snapshot.currentEditorText
+                            )
+                            host.stateFlow.update {
+                                it.copy(
+                                    voicePhase = VoicePhase.SuccessToast(
+                                        preview = formatSuccessToastPreview(finalOutput),
+                                        latencyMs = displayLatencyMs
+                                    ),
+                                    voiceSubPanel = VoiceSubPanel.NONE,
+                                    activeIntentMode = VoiceIntentMode.DICTATE,
+                                    currentEditorText = finalOutput,
+                                    selectedHelpWritePreset = null,
+                                    undoSnapshot = host.peekTopUndoSnapshot(),
+                                    rawSelectedText = "",
+                                    ignoreSelectionForThisTurn = false,
+                                    liveWriteStatus = LiveWriteUiStatus.INACTIVE
+                                )
+                            }
+                            scheduleToastReset()
+                        } else {
+                            val overwritten = if (isSpeakToEdit) liveSelection else host.readSelectedTextSafely()
+                            commitPipelineOutput(
+                                finalText = finalOutput,
+                                overwrittenSelection = overwritten,
+                                latencyMs = displayLatencyMs
+                            )
+                        }
                     }
                 }
                 val isIncognito = host.stateFlow.value.isIncognitoMode ||
@@ -1085,10 +1359,18 @@ class VoiceController(
                 }
             },
             onFailure = { err ->
+                if (turnId != null && !flypy14VoiceGuard.markFailed(turnId)) return
                 activeComposer?.cancelSession(rollbackWrittenText = false)
                 activeComposer = null
                 if (err is CancellationException) return
                 host.performHaptic(strong = true)
+                if (protectComposing) {
+                    finishProtectedFlypy14Failure(
+                        hintMessage = PROTECTED_VOICE_FAILED_HINT,
+                        wavFileToDelete = wavFile
+                    )
+                    return
+                }
                 val audioRecorder = runCatching { audioRecorderProvider() }.getOrNull()
                 val errorPhase = ImeLogic.classifyErrorFlags(
                     errorMessage = err.message ?: "语音处理失败，请检查网络或 API 配置",
@@ -1301,6 +1583,7 @@ class VoiceController(
         }
 
         host.performKeyFeedback(strong = false)
+        flypy14VoiceGuard.invalidateAll()
         val estimatedDurationMs =
             ((wavFile.length() - 44L).coerceAtLeast(0L) * 1000L) / (WavAudioRecorder.SAMPLE_RATE * 2L)
 
@@ -1558,6 +1841,7 @@ class VoiceController(
 
     fun openAskAiCardPanel() {
         host.performKeyFeedback(strong = false)
+        cancelFlypy14VoiceIfActive()
         onResetComposing()
         val stateSnap = host.stateFlow.value
         val isPassword = ImeLogic.isPasswordEditorInputType(stateSnap.currentInputType)
@@ -2062,6 +2346,7 @@ class VoiceController(
     }
 
     fun stopRecordingOnTabSwitchOrWindowHidden() {
+        cancelFlypy14VoiceIfActive()
         handsFreeSilenceJob?.cancel()
         handsFreeSilenceJob = null
         activeComposer?.cancelSession(rollbackWrittenText = false)
@@ -2082,6 +2367,7 @@ class VoiceController(
     }
 
     fun onDestroy() {
+        flypy14VoiceGuard.invalidateAll()
         micPressDownTimeMs = 0L
         handsFreeSilenceJob?.cancel()
         handsFreeSilenceJob = null
@@ -2118,6 +2404,8 @@ class VoiceController(
     companion object {
         const val HANDS_FREE_SILENCE_AUTO_STOP_MS: Long = 8_000L
         const val HANDS_FREE_SILENCE_AMPLITUDE_THRESHOLD: Float = 0.12f
+        internal const val PROTECTED_VOICE_SILENCE_HINT: String = "未检测到清晰语音，已保留候选"
+        internal const val PROTECTED_VOICE_FAILED_HINT: String = "语音未完成，已保留候选"
 
         internal fun formatSuccessToastPreview(finalText: String): String {
             val base = ImeLogic.formatSelectionPreview(finalText, 24)

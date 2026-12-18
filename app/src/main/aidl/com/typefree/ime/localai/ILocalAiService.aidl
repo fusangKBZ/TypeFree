@@ -18,4 +18,6 @@ interface ILocalAiService {
     oneway void unloadAll();
     String probeModel(int slot, String modelId, String modelDirPath);
     RuntimeMetrics getRuntimeMetrics();
+    float[] scoreCandidatesBatch(String prefixContext, in String[] candidates, int timeoutMs, long requestId);
+    oneway void cancelScoreRequest(long requestId);
 }

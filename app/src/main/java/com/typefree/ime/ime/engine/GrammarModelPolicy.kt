@@ -3,6 +3,19 @@ package com.typefree.ime.ime.engine
 import java.io.File
 import java.io.FileInputStream
 
+enum class Flypy14GrammarMode {
+    STANDARD,
+    LIGHT,
+    OFF;
+
+    companion object {
+        fun fromStorageValue(raw: String?): Flypy14GrammarMode {
+            val normalized = raw?.trim()?.uppercase() ?: return STANDARD
+            return values().firstOrNull { it.name == normalized } ?: STANDARD
+        }
+    }
+}
+
 data class GrammarModelPreset(
     val id: String,
     val displayName: String,
@@ -54,13 +67,15 @@ object GrammarModelPolicy {
      */
     const val MIN_GRAM_FILE_BYTES: Long = 64L
 
+    const val SCHEMA_ID_FLYPY_14 = "double_pinyin_flypy_14"
+
     /**
      * Target schemas that receive auto-managed `*.custom.yaml` octagram grammar patches.
      */
     val TARGET_SCHEMAS: List<String> = listOf(
         "rime_ice",
         "double_pinyin_flypy",
-        "double_pinyin_flypy_14",
+        SCHEMA_ID_FLYPY_14,
         "t9"
     )
 
@@ -231,20 +246,50 @@ object GrammarModelPolicy {
      * - Full Pinyin (`rime_ice`) & 26-key Flypy (`double_pinyin_flypy`):
      *   exact syllables -> `collocation_max_length: 5/6`, `max_homophones: 7/8`, `max_sentences: 4` (beam=12).
      */
-    fun patchConfigFor(schemaId: String, modelId: String): GrammarPatchConfig {
+    fun isGrammarPatchEnabledForSchema(
+        schemaId: String,
+        flypy14GrammarMode: Flypy14GrammarMode = Flypy14GrammarMode.STANDARD
+    ): Boolean = !(schemaId == SCHEMA_ID_FLYPY_14 && flypy14GrammarMode == Flypy14GrammarMode.OFF)
+
+    fun patchConfigFor(
+        schemaId: String,
+        modelId: String,
+        flypy14GrammarMode: Flypy14GrammarMode = Flypy14GrammarMode.STANDARD
+    ): GrammarPatchConfig {
+        require(isGrammarPatchEnabledForSchema(schemaId, flypy14GrammarMode)) {
+            "Grammar patch is disabled for $schemaId when mode=$flypy14GrammarMode"
+        }
         val flagship = isFlagshipCorpusModel(modelId)
         return when (schemaId) {
-            "double_pinyin_flypy_14" -> GrammarPatchConfig(
-                schemaId = schemaId,
-                modelId = modelId,
-                collocationMaxLength = if (flagship) 6 else 5,
-                weakCollocationPenalty = -20,
-                rearPenalty = -18,
-                maxHomophones = 8,
-                maxHomographs = 8,
-                maxSentences = 3,
-                sentenceCutoffThreshold = 0.24
-            )
+            SCHEMA_ID_FLYPY_14 -> when (flypy14GrammarMode) {
+                Flypy14GrammarMode.LIGHT -> GrammarPatchConfig(
+                    schemaId = schemaId,
+                    modelId = modelId,
+                    collocationMaxLength = if (flagship) 6 else 5,
+                    weakCollocationPenalty = -16,
+                    rearPenalty = -14,
+                    maxHomophones = 10,
+                    maxHomographs = 10,
+                    maxSentences = 3,
+                    sentenceCutoffThreshold = 0.24
+                )
+
+                Flypy14GrammarMode.STANDARD -> GrammarPatchConfig(
+                    schemaId = schemaId,
+                    modelId = modelId,
+                    collocationMaxLength = if (flagship) 6 else 5,
+                    weakCollocationPenalty = -20,
+                    rearPenalty = -18,
+                    maxHomophones = 8,
+                    maxHomographs = 8,
+                    maxSentences = 3,
+                    sentenceCutoffThreshold = 0.24
+                )
+
+                Flypy14GrammarMode.OFF -> throw IllegalArgumentException(
+                    "Grammar patch is disabled for $schemaId when mode=$flypy14GrammarMode"
+                )
+            }
 
             "t9" -> GrammarPatchConfig(
                 schemaId = schemaId,
@@ -272,10 +317,37 @@ object GrammarModelPolicy {
         }
     }
 
-    fun buildPatchYaml(schemaId: String, modelId: String): String {
-        val cfg = patchConfigFor(schemaId, modelId)
+    fun patchConfigOrNull(
+        schemaId: String,
+        modelId: String,
+        flypy14GrammarMode: Flypy14GrammarMode = Flypy14GrammarMode.STANDARD
+    ): GrammarPatchConfig? {
+        if (!isGrammarPatchEnabledForSchema(schemaId, flypy14GrammarMode)) return null
+        return patchConfigFor(schemaId, modelId, flypy14GrammarMode)
+    }
+
+    fun buildPatchYamlOrNull(
+        schemaId: String,
+        modelId: String,
+        flypy14GrammarMode: Flypy14GrammarMode = Flypy14GrammarMode.STANDARD
+    ): String? {
+        if (!isGrammarPatchEnabledForSchema(schemaId, flypy14GrammarMode)) return null
+        return buildPatchYaml(schemaId, modelId, flypy14GrammarMode)
+    }
+
+    fun buildPatchYaml(
+        schemaId: String,
+        modelId: String,
+        flypy14GrammarMode: Flypy14GrammarMode = Flypy14GrammarMode.STANDARD
+    ): String {
+        val cfg = patchConfigFor(schemaId, modelId, flypy14GrammarMode)
+        val modeSuffix = if (schemaId == SCHEMA_ID_FLYPY_14 && flypy14GrammarMode == Flypy14GrammarMode.LIGHT) {
+            ", mode=light"
+        } else {
+            ""
+        }
         return buildString {
-            appendLine("# Auto-managed by TypeFree RimeDataManager (librime-octagram · profile=${cfg.schemaId})")
+            appendLine("# Auto-managed by TypeFree RimeDataManager (librime-octagram · profile=${cfg.schemaId}$modeSuffix)")
             appendLine("patch:")
             appendLine("  grammar:")
             appendLine("    language: ${cfg.modelId}")

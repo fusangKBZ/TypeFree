@@ -19,6 +19,7 @@ android {
 
     defaultConfig {
         applicationId = "com.typeneo.ime"
+        testInstrumentationRunner = "com.typefree.ime.bench.Flypy14Benchmark"
         if (appIdSuffix.isNotEmpty()) {
             applicationIdSuffix = appIdSuffix
         }
@@ -152,10 +153,52 @@ android {
         }
     }
 
+    androidResources {
+        noCompress += listOf("tdat")
+    }
+
     val privateDictDir = rootProject.file("local_private")
     val stagedStandardAssetsDir = layout.buildDirectory.dir("generated/standardCleanAssets")
     val stagedXiaoheAssetsDir = layout.buildDirectory.dir("generated/xiaoheDictAssets")
     val stagedPrivateAssetsDir = layout.buildDirectory.dir("generated/privateDictAssets")
+    val generatedV2AssetsDir = layout.buildDirectory.dir("generated/typeneoV2Assets")
+    val typeneoDatBuilderScript = rootProject.file("scripts/build_typeneo_dat_v2.py")
+
+    val generateTypeneoBaseDatV2 = tasks.register<Exec>("generateTypeneoBaseDatV2") {
+        val outFile = generatedV2AssetsDir.map { it.file("predict/base_v2.tdat") }
+        inputs.file(typeneoDatBuilderScript)
+        inputs.files(
+            fileTree("src/main/assets") {
+                include(
+                    "predict/flypy14_words.tsv",
+                    "predict/flypy14_lm.tsv",
+                    "rime/cn_dicts/8105.dict.yaml",
+                    "rime/cn_dicts/base.dict.yaml",
+                    "rime/cn_dicts/oral_guard.dict.yaml",
+                    "rime/cn_dicts/entities_hotwords.dict.yaml",
+                    "rime/en_dicts/en.dict.yaml",
+                    "rime/en_dicts/en_ext.dict.yaml",
+                    "rime/en_dicts/cn_en_flypy.txt"
+                )
+            }
+        )
+        outputs.file(outFile)
+        val pythonBin = (project.findProperty("TYPENEO_PYTHON") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+            ?: if (System.getProperty("os.name").lowercase().contains("win")) "python" else "python3"
+        doFirst {
+            outFile.get().asFile.parentFile.mkdirs()
+        }
+        commandLine(
+            pythonBin,
+            "-B",
+            typeneoDatBuilderScript.absolutePath,
+            "--build-base",
+            "--assets-root",
+            file("src/main/assets").absolutePath,
+            "--output",
+            outFile.get().asFile.absolutePath
+        )
+    }
 
     // Public `standard` builds MUST NEVER bundle Xiaohe YinXing codetables (flypy_dict.tsv / flypy_dz.tsv / flypy.*).
     // Only the local testing `xiaohe` flavor (or explicit -PusePrivateDict=true) receives Xiaohe YinXing tables.
@@ -199,20 +242,20 @@ android {
             into(stagedPrivateAssetsDir)
         }
         tasks.named("preBuild") {
-            dependsOn(stagePrivateFlypyAssets)
+            dependsOn(stagePrivateFlypyAssets, generateTypeneoBaseDatV2)
         }
     } else {
         tasks.named("preBuild") {
-            dependsOn(stageStandardCleanAssets, stageXiaoheDictAssets)
+            dependsOn(stageStandardCleanAssets, stageXiaoheDictAssets, generateTypeneoBaseDatV2)
         }
     }
 
     sourceSets {
         getByName("main") {
             if (usePrivateDict && privateDictDir.exists()) {
-                assets.setSrcDirs(listOf(stagedPrivateAssetsDir))
+                assets.setSrcDirs(listOf(stagedPrivateAssetsDir, generatedV2AssetsDir))
             } else {
-                assets.setSrcDirs(listOf(stagedStandardAssetsDir))
+                assets.setSrcDirs(listOf(stagedStandardAssetsDir, generatedV2AssetsDir))
             }
         }
         getByName("xiaohe") {
@@ -224,6 +267,7 @@ android {
 dependencies {
     implementation(project(":core"))
     implementation(project(":rime"))
+    implementation(project(":ime-core-native"))
     implementation(project(":localai-native"))
 
     val composeBom = platform("androidx.compose:compose-bom:2025.04.01")

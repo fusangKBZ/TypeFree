@@ -77,6 +77,17 @@ enum class KeyboardHeightMode(val label: String) {
     LIFT("垫高")
 }
 
+enum class EngineCoreMode(val label: String, val subtitle: String) {
+    CLASSIC_P65(
+        label = "经典引擎（P6.5）",
+        subtitle = "Rime + 本地神经重排对照路径"
+    ),
+    NATIVE_V2(
+        label = "原生引擎 v2（无 Rime）",
+        subtitle = "统一词字混合格 + mmap TDAT2 + 16ms 零跳动"
+    )
+}
+
 enum class InputScheme(
     val label: String,
     val shortBadge: String,
@@ -493,6 +504,14 @@ data class AppSettings(
     val keyboardLiftLevel: Int = 0, // 垫高档位 0..4 → 0 / 8 / 16 / 24 / 32dp
     val liveWriteToEditor: Boolean = true, // 实时写入输入框（v3.0 默认开启）
     val inputScheme: InputScheme = InputScheme.RIME_PINYIN,
+    val engineCoreMode: EngineCoreMode = EngineCoreMode.CLASSIC_P65,
+    val v2SpatialCorrectionEnabled: Boolean = false,
+    val v2FuzzyPinyinEnabled: Boolean = false,
+    val v2FuzzyPinyinMask: Int = 0,
+    val v2L2ArbiterEnabled: Boolean = false,
+    val v2ReplayCollectorEnabled: Boolean = true,
+    val v2CloudCandidatesEnabled: Boolean = false,
+    val v2CloudCandidateEndpoint: String = "",
     val fixedCandidateOrder: Boolean? = null, // null = 按方案自动
     val englishPrefixVetoEnabled: Boolean = false,
     val codetableAutoEncodeEnabled: Boolean = false,

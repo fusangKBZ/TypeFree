@@ -101,10 +101,11 @@ fun ClipboardKeyboardPanel(
     onCopyToPinned: (String) -> Unit = onTogglePin,
     onDeleteInTab: (ClipboardFilterTab, String) -> Unit = { _, id -> onDeleteItem(id) },
     onClearTab: (ClipboardFilterTab) -> Unit = { _ -> onClearUnpinned() },
-    onSaveTextToTab: (ClipboardFilterTab) -> Unit = { _ -> onSaveSelectionToClipboard() }
+    onSaveTextToTab: (ClipboardFilterTab) -> Unit = { _ -> onSaveSelectionToClipboard() },
+    initialTab: ClipboardFilterTab = ClipboardFilterTab.ALL
 ) {
     val palette = LocalTypeFreeKeyboardPalette.current
-    var activeTab by remember { mutableStateOf(ClipboardFilterTab.ALL) }
+    var activeTab by remember(initialTab) { mutableStateOf(initialTab) }
     var confirmClearArmed by remember { mutableStateOf(false) }
     var bigBangEntry by remember { mutableStateOf<ClipboardEntry?>(null) }
 

@@ -27,6 +27,8 @@ object NeuralRerankerPolicy {
     const val MODEL_ID_RERANK_8X448 = "rerank-8x448"
 
     const val FORMAT_MARKER = "\"chinese-ime-lm\""
+    const val FORMAT_MARKER_V3 = "\"typeneo-lm-v3\""
+    val SUPPORTED_FORMAT_MARKERS: List<String> = listOf(FORMAT_MARKER, FORMAT_MARKER_V3)
     const val MIN_SAFETENSORS_BYTES: Long = 1024L
     const val MAX_HEADER_BYTES: Long = 32L * 1024L * 1024L
 
@@ -64,33 +66,40 @@ object NeuralRerankerPolicy {
     }
 
     /**
-     * Fast header validation for `chinese-ime-lm` safetensors files:
+     * Fast header validation for `chinese-ime-lm` v2 and `typeneo-lm-v3` safetensors files:
      * 1. Reads little-endian `uint64` header byte length N at `[0, 8)`.
      * 2. Verifies `16 <= N <= 32 MB` and `8 + N < file.length()`.
-     * 3. Scans the header JSON for `"chinese-ime-lm"` format marker without mapping the full file.
+     * 3. Scans the header JSON for a supported format marker without mapping the full file.
      */
-    fun hasValidSafetensorsHeader(file: File): Boolean {
-        if (!file.isFile) return false
+    fun detectSafetensorsFormat(file: File): String? {
+        if (!file.isFile) return null
         val fileLen = file.length()
-        if (fileLen < MIN_SAFETENSORS_BYTES) return false
+        if (fileLen < MIN_SAFETENSORS_BYTES) return null
         return runCatching {
             FileInputStream(file).use { fis ->
                 val lenBytes = ByteArray(8)
-                if (readFully(fis, lenBytes) != 8) return false
+                if (readFully(fis, lenBytes) != 8) return null
                 val hdrLen = ByteBuffer.wrap(lenBytes).order(ByteOrder.LITTLE_ENDIAN).long
                 if (hdrLen < 16L || hdrLen > MAX_HEADER_BYTES || 8L + hdrLen >= fileLen) {
-                    return false
+                    return null
                 }
                 // Metadata sits inside header JSON; check up to 512 KB (real header is ~95 KB)
                 val probeLen = hdrLen.coerceAtMost(512L * 1024L).toInt()
                 val hdrBuf = ByteArray(probeLen)
                 val actuallyRead = readFully(fis, hdrBuf)
-                if (actuallyRead < 16) return false
+                if (actuallyRead < 16) return null
                 val hdrStr = String(hdrBuf, 0, actuallyRead, Charsets.UTF_8)
-                hdrStr.trimStart().startsWith("{") && hdrStr.contains(FORMAT_MARKER)
+                if (!hdrStr.trimStart().startsWith("{")) return null
+                when {
+                    hdrStr.contains(FORMAT_MARKER_V3) -> "typeneo-lm-v3"
+                    hdrStr.contains(FORMAT_MARKER) -> "chinese-ime-lm"
+                    else -> null
+                }
             }
-        }.getOrDefault(false)
+        }.getOrNull()
     }
+
+    fun hasValidSafetensorsHeader(file: File): Boolean = detectSafetensorsFormat(file) != null
 
     fun verifyStagedNeuralModelFile(
         file: File,
@@ -108,7 +117,7 @@ object NeuralRerankerPolicy {
             )
         }
         if (!hasValidSafetensorsHeader(file)) {
-            throw IllegalStateException("神经模型文件头校验失败（非合法 chinese-ime-lm safetensors）")
+            throw IllegalStateException("神经模型文件头校验失败（非合法 chinese-ime-lm / typeneo-lm-v3 safetensors）")
         }
         val normalizedExpected = expectedSha256?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
         if (normalizedExpected != null && actualSha256.lowercase() != normalizedExpected) {

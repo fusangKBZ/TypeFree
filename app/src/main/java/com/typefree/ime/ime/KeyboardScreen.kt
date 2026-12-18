@@ -21,9 +21,12 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,12 +47,17 @@ import com.typefree.ime.i18n.LocalAppLanguage
 import com.typefree.ime.ime.candidates.CandidateGridOverlay
 import com.typefree.ime.ime.candidates.CandidateStrip
 import com.typefree.ime.ime.candidates.FloatingPreeditCapsule
-import com.typefree.ime.ime.candidates.Flypy14PinyinOverhangBar
+import com.typefree.ime.ime.candidates.Flypy14CandidateTouchGuard
+import com.typefree.ime.ime.candidates.Flypy14TopOverhangSlot
+import com.typefree.ime.ime.candidates.Flypy14UndoClearTopBarPill
 import com.typefree.ime.ime.candidates.PredictionCandidateBar
+import com.typefree.ime.ime.candidates.flypy14CandidateTouchGuard
+import com.typefree.ime.ime.candidates.rememberFlypy14GridScrollStore
 import com.typefree.ime.ime.chrome.ErrorContextBanner
 import com.typefree.ime.ime.chrome.InlineStyleSelectorStrip
 import com.typefree.ime.ime.chrome.TopBarSlotPolicy
 import com.typefree.ime.ime.chrome.TypeFreeTopBar
+import com.typefree.ime.ime.clipboard.ClipboardFilterTab
 import com.typefree.ime.ime.panels.ArcTranslateFullPanel
 import com.typefree.ime.ime.panels.AskAiCardPanel
 import com.typefree.ime.ime.panels.EmojiKeyboardPanel
@@ -181,27 +189,32 @@ fun KeyboardScreen(
         label = "topDividerColor"
     )
 
+    val isFlypy14 = uiState.activeInputScheme == InputScheme.RIME_DOUBLE_PINYIN_FLYPY_14
+    val gridScrollStore = rememberFlypy14GridScrollStore(uiState)
+    val stripTouchGuard = remember { Flypy14CandidateTouchGuard() }
+    var pendingClipboardTab by remember { mutableStateOf<ClipboardFilterTab?>(null) }
+    LaunchedEffect(uiState.isClipboardOpen) { if (!uiState.isClipboardOpen) pendingClipboardTab = null }
+
+    if (uiState.showCandidatePanel) {
+        CandidateGridOverlay(
+            state = uiState, onAction = onAction, onSelectCandidate = onSelectFlypyCandidate,
+            onBackspace = onBackspace, onClearCode = onClearFlypyComposing,
+            onCollapse = onToggleFlypyCandidateSheet, onRequestMoreCandidates = onRequestMoreCandidates,
+            scrollStore = gridScrollStore
+        )
+        return
+    }
+
     Column(
         modifier = Modifier.fillMaxWidth()
     ) {
         // Top overhang above the 1.dp divider: 14-key interactive Pinyin row (36.dp) or Preedit Capsule (28.dp)
-        val showPinyinOverhang = isActiveQwertyGrid && uiState.isFlypyComposing && uiState.activeInputScheme == InputScheme.RIME_DOUBLE_PINYIN_FLYPY_14 && (uiState.t9Syllables.size > 1 || uiState.lockedSyllables.isNotEmpty())
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height((if (showPinyinOverhang) KeyboardMetrics.PINYIN_OVERHANG_DP else KeyboardMetrics.FLOATING_PREEDIT_OVERHANG_DP).dp)
-                .padding(start = 12.dp, end = 12.dp, bottom = 4.dp),
-            contentAlignment = androidx.compose.ui.Alignment.BottomStart
-        ) {
-            if (showPinyinOverhang) {
-                Flypy14PinyinOverhangBar(uiState.lockedSyllables, uiState.t9Syllables, { onAction(ImeUiAction.SelectT9Syllable(it)) }, { onAction(ImeUiAction.UnlockFlypy14Syllable(it)) })
-            } else if (isActiveQwertyGrid && uiState.isFlypyComposing) {
-                FloatingPreeditCapsule(
-                    composingCode = uiState.flypyComposingCode,
-                    preeditDisplay = uiState.preeditDisplay,
-                    inputScheme = uiState.activeInputScheme
-                )
-            }
+        Flypy14TopOverhangSlot(isActiveQwertyGrid = isActiveQwertyGrid, uiState = uiState, onAction = onAction) {
+            FloatingPreeditCapsule(
+                composingCode = uiState.flypyComposingCode,
+                preeditDisplay = uiState.preeditDisplay,
+                inputScheme = uiState.activeInputScheme
+            )
         }
 
         Column(
@@ -257,7 +270,8 @@ fun KeyboardScreen(
                             onClose = onCloseClipboard,
                             onHideKeyboard = onHideKeyboard,
                             onInsertSpace = onInsertSpace,
-                            onBackspace = onBackspace
+                            onBackspace = onBackspace,
+                            initialTab = pendingClipboardTab ?: ClipboardFilterTab.ALL
                         )
                     }
 
@@ -332,37 +346,47 @@ fun KeyboardScreen(
                     }
 
                     else -> {
-                        val headerSidePadModifier = if (isActiveQwertyGrid) {
-                            Modifier.padding(horizontal = 12.dp)
-                        } else {
-                            Modifier
+                        val headerSidePadModifier = when {
+                            isActiveQwertyGrid && uiState.isFlypyComposing && isFlypy14 && Flypy14Ux.VISUAL -> Modifier.padding(horizontal = 6.dp)
+                            isActiveQwertyGrid -> Modifier.padding(horizontal = 12.dp)
+                            else -> Modifier
                         }
 
-                        // Fixed 34.dp Top Bar Slot
+                        // Fixed 40.dp Top Bar Slot
                         Box(modifier = Modifier.fillMaxWidth().then(headerSidePadModifier)) {
                             when {
                                 uiState.isFlypyComposing -> {
-                                    CandidateStrip(
-                                        composingCode = uiState.flypyComposingCode,
-                                        preeditDisplay = uiState.preeditDisplay,
-                                        inputScheme = uiState.activeInputScheme,
-                                        candidates = uiState.flypyCandidates,
-                                        hasMoreCandidates = uiState.hasMoreCandidates,
-                                        isSheetExpanded = uiState.isFlypyCandidateSheetExpanded,
-                                        onSelectCandidate = onSelectFlypyCandidate,
-                                        onToggleSheet = onToggleFlypyCandidateSheet,
-                                        onClearCode = onClearFlypyComposing,
-                                        onRequestMoreCandidates = onRequestMoreCandidates,
-                                        codetableEnhancerActive = uiState.codetableEnhancerActive,
-                                        pinnedWordsForCurrentCode = uiState.pinnedWordsForCurrentCode,
-                                        onPinCandidate = { onAction(ImeUiAction.PinCandidate(it)) },
-                                        onUnpinCandidate = { onAction(ImeUiAction.UnpinCandidate(it)) },
-                                        onBlockCandidate = { onAction(ImeUiAction.BlockCandidate(it)) },
-                                        isOrqDateActive = uiState.isOrqDateActive,
-                                        orqDateOffsetDays = uiState.orqDateOffsetDays,
-                                        onStepOrqDate = { delta -> onAction(ImeUiAction.StepOrqDate(delta)) },
-                                        syllableFilterOptions = if (uiState.activeInputScheme == InputScheme.RIME_DOUBLE_PINYIN_FLYPY_14) uiState.t9Syllables else emptyList(), activeSyllable = uiState.activeSyllable, onSelectSyllable = { onAction(ImeUiAction.SelectT9Syllable(it)) }
-                                    )
+                                    val isFlypy14Browse = isFlypy14 && Flypy14Ux.BROWSE
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth().flypy14CandidateTouchGuard(
+                                            uiState, isFlypy14Browse, stripTouchGuard
+                                        ) { onAction(ImeUiAction.FreezeCandidates) }
+                                    ) {
+                                        CandidateStrip(
+                                            onStartBrowsing = { onAction(ImeUiAction.FreezeCandidates) },
+                                            composingCode = uiState.flypyComposingCode,
+                                            preeditDisplay = uiState.preeditDisplay,
+                                            inputScheme = uiState.activeInputScheme,
+                                            candidates = uiState.flypyCandidates,
+                                            hasMoreCandidates = uiState.hasMoreCandidates,
+                                            isSheetExpanded = uiState.isFlypyCandidateSheetExpanded,
+                                            onSelectCandidate = { idx ->
+                                                if (isFlypy14Browse) stripTouchGuard.pickCandidate(idx, uiState, onAction) else onSelectFlypyCandidate(idx)
+                                            },
+                                            onToggleSheet = onToggleFlypyCandidateSheet,
+                                            onClearCode = onClearFlypyComposing,
+                                            onRequestMoreCandidates = onRequestMoreCandidates,
+                                            codetableEnhancerActive = uiState.codetableEnhancerActive,
+                                            pinnedWordsForCurrentCode = uiState.pinnedWordsForCurrentCode,
+                                            onPinCandidate = { onAction(ImeUiAction.PinCandidate(it)) },
+                                            onUnpinCandidate = { onAction(ImeUiAction.UnpinCandidate(it)) },
+                                            onBlockCandidate = { onAction(ImeUiAction.BlockCandidate(it)) },
+                                            isOrqDateActive = uiState.isOrqDateActive,
+                                            orqDateOffsetDays = uiState.orqDateOffsetDays,
+                                            onStepOrqDate = { delta -> onAction(ImeUiAction.StepOrqDate(delta)) },
+                                            syllableFilterOptions = if (isFlypy14) uiState.t9Syllables else emptyList(), activeSyllable = uiState.activeSyllable, onSelectSyllable = { onAction(ImeUiAction.SelectT9Syllable(it)) }
+                                        )
+                                    }
                                 }
 
                                 !uiState.isToolPanelOpen && uiState.isPredictionBarVisible && uiState.rawSelectedText.isBlank() -> {
@@ -404,9 +428,7 @@ fun KeyboardScreen(
                                         onPasteClipboardText = onPasteClipboardText,
                                         onDismissFreshClipboardBanner = { onAction(ImeUiAction.DismissFreshClipboardBanner) },
                                         onToggleManualIncognito = onToggleManualIncognito,
-                                        onToggleClipboard = {
-                                            if (uiState.isClipboardOpen) onCloseClipboard() else onOpenClipboard()
-                                        },
+                                        onToggleClipboard = { pendingClipboardTab = null; if (uiState.isClipboardOpen) onCloseClipboard() else onOpenClipboard() },
                                         onStartVoiceDictation = { onMicPressDown(VoiceIntentMode.DICTATE) },
                                         onStopVoiceDictation = onMicPressUp,
                                         onOpenAskAiCard = { onAction(ImeUiAction.OpenAskAiCard) },
@@ -416,6 +438,7 @@ fun KeyboardScreen(
                                     )
                                 }
                             }
+                            Flypy14UndoClearTopBarPill(isActiveQwertyGrid, uiState, onAction, Modifier.align(Alignment.Center).zIndex(4f))
                         }
 
                         // Mode Body: TOOL_PANEL | VOICE | QWERTY | TRANSLATE
@@ -434,12 +457,15 @@ fun KeyboardScreen(
                             when {
                                 uiState.isToolPanelOpen -> {
                                     val liveClipCount = clipboardItemsFlow?.collectAsState()?.value?.size ?: clipboardItems.size
+                                    val livePinnedCount = pinnedClipboardItemsFlow?.collectAsState()?.value?.size ?: pinnedClipboardItems.size
                                     KeyboardToolPanel(
                                         uiState = uiState,
                                         settings = settings,
                                         activeStyle = activeStyle,
                                         clipboardCount = liveClipCount,
-                                        onOpenClipboard = onOpenClipboard,
+                                        pinnedCount = livePinnedCount,
+                                        onOpenClipboard = { pendingClipboardTab = null; onOpenClipboard() },
+                                        onOpenPinnedSnippets = { pendingClipboardTab = ClipboardFilterTab.PINNED; onOpenClipboard() },
                                         onToggleHeightExpanded = onToggleToolPanelHeight,
                                         onSelectHeightLevel = onSelectKeyboardHeightLevel,
                                         onSelectHeightMode = onSelectKeyboardHeightMode,
@@ -501,32 +527,7 @@ fun KeyboardScreen(
                                         onSwipeUpPeriodSlash = { onAction(ImeUiAction.SwipeUpPeriodSlash) }
                                     )
 
-                                    if (
-                                        uiState.isFlypyComposing &&
-                                        uiState.isFlypyCandidateSheetExpanded &&
-                                        uiState.flypyCandidates.isNotEmpty()
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .padding(horizontal = 5.dp, vertical = 3.dp)
-                                        ) {
-                                            CandidateGridOverlay(
-                                                candidates = uiState.flypyCandidates,
-                                                hasMoreCandidates = uiState.hasMoreCandidates,
-                                                onSelectCandidate = onSelectFlypyCandidate,
-                                                onBackspace = onBackspace,
-                                                onCollapse = onToggleFlypyCandidateSheet,
-                                                onRequestMoreCandidates = onRequestMoreCandidates,
-                                                codetableEnhancerActive = uiState.codetableEnhancerActive,
-                                                pinnedWordsForCurrentCode = uiState.pinnedWordsForCurrentCode,
-                                                onPinCandidate = { onAction(ImeUiAction.PinCandidate(it)) },
-                                                onUnpinCandidate = { onAction(ImeUiAction.UnpinCandidate(it)) },
-                                                onBlockCandidate = { onAction(ImeUiAction.BlockCandidate(it)) },
-                                                syllableFilterOptions = if (uiState.activeInputScheme == InputScheme.RIME_DOUBLE_PINYIN_FLYPY_14) uiState.t9Syllables else emptyList(), lockedSyllables = if (uiState.activeInputScheme == InputScheme.RIME_DOUBLE_PINYIN_FLYPY_14) uiState.lockedSyllables else emptyList(), activeSyllable = uiState.activeSyllable, onSelectSyllable = { onAction(ImeUiAction.SelectT9Syllable(it)) }, onUnlockSyllable = { onAction(ImeUiAction.UnlockFlypy14Syllable(it)) }, inputScheme = uiState.activeInputScheme, onClearCode = onClearFlypyComposing
-                                            )
-                                        }
-                                    }
+
                                 }
 
                                 else -> {

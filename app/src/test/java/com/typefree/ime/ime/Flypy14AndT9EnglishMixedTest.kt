@@ -224,12 +224,42 @@ class Flypy14AndT9EnglishMixedTest {
         }
         assertTrue("T9 matcher should index > 20,000 entries", matcher.entryCount > 20_000)
 
-        // High-frequency T9 English collisions rank common words first
-        val hits4663 = matcher.match("4663", hasRimeChineseCandidates = true, maxResults = 6).map { it.text }
-        assertTrue("4663 should surface 'good' and 'home' in top 3, got $hits4663", "good" in hits4663.take(3) && "home" in hits4663.take(3))
+        // High-frequency T9 English collisions rank common words first when no Chinese candidates exist
+        val hits4663 = matcher.match("4663", hasRimeChineseCandidates = false, maxResults = 6).map { it.text }
+        assertTrue("4663 should surface 'good' and 'home' in top 3 when typing English, got $hits4663", "good" in hits4663.take(3) && "home" in hits4663.take(3))
 
-        val hits2665 = matcher.match("2665", hasRimeChineseCandidates = true, maxResults = 6).map { it.text }
-        assertTrue("2665 should surface 'book' or 'cool' in top 3, got $hits2665", "book" in hits2665.take(3) || "cool" in hits2665.take(3))
+        val hits2665 = matcher.match("2665", hasRimeChineseCandidates = false, maxResults = 6).map { it.text }
+        assertTrue("2665 should surface 'book' or 'cool' in top 3 when typing English, got $hits2665", "book" in hits2665.take(3) || "cool" in hits2665.take(3))
+
+        // When Chinese candidates exist, generic English words ('good'/'home'/'book'/'cool') must NOT spam!
+        val chineseMode4663 = matcher.match("4663", hasRimeChineseCandidates = true, maxResults = 6).map { it.text }
+        assertFalse("Generic 'good' must not crowd Chinese mode: $chineseMode4663", "good" in chineseMode4663)
+        assertFalse("Generic 'home' must not crowd Chinese mode: $chineseMode4663", "home" in chineseMode4663)
+
+        // Curated everyday + AI/LLM terms DO match cleanly even when Chinese candidates exist
+        val curatedChecks = listOf(
+            "ok" to "OK",
+            "kalaok" to "卡拉OK",
+            "ai" to "AI",
+            "chatgpt" to "ChatGPT",
+            "deepseek" to "DeepSeek",
+            "claude" to "Claude",
+            "gemini" to "Gemini",
+            "openai" to "OpenAI",
+            "anthropic" to "Anthropic",
+            "cursor" to "Cursor",
+            "qwen" to "Qwen",
+            "kimi" to "Kimi",
+            "mcp" to "MCP",
+            "llm" to "LLM",
+            "agent" to "Agent"
+        )
+        for ((code, expected) in curatedChecks) {
+            val digits = T9MixedInputMatcher.toT9Signature(code)
+            val hits = matcher.match(digits, hasRimeChineseCandidates = true, maxResults = 4).map { it.text }
+            assertTrue("T9 curated '$code' ($digits) must surface '$expected' in Chinese mode, got $hits", expected in hits)
+            assertTrue("Chinese mode must cap English results <= 2, got $hits", hits.size <= 2)
+        }
 
         // Everyday words & curated brand/tech terms via T9 digits
         val expectedByWord = listOf(
@@ -268,13 +298,42 @@ class Flypy14AndT9EnglishMixedTest {
     }
 
     @Test
+    fun switchingT9ReadingsRestoresDigitsAndPreservesPartialPrefixOnce() {
+        val fake = FakeT9RimeClient(mapOf(
+            "64426" to ("64426" to listOf(RimeCandidate("你好", "ni hao"), RimeCandidate("你", "ni"))),
+            "426" to ("426" to listOf(RimeCandidate("好", "hao"))),
+            "hao" to ("hao" to listOf(RimeCandidate("好", "hao"), RimeCandidate("号", "hao"))),
+            "gan" to ("gan" to listOf(RimeCandidate("干", "gan")))
+        ))
+        val engine = RimeInputEngine(fake, InputScheme.RIME_T9_PINYIN)
+        "64426".forEach { engine.onKey(KeyInput.CharKey(it)) }
+        engine.select(1)
+        engine.browseSyllable("gan")
+        assertEquals("gan", engine.state.value.rawCode)
+        engine.browseSyllable("hao")
+        engine.browseSyllable("")
+        assertEquals("426", engine.state.value.rawCode)
+        engine.browseSyllable("hao")
+        assertEquals(EngineResult.Commit("你号", false), engine.select(1))
+        assertEquals(null, engine.syllableBrowse)
+    }
+
+    @Test
     fun rimeInputEngine_t9Mode_integratesEnglishCandidatesWithoutBreakingChineseSelection() {
         val fakeRime = FakeT9RimeClient(
             fixtures = mapOf(
-                // 4663 has both Chinese ("gong"/"hong") and English ("good"/"home")
+                // 4663 has Chinese candidates ("工作", "红的") -> generic English ("good"/"home") must NOT intrude!
                 "4663" to ("4663" to listOf(
                     RimeCandidate("工作", "gong zuo"),
                     RimeCandidate("红的", "hong de")
+                )),
+                // 65 ("ok" / "ml") has 5 Chinese candidates -> curated "OK" appears AFTER top 4 Chinese (slot #5)
+                "65" to ("65" to listOf(
+                    RimeCandidate("美丽", "mei li"),
+                    RimeCandidate("目录", "mu lu"),
+                    RimeCandidate("能力", "neng li"),
+                    RimeCandidate("努力", "nu li"),
+                    RimeCandidate("目前", "mu qian")
                 )),
                 // 64426 supports partial segment selection ("你" + remaining "426")
                 "64426" to ("64426" to listOf(
@@ -307,28 +366,37 @@ class Flypy14AndT9EnglishMixedTest {
         }
         assertEquals("hello", engine.flush())
 
-        // 2. Ambiguous T9 digits with Chinese ("4663"): Rime #0 Chinese stays anchored at slot 0, English right after
+        // 2. Ambiguous T9 digits with Chinese ("4663"): generic English ("good"/"home") must NOT crowd out Chinese!
         for (d in "4663") {
             engine.onKey(KeyInput.CharKey(d))
         }
         val cands4663 = engine.state.value.candidates.map { it.text }
-        assertEquals("工作", cands4663[0])
-        val goodIdx = cands4663.indexOf("good")
-        assertTrue("Expected 'good' in top slots after Chinese #0, got $cands4663", goodIdx in 1..4)
-        val pickedGood = engine.select(goodIdx)
-        assertEquals(EngineResult.Commit("good", remainComposing = false), pickedGood)
-
-        // 3. Selecting a native Rime candidate after inserted English candidates still maps to exact Rime index (1)
-        for (d in "4663") {
-            engine.onKey(KeyInput.CharKey(d))
-        }
-        val candsAfter = engine.state.value.candidates.map { it.text }
-        val hongDeIdx = candsAfter.indexOf("红的")
-        assertTrue("Expected '红的' in combined list, got $candsAfter", hongDeIdx > 1)
+        assertEquals(listOf("工作", "红的"), cands4663)
         fakeRime.selectedRimeIndices.clear()
-        val pickedChinese = engine.select(hongDeIdx)
+        val pickedChinese = engine.select(1)
         assertEquals(EngineResult.Commit("红的", remainComposing = false), pickedChinese)
         assertEquals(listOf(1), fakeRime.selectedRimeIndices)
+
+        // 3. Curated high-frequency English ("OK") surfaces AFTER Chinese top-4 (index >= 4), never hijacking #1..#4
+        for (d in "65") {
+            engine.onKey(KeyInput.CharKey(d))
+        }
+        val cands65 = engine.state.value.candidates.map { it.text }
+        assertEquals(listOf("美丽", "目录", "能力", "努力"), cands65.take(4))
+        val okIdx = cands65.indexOf("OK")
+        assertEquals("Curated 'OK' must sit right after top-4 Chinese (index 4), got $cands65", 4, okIdx)
+        assertEquals(EngineResult.Commit("OK", remainComposing = false), engine.select(okIdx))
+
+        // Selecting a native Chinese candidate AFTER curated "OK" ("目前" at index 5) still maps exact Rime index 4
+        for (d in "65") {
+            engine.onKey(KeyInput.CharKey(d))
+        }
+        val cands65Again = engine.state.value.candidates.map { it.text }
+        val muQianIdx = cands65Again.indexOf("目前")
+        assertTrue("Expected '目前' after OK, got $cands65Again", muQianIdx > 4)
+        fakeRime.selectedRimeIndices.clear()
+        assertEquals(EngineResult.Commit("目前", remainComposing = false), engine.select(muQianIdx))
+        assertEquals(listOf(4), fakeRime.selectedRimeIndices)
 
         // 4. Native T9 multi-syllable partial selection ("64426" -> select "你" -> finish "好") remains intact
         for (d in "64426") {
@@ -340,5 +408,36 @@ class Flypy14AndT9EnglishMixedTest {
         assertTrue(engine.isComposing)
         assertEquals("好", engine.state.value.candidates.firstOrNull()?.text)
         assertEquals(EngineResult.Commit("好", remainComposing = false), engine.select(0))
+    }
+
+    @Test
+    fun rimeInputEngine_fullPinyinAnd26Key_demotesEnglishCandidatesBehindTop4Chinese() {
+        val fakeRime = FakeT9RimeClient(
+            fixtures = mapOf(
+                "ai" to ("ai" to listOf(
+                    RimeCandidate("AI", ""),
+                    RimeCandidate("air", ""),
+                    RimeCandidate("爱", "ai"),
+                    RimeCandidate("矮", "ai"),
+                    RimeCandidate("哀", "ai"),
+                    RimeCandidate("挨", "ai"),
+                    RimeCandidate("癌", "ai")
+                ))
+            )
+        )
+        val engine = RimeInputEngine(
+            rimeBridge = fakeRime,
+            initialScheme = InputScheme.RIME_PINYIN
+        )
+        engine.onKey(KeyInput.CharKey('a'))
+        engine.onKey(KeyInput.CharKey('i'))
+        val texts = engine.state.value.candidates.map { it.text }
+        assertEquals("Top 4 slots must be 100% Chinese: $texts", listOf("爱", "矮", "哀", "挨"), texts.take(4))
+        assertEquals("Curated 'AI' must appear at slot #5 (index 4): $texts", "AI", texts[4])
+        assertEquals("Non-curated 'air' must be demoted behind all Chinese: $texts", "air", texts.last())
+        // Selecting demoted 'AI' at index 4 must still forward original Rime index 0
+        fakeRime.selectedRimeIndices.clear()
+        engine.select(4)
+        assertEquals(listOf(0), fakeRime.selectedRimeIndices)
     }
 }

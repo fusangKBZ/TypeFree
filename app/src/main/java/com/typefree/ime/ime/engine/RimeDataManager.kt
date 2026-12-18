@@ -31,9 +31,12 @@ import com.typefree.core.ime.profile.SchemaProfile
 import com.typefree.core.ime.profile.TypeFreeTomlParser
 import com.typefree.ime.BuildConfig
 import com.typefree.ime.data.InputScheme
+import com.typefree.ime.ime.engine.v2.Tdat2DeltaWriter
+import com.typefree.imecore.TypeNeoV2Bridge
 import com.typefree.rime.NeuralRerankerBridge
 import com.typefree.rime.RimeBridge
 import com.typefree.rime.RimeSessionClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -48,6 +51,7 @@ import okhttp3.Request
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.SequenceInputStream
 import java.lang.ref.SoftReference
@@ -109,6 +113,9 @@ class RimeDataManager(
     private val _metadataVersion = MutableStateFlow(0L)
     val metadataVersion: StateFlow<Long> = _metadataVersion.asStateFlow()
 
+    private val _flypy14GrammarMode = MutableStateFlow(readPersistedFlypy14GrammarMode())
+    val flypy14GrammarMode: StateFlow<Flypy14GrammarMode> = _flypy14GrammarMode.asStateFlow()
+
     private val backgroundReloadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile
@@ -133,6 +140,78 @@ class RimeDataManager(
     var activeLiveWordFrequencyLookup: ((String) -> Int)? = null
         private set
 
+    val v2DeltaDir: File
+        get() = File(userDir, "typeneo_v2_deltas")
+
+    @Volatile
+    var skipRimeRebuildWhenV2Active: () -> Boolean = { false }
+
+    /**
+     * Builds (or refreshes) a Layer-1 `TDAT2` delta shard for [descriptor] and hot-mounts it into
+     * Engine v2 (`TypeNeoV2Bridge.mountDeltaShard`) in `< 50 ms` without touching Rime tables.
+     */
+    fun syncV2DeltaShardForDescriptor(descriptor: UserLexiconDescriptor): File? {
+        if (!descriptor.enabled) {
+            unmountV2DeltaShard(descriptor.id)
+            return null
+        }
+        val dictFile = File(sharedDir, descriptor.relativeFilePath)
+        if (!dictFile.isFile || dictFile.length() <= 0L) return null
+        val deltaDir = v2DeltaDir.apply { mkdirs() }
+        val safeId = descriptor.id.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val outFile = File(deltaDir, "$safeId.tdat")
+        val flags = when (descriptor.source) {
+            UserLexiconSource.REMOTE_OPEN_SOURCE,
+            UserLexiconSource.CURATED_PACK -> Tdat2DeltaWriter.ENTRY_IS_HOTWORD
+            UserLexiconSource.CONTACTS,
+            UserLexiconSource.GBOARD,
+            UserLexiconSource.SOGOU_SCEL,
+            UserLexiconSource.RIME_DICT,
+            UserLexiconSource.PLAIN_TEXT -> Tdat2DeltaWriter.ENTRY_IS_USER
+        }
+        val summary = runCatching {
+            Tdat2DeltaWriter.buildDeltaFromRimeDictFile(
+                dictFile = dictFile,
+                outFile = outFile,
+                shardName = descriptor.id,
+                sourceFormat = descriptor.source.name.lowercase(),
+                defaultFlags = flags
+            )
+        }.getOrNull() ?: return null
+        if (summary.byteSize > 0 && outFile.isFile) {
+            TypeNeoV2Bridge.mountDeltaShard(descriptor.id, outFile.absolutePath)
+            return outFile
+        }
+        return null
+    }
+
+    fun unmountV2DeltaShard(shardId: String) {
+        if (shardId.isBlank()) return
+        TypeNeoV2Bridge.unmountDeltaShard(shardId)
+        val safeId = shardId.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        runCatching { File(v2DeltaDir, "$safeId.tdat").delete() }
+    }
+
+    fun mountAllEnabledV2DeltaShards(): Int {
+        var mounted = 0
+        for (desc in runCatching { listUserLexicons() }.getOrDefault(emptyList())) {
+            if (!desc.enabled) continue
+            val safeId = desc.id.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val existing = File(v2DeltaDir, "$safeId.tdat")
+            val dictFile = File(sharedDir, desc.relativeFilePath)
+            val needsRebuild = !existing.isFile ||
+                existing.length() <= 0L ||
+                (dictFile.isFile && dictFile.lastModified() > existing.lastModified())
+            val mountedFile = if (needsRebuild) {
+                syncV2DeltaShardForDescriptor(desc)
+            } else {
+                if (TypeNeoV2Bridge.mountDeltaShard(desc.id, existing.absolutePath)) existing else null
+            }
+            if (mountedFile != null) mounted++
+        }
+        return mounted
+    }
+
     @Volatile
     private var cachedOpenWordFrequencyMap: Map<String, Int>? = null
 
@@ -145,7 +224,24 @@ class RimeDataManager(
         val skippedCount: Int
     )
 
+    internal var personalLexicon: Flypy14PersonalLexicon = Flypy14PersonalLexicon.shared
+
+    internal var graphIndex: Flypy14GraphIndex = Flypy14GraphIndex.shared
+
     fun getUserLexiconManager(): UserRimeLexiconManager = UserRimeLexiconManager(sharedDir)
+
+    fun refreshPersonalLexiconAsync() {
+        personalLexicon.scheduleRefresh(sharedDir)
+    }
+
+    private fun graphIndexCacheDir(): File? {
+        val ctx = appContext ?: return null
+        return File(ctx.cacheDir, Flypy14GraphIndex.CACHE_DIR_NAME)
+    }
+
+    fun refreshGraphIndexAsync() {
+        graphIndex.scheduleRefresh(sharedDir, cacheDir = graphIndexCacheDir())
+    }
 
     fun listUserLexicons(): List<UserLexiconDescriptor> = getUserLexiconManager().listLexicons()
 
@@ -299,9 +395,12 @@ class RimeDataManager(
     fun syncNeuralRerankerRuntime(): Boolean {
         val file = installedNeuralModelFile()
         return if (file != null) {
-            NeuralRerankerBridge.loadModel(file.absolutePath)
+            val classicOk = NeuralRerankerBridge.loadModel(file.absolutePath)
+            val v2Ok = TypeNeoV2Bridge.loadNeuralModel(file.absolutePath)
+            classicOk || v2Ok
         } else {
             NeuralRerankerBridge.unloadModel()
+            TypeNeoV2Bridge.unloadNeuralModel()
             false
         }
     }
@@ -430,6 +529,8 @@ class RimeDataManager(
 
             extractBuiltInAssetsIfNeeded(forceOverwrite = false)
             syncRimeIceDictYaml()
+            runCatching { refreshPersonalLexiconAsync() }
+            runCatching { refreshGraphIndexAsync() }
             syncGrammarPatches(installedGrammarModelId())
 
             _deploymentState.value = RimeDeploymentState.Deploying(0.55f, "正在编译 librime 音节棱镜与词典表…")
@@ -544,6 +645,7 @@ class RimeDataManager(
             _deploymentState.value = RimeDeploymentState.Deploying(0.75f, "正在重新部署 Rime 方案「$metaLabel」…")
             val targetSchema = detectedSchemaId ?: rimeBridge.activeSchemaId
             File(sharedDir, CUSTOM_SCHEMA_ID_FILENAME).writeText(targetSchema, Charsets.UTF_8)
+            runCatching { refreshGraphIndexAsync() }
             invalidateCompiledTableFiles()
             ensureDefaultCustomYaml(sharedDir, primarySchemaId = targetSchema)
             rimeBridge.initialize(sharedDir.absolutePath, userDir.absolutePath)
@@ -629,12 +731,11 @@ class RimeDataManager(
                 throw IllegalArgumentException("下载的雾凇词库格式无效（未找到有效词条）")
             }
 
-            if (!tmpFile.renameTo(targetFile)) {
-                tmpFile.copyTo(targetFile, overwrite = true)
-                tmpFile.delete()
-            }
+            replaceFileAtomicallyOrInPlace(tmpFile, targetFile)
             File(sharedDir, FULL_DICT_MARKER_FILENAME).writeText(actualSha256, Charsets.UTF_8)
             syncRimeIceDictYaml()
+            runCatching { refreshGraphIndexAsync() }
+            syncGrammarPatches(installedGrammarModelId())
 
             _deploymentState.value = RimeDeploymentState.Deploying(0.80f, "正在编译完整雾凇词库 ($entryCount 词条)…")
             invalidateCompiledTableFiles()
@@ -735,12 +836,33 @@ class RimeDataManager(
                 )
             }
 
-            if (!tmpFile.renameTo(targetFile)) {
-                tmpFile.copyTo(targetFile, overwrite = true)
-                tmpFile.delete()
-            }
+            replaceFileAtomicallyOrInPlace(tmpFile, targetFile)
             return totalBytes
         }
+    }
+
+    private fun replaceFileAtomicallyOrInPlace(tmpFile: File, targetFile: File) {
+        if (tmpFile.renameTo(targetFile)) return
+        // On Windows, a concurrent background reader (personal lexicon / graph index scan) can
+        // transiently block renameTo() or File.delete() inside kotlin.io.copyTo(overwrite=true).
+        // Overwriting via FileOutputStream truncates in-place without unlinking the file handle.
+        var lastErr: IOException? = null
+        for (attempt in 0 until 5) {
+            try {
+                FileInputStream(tmpFile).use { input ->
+                    FileOutputStream(targetFile, false).use { output ->
+                        input.copyTo(output)
+                        output.flush()
+                    }
+                }
+                tmpFile.delete()
+                return
+            } catch (e: IOException) {
+                lastErr = e
+                if (attempt < 4) runCatching { Thread.sleep(25L * (attempt + 1)) }
+            }
+        }
+        throw lastErr ?: IOException("Failed to replace ${targetFile.absolutePath}")
     }
 
     /**
@@ -796,6 +918,7 @@ class RimeDataManager(
 
             File(sharedDir, FULL_DICT_MARKER_FILENAME).writeText(RIME_ICE_BASE_DICT_SHA256, Charsets.UTF_8)
             syncRimeIceDictYaml()
+            runCatching { refreshGraphIndexAsync() }
             syncGrammarPatches(installedGrammarModelId())
 
             val entryCount = countDictEntriesInFile(File(sharedDir, BASE_DICT_RELATIVE_PATH)) +
@@ -851,6 +974,7 @@ class RimeDataManager(
             )
 
             syncRimeIceDictYaml()
+            runCatching { refreshGraphIndexAsync() }
             syncGrammarPatches(installedGrammarModelId())
 
             _deploymentState.value = RimeDeploymentState.Deploying(
@@ -879,7 +1003,10 @@ class RimeDataManager(
     suspend fun removeTencentRimeIceDictionary(): RimeDeploymentState = withContext(Dispatchers.IO) {
         val t0 = System.currentTimeMillis()
         runCatching { File(sharedDir, TENCENT_DICT_RELATIVE_PATH).delete() }
+        runCatching { graphIndex.invalidateSource("tencent") }
         syncRimeIceDictYaml()
+        runCatching { refreshGraphIndexAsync() }
+        syncGrammarPatches(installedGrammarModelId())
         _deploymentState.value = RimeDeploymentState.Deploying(0.65f, "正在卸载腾讯词库并重新编译…")
         invalidateCompiledTableFiles()
         rimeBridge.initialize(sharedDir.absolutePath, userDir.absolutePath)
@@ -1303,6 +1430,300 @@ class RimeDataManager(
     }
 
     /**
+     * Switches the independent grammar scoring mode for `double_pinyin_flypy_14` (`STANDARD`,
+     * `LIGHT`, `OFF`), persists it to app-private storage, updates only `double_pinyin_flypy_14`'s
+     * patch when a valid `.gram` model is installed (never deleting `.gram` or touching other
+     * schemas), and rolls back persisted file, patch file, mode, and deployment state on failure.
+     */
+    suspend fun setFlypy14GrammarMode(mode: Flypy14GrammarMode): RimeDeploymentState = withContext(Dispatchers.IO) {
+        setFlypy14GrammarModeSync(mode)
+    }
+
+    private fun setFlypy14GrammarModeSync(mode: Flypy14GrammarMode): RimeDeploymentState {
+        return synchronized(deployLock) {
+            val t0 = System.currentTimeMillis()
+            val previousMode = _flypy14GrammarMode.value
+            val previousState = _deploymentState.value
+            val previousSchemaId = rimeBridge.activeSchemaId.ifBlank {
+                (previousState as? RimeDeploymentState.Ready)?.activeSchemaId.orEmpty()
+            }.ifBlank { GrammarModelPolicy.SCHEMA_ID_FLYPY_14 }
+            val wasDeployedBefore = rimeBridge.isDeployed || previousState is RimeDeploymentState.Ready
+            val modeFile = flypy14GrammarModeFile()
+            val patchFile = File(sharedDir, "${GrammarModelPolicy.SCHEMA_ID_FLYPY_14}.custom.yaml")
+            var previousModeSnapshot: FileSnapshot? = null
+            var previousPatchSnapshot: FileSnapshot? = null
+            var previousBuildYamlSnapshots: List<Pair<File, FileSnapshot>> = emptyList()
+            var buildYamlCleared = false
+            var attemptedRedeploy = false
+
+            try {
+                previousModeSnapshot = captureFileSnapshot(modeFile)
+                previousPatchSnapshot = captureFileSnapshot(patchFile)
+
+                val activeModelId = installedGrammarModelId()
+                if (activeModelId == null) {
+                    writeFileAtomically(modeFile, mode.name.toByteArray(Charsets.UTF_8))
+                    val hadStalePatch = patchFile.exists()
+                    if (hadStalePatch) {
+                        if (!patchFile.delete() && patchFile.exists()) {
+                            throw IOException("无法删除无效的 14 键语法补丁文件: ${patchFile.absolutePath}")
+                        }
+                        if (wasDeployedBefore) {
+                            _deploymentState.value = RimeDeploymentState.Deploying(0.55f, "正在清理无效的 14 键语法补丁…")
+                            val initialized = rimeBridge.initialize(sharedDir.absolutePath, userDir.absolutePath)
+                            if (!initialized) {
+                                throw IllegalStateException("Rime 初始化失败，无法清理无效的 14 键语法补丁")
+                            }
+                            previousBuildYamlSnapshots = captureSchemaYamlBuildCacheSnapshots()
+                            attemptedRedeploy = true
+                            val deployed = if (rimeBridge is RimeBridge) {
+                                rimeBridge.deployWithCleanup(previousSchemaId) {
+                                    buildYamlCleared = true
+                                    clearSchemaYamlBuildCacheStrict()
+                                }
+                            } else {
+                                buildYamlCleared = true
+                                clearSchemaYamlBuildCacheStrict()
+                                rimeBridge.deploy(previousSchemaId)
+                            }
+                            if (!deployed) {
+                                throw IllegalStateException("Rime 部署失败 ($previousSchemaId)，无法清理无效的 14 键语法补丁")
+                            }
+                        } else {
+                            previousBuildYamlSnapshots = captureSchemaYamlBuildCacheSnapshots()
+                            buildYamlCleared = true
+                            clearSchemaYamlBuildCacheStrict()
+                        }
+                    }
+                    _flypy14GrammarMode.value = mode
+                    _metadataVersion.value++
+                    val elapsed = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
+                    val ready = buildReadyState(
+                        wordCount = rimeBridge.wordCount,
+                        deployDurationMs = elapsed
+                    )
+                    if (previousState is RimeDeploymentState.Ready || (hadStalePatch && wasDeployedBefore)) {
+                        _deploymentState.value = ready
+                    }
+                    return@synchronized ready
+                }
+
+                val desiredPatchYaml = GrammarModelPolicy.buildPatchYamlOrNull(
+                    schemaId = GrammarModelPolicy.SCHEMA_ID_FLYPY_14,
+                    modelId = activeModelId,
+                    flypy14GrammarMode = mode
+                )
+                val modeFileAlreadySynced = previousModeSnapshot.existed &&
+                    previousModeSnapshot.bytes?.toString(Charsets.UTF_8)?.trim() == mode.name
+                val patchFileAlreadySynced = if (desiredPatchYaml == null) {
+                    !previousPatchSnapshot.existed
+                } else {
+                    previousPatchSnapshot.existed &&
+                        previousPatchSnapshot.bytes?.toString(Charsets.UTF_8) == desiredPatchYaml
+                }
+                if (mode == previousMode && modeFileAlreadySynced && patchFileAlreadySynced &&
+                    previousState is RimeDeploymentState.Ready
+                ) {
+                    return@synchronized previousState
+                }
+
+                writeFileAtomically(modeFile, mode.name.toByteArray(Charsets.UTF_8))
+                if (desiredPatchYaml == null) {
+                    if (patchFile.exists() && !patchFile.delete() && patchFile.exists()) {
+                        throw IOException("无法删除 14 键语法补丁文件: ${patchFile.absolutePath}")
+                    }
+                } else {
+                    writeFileAtomically(patchFile, desiredPatchYaml.toByteArray(Charsets.UTF_8))
+                }
+
+                val statusMessage = when (mode) {
+                    Flypy14GrammarMode.STANDARD -> "正在切换 14 键语法模式（标准）…"
+                    Flypy14GrammarMode.LIGHT -> "正在切换 14 键语法模式（轻量）…"
+                    Flypy14GrammarMode.OFF -> "正在关闭 14 键语法模型配置…"
+                }
+                _deploymentState.value = RimeDeploymentState.Deploying(0.55f, statusMessage)
+
+                val initialized = rimeBridge.initialize(sharedDir.absolutePath, userDir.absolutePath)
+                if (!initialized) {
+                    throw IllegalStateException("Rime 初始化失败，无法切换 14 键语法模式")
+                }
+
+                previousBuildYamlSnapshots = captureSchemaYamlBuildCacheSnapshots()
+                attemptedRedeploy = true
+                val deployed = if (rimeBridge is RimeBridge) {
+                    rimeBridge.deployWithCleanup(previousSchemaId) {
+                        buildYamlCleared = true
+                        clearSchemaYamlBuildCacheStrict()
+                    }
+                } else {
+                    buildYamlCleared = true
+                    clearSchemaYamlBuildCacheStrict()
+                    rimeBridge.deploy(previousSchemaId)
+                }
+                if (!deployed) {
+                    throw IllegalStateException("Rime 部署失败 ($previousSchemaId)，无法切换 14 键语法模式")
+                }
+
+                _flypy14GrammarMode.value = mode
+                val elapsed = (System.currentTimeMillis() - t0).coerceAtLeast(1L)
+                val ready = buildReadyState(
+                    wordCount = rimeBridge.wordCount,
+                    deployDurationMs = elapsed
+                )
+                _deploymentState.value = ready
+                _metadataVersion.value++
+                ready
+            } catch (e: Exception) {
+                val rollbackErrors = ArrayList<String>()
+                if (previousModeSnapshot != null) {
+                    try {
+                        restoreFileSnapshot(modeFile, previousModeSnapshot)
+                    } catch (re: Exception) {
+                        rollbackErrors.add("模式文件回滚失败: ${re.message ?: re.javaClass.simpleName}")
+                    }
+                }
+                if (previousPatchSnapshot != null) {
+                    try {
+                        restoreFileSnapshot(patchFile, previousPatchSnapshot)
+                    } catch (re: Exception) {
+                        rollbackErrors.add("补丁文件回滚失败: ${re.message ?: re.javaClass.simpleName}")
+                    }
+                }
+                if (buildYamlCleared) {
+                    for ((file, snapshot) in previousBuildYamlSnapshots) {
+                        try {
+                            restoreFileSnapshot(file, snapshot)
+                        } catch (re: Exception) {
+                            rollbackErrors.add("编译缓存回滚失败(${file.name}): ${re.message ?: re.javaClass.simpleName}")
+                        }
+                    }
+                }
+                _flypy14GrammarMode.value = previousMode
+
+                if (rollbackErrors.isEmpty() && attemptedRedeploy && wasDeployedBefore) {
+                    try {
+                        val recoveredInit = rimeBridge.initialize(sharedDir.absolutePath, userDir.absolutePath)
+                        if (!recoveredInit) {
+                            rollbackErrors.add("运行时恢复初始化失败")
+                        } else {
+                            val recoveredDeploy = rimeBridge.deploy(previousSchemaId)
+                            if (!recoveredDeploy) {
+                                rollbackErrors.add("运行时恢复部署失败($previousSchemaId)")
+                            }
+                        }
+                    } catch (re: Exception) {
+                        rollbackErrors.add("运行时恢复异常: ${re.message ?: re.javaClass.simpleName}")
+                    }
+                }
+
+                val baseMessage = e.message?.takeIf { it.isNotBlank() } ?: "14 键语法模式切换失败"
+                val finalError = if (rollbackErrors.isEmpty()) {
+                    _deploymentState.value = previousState
+                    RimeDeploymentState.Error(baseMessage)
+                } else {
+                    val combined = RimeDeploymentState.Error("$baseMessage；${rollbackErrors.joinToString("；")}")
+                    _deploymentState.value = combined
+                    combined
+                }
+
+                if (e is CancellationException) {
+                    throw e
+                }
+                finalError
+            }
+        }
+    }
+
+    private class FileSnapshot(
+        val existed: Boolean,
+        val bytes: ByteArray?
+    )
+
+    private fun flypy14GrammarModeFile(): File = File(userDir, FLYPY14_GRAMMAR_MODE_FILENAME)
+
+    private fun readPersistedFlypy14GrammarMode(): Flypy14GrammarMode {
+        val file = flypy14GrammarModeFile()
+        if (!file.isFile) return Flypy14GrammarMode.STANDARD
+        return runCatching {
+            Flypy14GrammarMode.fromStorageValue(file.readText(Charsets.UTF_8))
+        }.getOrDefault(Flypy14GrammarMode.STANDARD)
+    }
+
+    private fun captureFileSnapshot(file: File): FileSnapshot {
+        if (!file.exists()) return FileSnapshot(existed = false, bytes = null)
+        if (!file.isFile) {
+            throw IOException("目标路径不是普通文件: ${file.absolutePath}")
+        }
+        return FileSnapshot(existed = true, bytes = file.readBytes())
+    }
+
+    private fun writeFileAtomically(target: File, bytes: ByteArray) {
+        val parent = target.parentFile
+        if (parent != null && !parent.exists() && !parent.mkdirs() && !parent.isDirectory) {
+            throw IOException("无法创建目录: ${parent.absolutePath}")
+        }
+        val tmp = File(parent ?: target.absoluteFile.parentFile, "${target.name}.tmp")
+        try {
+            FileOutputStream(tmp).use { out ->
+                out.write(bytes)
+                out.flush()
+                runCatching { out.fd.sync() }
+            }
+            if (!tmp.renameTo(target)) {
+                FileOutputStream(target).use { out ->
+                    out.write(bytes)
+                    out.flush()
+                    runCatching { out.fd.sync() }
+                }
+                if (tmp.exists()) {
+                    tmp.delete()
+                }
+            }
+        } catch (e: Exception) {
+            if (tmp.exists()) {
+                runCatching { tmp.delete() }
+            }
+            throw e
+        }
+    }
+
+    private fun restoreFileSnapshot(file: File, snapshot: FileSnapshot) {
+        if (snapshot.existed) {
+            writeFileAtomically(file, snapshot.bytes ?: ByteArray(0))
+        } else if (file.exists()) {
+            if (!file.delete() && file.exists()) {
+                throw IOException("无法删除回滚目标文件: ${file.absolutePath}")
+            }
+        }
+    }
+
+    private fun captureSchemaYamlBuildCacheSnapshots(): List<Pair<File, FileSnapshot>> {
+        val snapshots = ArrayList<Pair<File, FileSnapshot>>()
+        val dirs = listOf(File(userDir, "build"), File(sharedDir, "build"))
+        for (dir in dirs) {
+            if (!dir.isDirectory) continue
+            dir.listFiles().orEmpty().forEach { f ->
+                if (f.isFile && f.name.endsWith(".yaml")) {
+                    snapshots.add(f to captureFileSnapshot(f))
+                }
+            }
+        }
+        return snapshots
+    }
+
+    private fun clearSchemaYamlBuildCacheStrict() {
+        val dirs = listOf(File(userDir, "build"), File(sharedDir, "build"))
+        for (dir in dirs) {
+            if (!dir.isDirectory) continue
+            dir.listFiles().orEmpty().forEach { f ->
+                if (f.name.endsWith(".yaml") && f.exists() && !f.delete() && f.exists()) {
+                    throw IOException("无法清理编译缓存文件: ${f.absolutePath}")
+                }
+            }
+        }
+    }
+
+    /**
      * Installs an Apache-2.0 `chinese-ime-lm` `.safetensors` neural reranker from a stream,
      * verifies byte size, safetensors header, and SHA-256, removes any older `.safetensors`
      * file, and hot-loads it into [NeuralRerankerBridge] without requiring a Rime recompile.
@@ -1689,25 +2110,39 @@ class RimeDataManager(
 
     /**
      * Generates or removes schema-tuned `*.custom.yaml` patches enabling `librime-octagram`
-     * grammar scoring across `rime_ice`, `double_pinyin_flypy`, `double_pinyin_flypy_14`, and `t9`.
+     * grammar scoring across `rime_ice`, `double_pinyin_flypy`, `double_pinyin_flypy_14`, and `t9`,
+     * honoring the persisted [Flypy14GrammarMode] for `double_pinyin_flypy_14`.
      */
-    fun syncGrammarPatches(activeModelId: String?) {
+    fun syncGrammarPatches(
+        activeModelId: String?,
+        flypy14Mode: Flypy14GrammarMode = _flypy14GrammarMode.value
+    ) {
         val cleanId = activeModelId?.trim()?.takeIf {
             it.isNotEmpty() && GrammarModelPolicy.hasValidGramHeader(File(sharedDir, "$it.gram"))
         }
         var changed = false
         for (schema in GrammarModelPolicy.TARGET_SCHEMAS) {
             val customFile = File(sharedDir, "$schema.custom.yaml")
-            if (cleanId == null) {
+            val patchYaml = if (cleanId == null) {
+                null
+            } else {
+                GrammarModelPolicy.buildPatchYamlOrNull(
+                    schemaId = schema,
+                    modelId = cleanId,
+                    flypy14GrammarMode = flypy14Mode
+                )
+            }
+            if (patchYaml == null) {
                 if (customFile.exists()) {
-                    runCatching { customFile.delete() }
+                    if (!customFile.delete() && customFile.exists()) {
+                        throw IOException("无法删除语法补丁文件: ${customFile.absolutePath}")
+                    }
                     changed = true
                 }
             } else {
-                val patchYaml = GrammarModelPolicy.buildPatchYaml(schemaId = schema, modelId = cleanId)
-                val existing = if (customFile.exists()) runCatching { customFile.readText(Charsets.UTF_8) }.getOrNull() else null
+                val existing = if (customFile.exists()) customFile.readText(Charsets.UTF_8) else null
                 if (existing != patchYaml) {
-                    customFile.writeText(patchYaml, Charsets.UTF_8)
+                    writeFileAtomically(customFile, patchYaml.toByteArray(Charsets.UTF_8))
                     changed = true
                 }
             }
@@ -1756,6 +2191,8 @@ class RimeDataManager(
         File(sharedDir, "lua").deleteRecursively()
         File(sharedDir, "opencc").deleteRecursively()
         getUserLexiconManager().clearAllUserLexicons()
+        personalLexicon.clear()
+        graphIndex.clear()
         cachedPinyinConverterRef = null
         syncGrammarPatches(null)
         invalidateCompiledTableFiles()
@@ -2057,14 +2494,31 @@ class RimeDataManager(
             fixedId = fixedId,
             enabled = true
         )
-        redeployRimeIceAfterUserLexiconChangeSync("正在挂载扩展词库「${descriptor.displayName}」…")
+        runCatching { personalLexicon.refreshFromSharedDirSync(sharedDir) }
+        runCatching { syncV2DeltaShardForDescriptor(descriptor) }
+        if (skipRimeRebuildWhenV2Active()) {
+            _metadataVersion.value++
+        } else {
+            redeployRimeIceAfterUserLexiconChangeSync("正在挂载扩展词库「${descriptor.displayName}」…")
+        }
         descriptor
     }
 
     suspend fun setUserLexiconEnabled(id: String, enabled: Boolean): Boolean = withContext(Dispatchers.IO + NonCancellable) {
         val changed = getUserLexiconManager().setEnabled(id, enabled)
         if (changed) {
-            redeployRimeIceAfterUserLexiconChangeSync("正在同步扩展词库配置…")
+            runCatching { personalLexicon.refreshFromSharedDirSync(sharedDir) }
+            if (enabled) {
+                getUserLexiconManager().findLexicon(id)?.let { runCatching { syncV2DeltaShardForDescriptor(it) } }
+            } else {
+                runCatching { graphIndex.invalidateUserLexicon(id) }
+                runCatching { unmountV2DeltaShard(id) }
+            }
+            if (skipRimeRebuildWhenV2Active()) {
+                _metadataVersion.value++
+            } else {
+                redeployRimeIceAfterUserLexiconChangeSync("正在同步扩展词库配置…")
+            }
         }
         changed
     }
@@ -2089,7 +2543,12 @@ class RimeDataManager(
             if (existing != null && existing.wordCount > 0 && File(sharedDir, existing.relativeFilePath).isFile) {
                 if (!existing.enabled) {
                     mgr.setEnabled(packId, true)
-                    redeployRimeIceAfterUserLexiconChangeSync("正在启用精选词包「${pack.displayName}」…")
+                    mgr.findLexicon(packId)?.let { runCatching { syncV2DeltaShardForDescriptor(it) } }
+                    if (skipRimeRebuildWhenV2Active()) {
+                        _metadataVersion.value++
+                    } else {
+                        redeployRimeIceAfterUserLexiconChangeSync("正在启用精选词包「${pack.displayName}」…")
+                    }
                 }
                 return@withContext mgr.findLexicon(packId)
             }
@@ -2103,13 +2562,24 @@ class RimeDataManager(
                 fixedId = pack.id,
                 enabled = true
             )
-            redeployRimeIceAfterUserLexiconChangeSync("正在挂载精选词包「${pack.displayName}」(${entries.size} 词)…")
+            runCatching { syncV2DeltaShardForDescriptor(descriptor) }
+            if (skipRimeRebuildWhenV2Active()) {
+                _metadataVersion.value++
+            } else {
+                redeployRimeIceAfterUserLexiconChangeSync("正在挂载精选词包「${pack.displayName}」(${entries.size} 词)…")
+            }
             descriptor
         } else {
             val existing = mgr.findLexicon(packId)
             if (existing != null && existing.enabled) {
                 mgr.setEnabled(packId, false)
-                redeployRimeIceAfterUserLexiconChangeSync("正在停用精选词包「${pack.displayName}」…")
+                runCatching { graphIndex.invalidateUserLexicon(packId) }
+                runCatching { unmountV2DeltaShard(packId) }
+                if (skipRimeRebuildWhenV2Active()) {
+                    _metadataVersion.value++
+                } else {
+                    redeployRimeIceAfterUserLexiconChangeSync("正在停用精选词包「${pack.displayName}」…")
+                }
             }
             mgr.findLexicon(packId)
         }
@@ -2117,8 +2587,15 @@ class RimeDataManager(
 
     suspend fun deleteUserLexicon(id: String): Boolean = withContext(Dispatchers.IO + NonCancellable) {
         val removed = getUserLexiconManager().deleteLexicon(id)
+        runCatching { personalLexicon.refreshFromSharedDirSync(sharedDir) }
+        runCatching { graphIndex.invalidateUserLexicon(id) }
+        runCatching { unmountV2DeltaShard(id) }
         if (removed) {
-            redeployRimeIceAfterUserLexiconChangeSync("正在移除扩展词库并重编译…")
+            if (skipRimeRebuildWhenV2Active()) {
+                _metadataVersion.value++
+            } else {
+                redeployRimeIceAfterUserLexiconChangeSync("正在移除扩展词库并重编译…")
+            }
         }
         removed
     }
@@ -2148,7 +2625,13 @@ class RimeDataManager(
             fixedId = UserRimeLexiconManager.CONTACTS_LEXICON_ID,
             enabled = true
         )
-        redeployRimeIceAfterUserLexiconChangeSync("正在挂载本地通讯录人名 (${entries.size} 条)…")
+        runCatching { personalLexicon.refreshFromSharedDirSync(sharedDir) }
+        runCatching { syncV2DeltaShardForDescriptor(descriptor) }
+        if (skipRimeRebuildWhenV2Active()) {
+            _metadataVersion.value++
+        } else {
+            redeployRimeIceAfterUserLexiconChangeSync("正在挂载本地通讯录人名 (${entries.size} 条)…")
+        }
         ContactsImportSummary(
             descriptor = descriptor,
             importedCount = entries.size,
@@ -2158,8 +2641,14 @@ class RimeDataManager(
 
     suspend fun clearContactsLexicon(): Boolean = withContext(Dispatchers.IO + NonCancellable) {
         val removed = getUserLexiconManager().deleteLexicon(UserRimeLexiconManager.CONTACTS_LEXICON_ID)
+        runCatching { personalLexicon.refreshFromSharedDirSync(sharedDir) }
+        runCatching { unmountV2DeltaShard(UserRimeLexiconManager.CONTACTS_LEXICON_ID) }
         if (removed) {
-            redeployRimeIceAfterUserLexiconChangeSync("已清空通讯录词库，正在重编译…")
+            if (skipRimeRebuildWhenV2Active()) {
+                _metadataVersion.value++
+            } else {
+                redeployRimeIceAfterUserLexiconChangeSync("已清空通讯录词库，正在重编译…")
+            }
         }
         removed
     }
@@ -2223,12 +2712,17 @@ class RimeDataManager(
                 )
             }
         }
-        val compileHint = if (preset.isLargeWarning) {
-            "正在编译「${preset.displayName}」(${descriptor.wordCount} 词，大词库首次编译约需 20–40 秒)…"
+        runCatching { syncV2DeltaShardForDescriptor(descriptor) }
+        if (skipRimeRebuildWhenV2Active()) {
+            _metadataVersion.value++
         } else {
-            "正在编译挂载「${preset.displayName}」(${descriptor.wordCount} 词)…"
+            val compileHint = if (preset.isLargeWarning) {
+                "正在编译「${preset.displayName}」(${descriptor.wordCount} 词，大词库首次编译约需 20–40 秒)…"
+            } else {
+                "正在编译挂载「${preset.displayName}」(${descriptor.wordCount} 词)…"
+            }
+            redeployRimeIceAfterUserLexiconChangeSync(compileHint)
         }
-        redeployRimeIceAfterUserLexiconChangeSync(compileHint)
         return descriptor
     }
 
@@ -2327,7 +2821,8 @@ class RimeDataManager(
      */
     suspend fun downloadRemoteOpenLexicon(
         presetId: String,
-        httpClient: OkHttpClient? = null
+        httpClient: OkHttpClient? = null,
+        silentBackgroundCheck: Boolean = false
     ): UserLexiconDescriptor = withContext(Dispatchers.IO + NonCancellable) {
         val preset = RemoteLexiconCatalog.findPreset(presetId)
             ?: throw IllegalArgumentException("未知开源词库: $presetId")
@@ -2336,11 +2831,15 @@ class RimeDataManager(
         val typedFiles = ArrayList<Pair<File, RemoteLexiconFormat>>(parts.size)
         val tempFiles = ArrayList<File>(parts.size)
         val newFingerprints = MutableList(parts.size) { "" }
+        val preserveReadyDuringNetworkPhase = silentBackgroundCheck && _deploymentState.value is RimeDeploymentState.Ready
+        var enteredInstallPhase = false
         try {
-            _deploymentState.value = RimeDeploymentState.Deploying(
-                progress = 0.04f,
-                message = "正在连接下载「${preset.displayName}」(${preset.sizeLabel})…"
-            )
+            if (!preserveReadyDuringNetworkPhase) {
+                _deploymentState.value = RimeDeploymentState.Deploying(
+                    progress = 0.04f,
+                    message = "正在连接下载「${preset.displayName}」(${preset.sizeLabel})…"
+                )
+            }
             val client = httpClient ?: OkHttpClient.Builder()
                 .connectTimeout(25, TimeUnit.SECONDS)
                 .readTimeout(180, TimeUnit.SECONDS)
@@ -2380,7 +2879,7 @@ class RimeDataManager(
                                     partBytes += n
                                     cumulativeBytes += n
                                     val now = System.currentTimeMillis()
-                                    if (now - lastReportMs >= 200L) {
+                                    if (!preserveReadyDuringNetworkPhase && now - lastReportMs >= 200L) {
                                         lastReportMs = now
                                         val frac = if (expectedLen > 0L) {
                                             (cumulativeBytes.toFloat() / expectedLen.toFloat()).coerceIn(0f, 1f)
@@ -2421,6 +2920,7 @@ class RimeDataManager(
                 throw firstError ?: IllegalStateException("所有热词源均不可用")
             }
 
+            enteredInstallPhase = true
             val descriptor = installRemoteOpenLexiconFromTypedFilesSync(preset, typedFiles)
             if (preset.isLiveRolling) {
                 writeRemoteLexiconEtags(preset.id, newFingerprints)
@@ -2428,9 +2928,11 @@ class RimeDataManager(
             }
             descriptor
         } catch (e: Exception) {
-            _deploymentState.value = RimeDeploymentState.Error(
-                "开源词库下载失败: ${e.message ?: "请检查网络"}"
-            )
+            if (!preserveReadyDuringNetworkPhase || enteredInstallPhase) {
+                _deploymentState.value = RimeDeploymentState.Error(
+                    "开源词库下载失败: ${e.message ?: "请检查网络"}"
+                )
+            }
             throw e
         } finally {
             tempFiles.forEach { f -> runCatching { f.delete() } }
@@ -2445,11 +2947,13 @@ class RimeDataManager(
      */
     suspend fun refreshLiveHotwordsLexicon(
         force: Boolean = false,
-        httpClient: OkHttpClient? = null
+        httpClient: OkHttpClient? = null,
+        silentBackgroundCheck: Boolean = false
     ): LiveLexiconSyncResult = refreshLiveRemoteLexicon(
         presetId = RemoteLexiconCatalog.ID_LIVE_DAILY_HOTWORDS,
         force = force,
-        httpClient = httpClient
+        httpClient = httpClient,
+        silentBackgroundCheck = silentBackgroundCheck
     )
 
     /**
@@ -2471,13 +2975,18 @@ class RimeDataManager(
         if (!needsParserMigration && lastCheck > 0L && (nowMillis - lastCheck) < maxAgeMillis) {
             return null
         }
-        return refreshLiveHotwordsLexicon(force = false, httpClient = httpClient)
+        return refreshLiveHotwordsLexicon(
+            force = false,
+            httpClient = httpClient,
+            silentBackgroundCheck = true
+        )
     }
 
     suspend fun refreshLiveRemoteLexicon(
         presetId: String,
         force: Boolean = false,
-        httpClient: OkHttpClient? = null
+        httpClient: OkHttpClient? = null,
+        silentBackgroundCheck: Boolean = false
     ): LiveLexiconSyncResult = withContext(Dispatchers.IO + NonCancellable) {
         val preset = RemoteLexiconCatalog.findPreset(presetId)
             ?: throw IllegalArgumentException("未知开源词库: $presetId")
@@ -2486,7 +2995,11 @@ class RimeDataManager(
         val parts = preset.allTypedSourceParts()
 
         if (force || existing == null || savedFingerprints.size != parts.size || savedFingerprints.all { it.isBlank() }) {
-            val desc = downloadRemoteOpenLexicon(preset.id, httpClient = httpClient)
+            val desc = downloadRemoteOpenLexicon(
+                preset.id,
+                httpClient = httpClient,
+                silentBackgroundCheck = silentBackgroundCheck
+            )
             return@withContext LiveLexiconSyncResult.Updated(desc)
         }
 
@@ -2502,12 +3015,16 @@ class RimeDataManager(
         var anyModified = false
         var reachableParts = 0
         var firstError: Exception? = null
+        val preserveReadyDuringNetworkPhase = silentBackgroundCheck && _deploymentState.value is RimeDeploymentState.Ready
+        var enteredInstallPhase = false
 
         try {
-            _deploymentState.value = RimeDeploymentState.Deploying(
-                progress = 0.12f,
-                message = "正在检查「${preset.displayName}」上游更新…"
-            )
+            if (!preserveReadyDuringNetworkPhase) {
+                _deploymentState.value = RimeDeploymentState.Deploying(
+                    progress = 0.12f,
+                    message = "正在检查「${preset.displayName}」上游更新…"
+                )
+            }
             parts.forEachIndexed { idx, part ->
                 val savedFp = savedFingerprints[idx]
                 val isLegacyScelFp = part.format == RemoteLexiconFormat.SOGOU_SCEL &&
@@ -2591,8 +3108,10 @@ class RimeDataManager(
 
             if (!anyModified) {
                 writeLiveLexiconLastCheckMs(preset.id, System.currentTimeMillis())
-                val ready = buildReadyState(wordCount = rimeBridge.wordCount, deployDurationMs = 1L)
-                _deploymentState.value = ready
+                if (!preserveReadyDuringNetworkPhase) {
+                    val ready = buildReadyState(wordCount = rimeBridge.wordCount, deployDurationMs = 1L)
+                    _deploymentState.value = ready
+                }
                 return@withContext LiveLexiconSyncResult.AlreadyUpToDate(existing)
             }
 
@@ -2654,14 +3173,17 @@ class RimeDataManager(
                 throw firstError ?: IllegalStateException("热词合并内容为空")
             }
 
+            enteredInstallPhase = true
             val descriptor = installRemoteOpenLexiconFromTypedFilesSync(preset, typedFiles)
             writeRemoteLexiconEtags(preset.id, latestFingerprints)
             writeLiveLexiconLastCheckMs(preset.id, System.currentTimeMillis())
             LiveLexiconSyncResult.Updated(descriptor)
         } catch (e: Exception) {
-            _deploymentState.value = RimeDeploymentState.Error(
-                "热词更新失败: ${e.message ?: "请检查网络"}"
-            )
+            if (!preserveReadyDuringNetworkPhase || enteredInstallPhase) {
+                _deploymentState.value = RimeDeploymentState.Error(
+                    "热词更新失败: ${e.message ?: "请检查网络"}"
+                )
+            }
             throw e
         } finally {
             downloadedPartFiles.forEach { f -> if (f != null) runCatching { f.delete() } }
@@ -2727,6 +3249,7 @@ class RimeDataManager(
             sharedDir.mkdirs()
             userDir.mkdirs()
             syncRimeIceDictYaml()
+            runCatching { refreshGraphIndexAsync() }
             syncGrammarPatches(installedGrammarModelId())
             val targetSchemaId = rimeBridge.activeSchemaId.ifBlank { "rime_ice" }
             if (!rimeBridge.isDeployed) {
@@ -3149,8 +3672,9 @@ class RimeDataManager(
         const val FULL_DICT_MARKER_FILENAME = ".full_rime_ice_sha256"
         const val CUSTOM_SCHEMA_META_FILENAME = ".custom_schema_name"
         const val CUSTOM_SCHEMA_ID_FILENAME = ".custom_schema_id"
+        const val FLYPY14_GRAMMAR_MODE_FILENAME = ".flypy14_grammar_mode"
         const val BUILTIN_ASSETS_VERSION_FILENAME = ".builtin_assets_version"
-        const val BUILTIN_ASSETS_VERSION = "3.9.5-low-latency-14key"
+        const val BUILTIN_ASSETS_VERSION = "3.9.7-candidate-retrieval"
         const val LIVE_HOTWORDS_AUTO_REFRESH_INTERVAL_MS = 24L * 60L * 60L * 1000L
         private const val REMOTE_LEXICON_USER_AGENT = "Mozilla/5.0 (Linux; Android 14) TypeNeo/3.9"
         private const val SCEL_FINGERPRINT_PREFIX = "scel-v2:"
