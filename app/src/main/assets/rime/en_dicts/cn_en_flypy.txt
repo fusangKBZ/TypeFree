@@ -616,8 +616,8 @@ TG群	TGqy
 TG群	tgqy
 Telegram群	Telegramqy
 Telegram群	telegramqy
-Wi-Fi密码	WiFimima
-Wi-Fi密码	wifimima
+WiFi密码	WiFimima
+WiFi密码	wifimima
 pH值	pHvi
 pH值	phvi
 PN结	PNjp
@@ -1009,3 +1009,5 @@ VIP中P	vipvsp
 city不city	citybucity
 打call	dacall
 hold住	holdvu
+华为Mate	hxwwMate
+华为Mate	hxwwmate

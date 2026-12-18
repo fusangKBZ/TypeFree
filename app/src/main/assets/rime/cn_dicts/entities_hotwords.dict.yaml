@@ -1,0 +1,371 @@
+# Rime dictionary — TypeNeo Contemporary Mainstream Entities, Landmarks, Brands & Hotwords
+# Loaded into Layer-0 base_v2.tdat with ENTRY_IS_HOTWORD (0x10) so modern POIs, brands,
+# cultural IPs, and internet vocabulary recall reliably on 14-key & 26-key Flypy.
+---
+name: entities_hotwords
+version: "2026.12"
+sort: by_weight
+...
+# === 1. 地标商圈 / 景点 / 本地特色 POI ===
+护国寺小吃	hu guo si xiao chi	18000
+三里屯太古里	san li tun tai gu li	22000
+太古里	tai gu li	20000
+三里屯	san li tun	22000
+成都宽窄巷子	cheng du kuan zhai xiang zi	20000
+宽窄巷子	kuan zhai xiang zi	22000
+重庆洪崖洞	chong qing hong ya dong	22000
+洪崖洞	hong ya dong	24000
+解放碑	jie fang bei	20000
+李子坝	li zi ba	16000
+磁器口	ci qi kou	16000
+春熙路	chun xi lu	20000
+锦里	jin li	16000
+大唐不夜城	da tang bu ye cheng	22000
+回民街	hui min jie	18000
+兵马俑	bing ma yong	20000
+南锣鼓巷	nan luo gu xiang	20000
+王府井	wang fu jing	20000
+什刹海	shi cha hai	18000
+前门大街	qian men da jie	18000
+国贸	guo mao	18000
+望京	wang jing	18000
+中关村	zhong guan cun	20000
+西单大悦城	xi dan da yue cheng	16000
+朝阳大悦城	chao yang da yue cheng	16000
+环球影城	huan qiu ying cheng	22000
+北京环球影城	bei jing huan qiu ying cheng	18000
+上海迪士尼	shang hai di shi ni	22000
+陆家嘴	lu jia zui	20000
+静安寺	jing an si	18000
+新天地	xin tian di	18000
+武康路	wu kang lu	18000
+武康大楼	wu kang da lou	16000
+田子坊	tian zi fang	16000
+南京东路	nan jing dong lu	18000
+东方明珠	dong fang ming zhu	20000
+夫子庙	fu zi miao	18000
+新街口	xin jie kou	18000
+西湖断桥	xi hu duan qiao	16000
+灵隐寺	ling yin si	18000
+河坊街	he fang jie	16000
+千岛湖	qian dao hu	16000
+鼓浪屿	gu lang yu	20000
+曾厝垵	zeng cuo an	14000
+沙坡尾	sha po wei	14000
+广州塔	guang zhou ta	20000
+小蛮腰	xiao man yao	16000
+珠江新城	zhu jiang xin cheng	18000
+天河城	tian he cheng	16000
+永庆坊	yong qing fang	16000
+华强北	hua qiang bei	20000
+世界之窗	shi jie zhi chuang	18000
+深圳湾公园	shen zhen wan gong yuan	16000
+南头古城	nan tou gu cheng	14000
+橘子洲头	ju zi zhou tou	18000
+五一广场	wu yi guang chang	18000
+岳麓山	yue lu shan	18000
+太平老街	tai ping lao jie	16000
+黄鹤楼	huang he lou	20000
+户部巷	hu bu xiang	16000
+光谷广场	guang gu guang chang	16000
+东湖绿道	dong hu lv dao	16000
+大明湖	da ming hu	18000
+趵突泉	bao tu quan	18000
+栈桥	zhan qiao	16000
+五四广场	wu si guang chang	16000
+大理古城	da li gu cheng	20000
+丽江古城	li jiang gu cheng	20000
+洱海	er hai	20000
+玉龙雪山	yu long xue shan	18000
+西双版纳	xi shuang ban na	20000
+香格里拉	xiang ge li la	20000
+九寨沟	jiu zhai gou	20000
+稻城亚丁	dao cheng ya ding	18000
+张家界	zhang jia jie	20000
+凤凰古城	feng huang gu cheng	18000
+黄山风景区	huang shan feng jing qu	16000
+长白山	chang bai shan	20000
+冰雪大世界	bing xue da shi jie	22000
+中央大街	zhong yang da jie	18000
+阿勒泰	a le tai	20000
+喀纳斯	ka na si	18000
+赛里木湖	sai li mu hu	18000
+独库公路	du ku gong lu	18000
+茶卡盐湖	cha ka yan hu	18000
+青海湖	qing hai hu	20000
+莫高窟	mo gao ku	18000
+鸣沙山月牙泉	ming sha shan yue ya quan	16000
+布达拉宫	bu da la gong	20000
+纳木错	na mu cuo	16000
+亚龙湾	ya long wan	18000
+蜈支洲岛	wu zhi zhou dao	16000
+维多利亚港	wei duo li ya gang	18000
+尖沙咀	jian sha zui	18000
+铜锣湾	tong luo wan	18000
+旺角	wang jiao	16000
+大三巴	da san ba	16000
+
+# === 2. 汽车与新能源品牌 / 车型 ===
+比亚迪	bi ya di	24000
+比亚迪汉	bi ya di han	22000
+比亚迪唐	bi ya di tang	18000
+比亚迪宋	bi ya di song	18000
+比亚迪秦	bi ya di qin	18000
+比亚迪海鸥	bi ya di hai ou	16000
+比亚迪海豚	bi ya di hai tun	16000
+比亚迪海豹	bi ya di hai bao	16000
+仰望汽车	yang wang qi che	16000
+腾势汽车	teng shi qi che	16000
+方程豹	fang cheng bao	16000
+小米汽车	xiao mi qi che	22000
+理想汽车	li xiang qi che	20000
+蔚来汽车	wei lai qi che	20000
+小鹏汽车	xiao peng qi che	20000
+问界	wen jie	20000
+智界	zhi jie	16000
+享界	xiang jie	16000
+尊界	zun jie	16000
+鸿蒙智行	hong meng zhi xing	18000
+极氪	ji ke	20000
+阿维塔	a wei ta	18000
+岚图	lan tu	16000
+零跑	ling pao	16000
+哪吒汽车	ne zha qi che	16000
+特斯拉	te si la	24000
+宁德时代	ning de shi dai	20000
+吉利银河	ji li yin he	16000
+领克	ling ke	18000
+深蓝汽车	shen lan qi che	16000
+智己汽车	zhi ji qi che	16000
+
+# === 3. 餐饮 / 茶饮 / 零售 / 消费品牌 ===
+霸王茶姬	ba wang cha ji	24000
+茶颜悦色	cha yan yue se	22000
+喜茶	xi cha	22000
+奈雪的茶	nai xue de cha	20000
+蜜雪冰城	mi xue bing cheng	24000
+瑞幸咖啡	rui xing ka fei	24000
+库迪咖啡	ku di ka fei	18000
+星巴克	xing ba ke	22000
+古茗	gu ming	18000
+茶百道	cha bai dao	20000
+沪上阿姨	hu shang a yi	18000
+一点点	yi dian dian	18000
+爷爷不泡茶	ye ye bu pao cha	16000
+茉莉奶白	mo li nai bai	18000
+伯牙绝弦	bo ya jue xian	18000
+生椰拿铁	sheng ye na tie	20000
+酱香拿铁	jiang xiang na tie	18000
+盒马鲜生	he ma xian sheng	24000
+盒马	he ma	22000
+胖东来	pang dong lai	24000
+山姆会员店	shan mu hui yuan dian	22000
+开市客	kai shi ke	18000
+奥乐齐	ao le qi	16000
+名创优品	ming chuang you pin	20000
+泡泡玛特	pao pao ma te	24000
+海底捞	hai di lao	24000
+巴奴毛肚火锅	ba nu mao du huo guo	16000
+太二酸菜鱼	tai er suan cai yu	18000
+费大厨	fei da chu	18000
+西贝莜面村	xi bei you mian cun	18000
+萨莉亚	sa li ya	20000
+塔斯汀	ta si ting	18000
+肯德基	ken de ji	22000
+麦当劳	mai dang lao	22000
+必胜客	bi sheng ke	20000
+汉堡王	han bao wang	18000
+达美乐	da mei le	18000
+老乡鸡	lao xiang ji	18000
+米村拌饭	mi cun ban fan	18000
+绝味鸭脖	jue wei ya bo	16000
+周黑鸭	zhou hei ya	18000
+三只松鼠	san zhi song shu	18000
+良品铺子	liang pin pu zi	18000
+好想来	hao xiang lai	16000
+鸣鸣很忙	ming ming hen mang	16000
+
+# === 4. 科技 / 互联网 / 平台 / 硬件 ===
+小红书	xiao hong shu	24000
+小红书笔记	xiao hong shu bi ji	20000
+哔哩哔哩	bi li bi li	24000
+抖音	dou yin	24000
+快手	kuai shou	22000
+拼多多	pin duo duo	24000
+闲鱼	xian yu	22000
+得物	de wu	20000
+美团外卖	mei tuan wai mai	22000
+饿了么	e le me	22000
+高德地图	gao de di tu	22000
+百度地图	bai du di tu	20000
+携程旅行	xie cheng lv xing	20000
+飞猪旅行	fei zhu lv xing	18000
+去哪儿网	qu na er wang	18000
+大众点评	da zhong dian ping	22000
+豆瓣评分	dou ban ping fen	18000
+知乎盐选	zhi hu yan xuan	16000
+网易云音乐	wang yi yun yin yue	22000
+腾讯视频	teng xun shi pin	22000
+爱奇艺	ai qi yi	22000
+优酷视频	you ku shi pin	18000
+芒果台	mang guo tai	18000
+飞书文档	fei shu wen dang	20000
+钉钉打卡	ding ding da ka	18000
+企业微信	qi ye wei xin	22000
+腾讯会议	teng xun hui yi	22000
+字节跳动	zi jie tiao dong	22000
+深度求索	shen du qiu suo	20000
+通义千问	tong yi qian wen	20000
+豆包大模型	dou bao da mo xing	18000
+文心一言	wen xin yi yan	18000
+智谱清言	zhi pu qing yan	18000
+月之暗面	yue zhi an mian	18000
+宇树科技	yu shu ke ji	20000
+大疆无人机	da jiang wu ren ji	20000
+华为鸿蒙	hua wei hong meng	20000
+小米澎湃	xiao mi peng pai	18000
+英伟达	ying wei da	24000
+台积电	tai ji dian	22000
+中芯国际	zhong xin guo ji	20000
+星链	xing lian	18000
+具身智能	ju shen zhi neng	18000
+低空经济	di kong jing ji	18000
+算力集群	suan li ji qun	16000
+端侧大模型	duan ce da mo xing	18000
+
+# === 5. 文娱 / 游戏 / 影视 / 体育 IP ===
+黑神话悟空	hei shen hua wu kong	26000
+黑神话	hei shen hua	22000
+哪吒之魔童闹海	ne zha zhi mo tong nao hai	26000
+魔童闹海	mo tong nao hai	22000
+哪吒之魔童降世	ne zha zhi mo tong jiang shi	20000
+流浪地球	liu lang di qiu	22000
+封神演义	feng shen yan yi	18000
+长安三万里	chang an san wan li	20000
+繁花	fan hua	18000
+庆余年	qing yu nian	20000
+漫长的季节	man chang de ji jie	18000
+狂飙	kuang biao	20000
+王者荣耀	wang zhe rong yao	24000
+和平精英	he ping jing ying	22000
+原神	yuan shen	24000
+崩坏星穹铁道	beng huai xing qiong tie dao	20000
+绝区零	jue qu ling	20000
+鸣潮	ming chao	18000
+三角洲行动	san jiao zhou xing dong	18000
+金铲铲之战	jin chan chan zhi zhan	20000
+英雄联盟	ying xiong lian meng	24000
+无畏契约	wu wei qi yue	20000
+蛋仔派对	dan zai pai dui	20000
+恋与深空	lian yu shen kong	18000
+艾尔登法环	ai er deng fa huan	20000
+博德之门	bo de zhi men	18000
+塞尔达传说	sai er da chuan shuo	20000
+任天堂	ren tian tang	22000
+周杰伦演唱会	zhou jie lun yan chang hui	20000
+五月天演唱会	wu yue tian yan chang hui	18000
+凤凰传奇	feng huang chuan qi	20000
+苏超联赛	su chao lian sai	16000
+村超	cun chao	16000
+
+# === 6. 当代热词 / 生活方式 / 社交高频表达 ===
+特种兵旅游	te zhong bing lv you	24000
+特种兵式旅游	te zhong bing shi lv you	20000
+城市漫步	cheng shi man bu	18000
+松弛感	song chi gan	22000
+情绪价值	qing xu jia zhi	22000
+性价比	xing jia bi	22000
+质价比	zhi jia bi	18000
+显眼包	xian yan bao	20000
+多巴胺穿搭	duo ba an chuan da	18000
+美拉德穿搭	mei la de chuan da	16000
+早八人	zao ba ren	18000
+打工人	da gong ren	22000
+班味	ban wei	18000
+去班味	qu ban wei	18000
+精神内耗	jing shen nei hao	22000
+反向旅游	fan xiang lv you	18000
+饭搭子	fan da zi	20000
+旅游搭子	lv you da zi	18000
+健身搭子	jian shen da zi	18000
+硬控	ying kong	18000
+水灵灵	shui ling ling	18000
+偷感	tou gan	16000
+活人感	huo ren gan	18000
+草台班子	cao tai ban zi	20000
+祛魅	qu mei	18000
+断舍离	duan she li	20000
+报复性熬夜	bao fu xing ao ye	18000
+脆皮大学生	cui pi da xue sheng	18000
+电子榨菜	dian zi zha cai	20000
+电子木鱼	dian zi mu yu	18000
+赛博朋克	sai bo peng ke	20000
+信息茧房	xin xi jian fang	20000
+平替	ping ti	20000
+种草	zhong cao	22000
+拔草	ba cao	20000
+避雷指南	bi lei zhi nan	18000
+打卡攻略	da ka gong lve	18000
+宝藏店铺	bao zang dian pu	18000
+沉浸式体验	chen jin shi ti yan	20000
+一站式服务	yi zhan shi fu wu	18000
+双向奔赴	shuang xiang ben fu	20000
+遥遥领先	yao yao ling xian	20000
+含金量	han jin liang	20000
+护城河	hu cheng he	18000
+颗粒度	ke li du	18000
+底层逻辑	di ceng luo ji	20000
+闭环管理	bi huan guan li	18000
+降本增效	jiang ben zeng xiao	20000
+破圈	po quan	18000
+出圈	chu quan	20000
+内卷	nei juan	22000
+躺平	tang ping	22000
+摆烂	bai lan	20000
+摸鱼	mo yu	22000
+破防	po fang	22000
+上头	shang tou	22000
+下头	xia tou	20000
+真香定律	zhen xiang ding lv	18000
+绝绝子	jue jue zi	18000
+社恐	she kong	22000
+社牛	she niu	20000
+高能量	gao neng liang	18000
+低能量	di neng liang	18000
+长期主义	chang qi zhu yi	20000
+复盘总结	fu pan zong jie	18000
+天花板	tian hua ban	22000
+白月光	bai yue guang	20000
+显化	xian hua	16000
+拿捏	na nie	20000
+丝滑	si hua	20000
+拉满	la man	20000
+爆单	bao dan	18000
+爆火	bao huo	18000
+顶流	ding liu	20000
+塌房	ta fang	18000
+吃瓜群众	chi gua qun zhong	20000
+冰美式	bing mei shi	22000
+热美式	re mei shi	18000
+澳白	ao bai	16000
+Dirty咖啡	dirty ka fei	12000
+轻食沙拉	qing shi sha la	18000
+螺蛳粉	luo si fen	22000
+钵钵鸡	bo bo ji	20000
+铁锅炖	tie guo dun	20000
+锅包肉	guo bao rou	20000
+淄博烧烤	zi bo shao kao	20000
+天水麻辣烫	tian shui ma la tang	20000
+潮汕牛肉火锅	chao shan niu rou huo guo	20000
+顺德鱼生	shun de yu sheng	18000
+北京烤鸭	bei jing kao ya	22000
+老北京铜锅涮肉	lao bei jing tong guo shuan rou	16000
+广式早茶	guang shi zao cha	20000
+重庆小面	chong qing xiao mian	20000
+兰州拉面	lan zhou la mian	20000
+沙县小吃	sha xian xiao chi	20000
+柳州螺蛳粉	liu zhou luo si fen	18000
+武汉热干面	wu han re gan mian	20000
+西安肉夹馍	xi an rou jia mo	20000
+长沙臭豆腐	chang sha chou dou fu	20000
+哈尔滨红肠	ha er bin hong chang	18000

@@ -18013,3 +18013,8587 @@ sort: by_weight
 全拼	quan pin	5275
 它们	ta men	5006
 语音输入	yu yin shu ru	2345
+
+# TypeNeo compact supplement. Source: https://github.com/iDvel/rime-ice
+# 88bf44d41b4f33ed2578b896e9d9606b572f7592, cn_dicts/{base,ext}.dict.yaml
+# Match local bigram tokens and frequent joined phrases, with a small daily/tech vocabulary floor.
+互利	hu li	59960
+刻苦	ke ku	59880
+高强	gao qiang	59865
+夜色	ye se	59860
+时效	shi xiao	59805
+有色	you se	59800
+兴旺	xing wang	59795
+沸腾	fei teng	59795
+邮电	you dian	59780
+签收	qian shou	59760
+雅典	ya dian	59755
+分摊	fen tan	59710
+人道	ren dao	59670
+间谍	jian die	59665
+咸阳	xian yang	59660
+不和	bu he	59625
+谴责	qian ze	59615
+无言	wu yan	59565
+大明	da ming	59535
+因果	yin guo	59500
+上百	shang bai	59475
+哮喘	xiao chuan	59405
+未有	wei you	59400
+到家	dao jia	59360
+盘点	pan dian	59355
+承租	cheng zu	59290
+装了	zhuang le	59290
+奢侈	she chi	59285
+法令	fa ling	59265
+福克斯	fu ke si	59255
+预告	yu gao	59240
+矩形	ju xing	59185
+勘探	kan tan	59180
+交办	jiao ban	59140
+大头	da tou	59135
+好笑	hao xiao	59110
+我打	wo da	59080
+地貌	di mao	59010
+有异议	you yi yi	59010
+海绵	hai mian	58975
+诸葛	zhu ge	58970
+外接	wai jie	58965
+百花	bai hua	58955
+推断	tui duan	58945
+一贯的	yi guan de	58935
+方程	fang cheng	58850
+合唱	he chang	58840
+优异	you yi	58810
+低音	di yin	58810
+切入点	qie ru dian	58740
+近视	jin shi	58730
+经办	jing ban	58710
+不至于	bu zhi yu	58705
+慈悲	ci bei	58705
+有需要	you xu yao	58700
+盛开	sheng kai	58665
+月球	yue qiu	58610
+大雨	da yu	58585
+罗伯特	luo bo te	58575
+全系列	quan xi lie	58555
+罐头	guan tou	58550
+已发	yi fa	58545
+不买	bu mai	58505
+撤回	che hui	58505
+亚运会	ya yun hui	58465
+考上	kao shang	58420
+衡阳	heng yang	58395
+换个	huan ge	58360
+大屏幕	da ping mu	58340
+葡萄糖	pu tao tang	58330
+学堂	xue tang	58265
+订票	ding piao	58255
+一闪	yi shan	58235
+在电脑	zai dian nao	58215
+透彻	tou che	58205
+海事	hai shi	58185
+芝加哥	zhi jia ge	58180
+与国内	yu guo nei	58165
+适配器	shi pei qi	58155
+光环	guang huan	58135
+流露出	liu lu chu	58135
+两面	liang mian	58130
+每小题	mei xiao ti	58130
+如水	ru shui	58125
+九十	jiu shi	58075
+青青	qing qing	58055
+前几年	qian ji nian	58030
+矢量	shi liang	57960
+没说	mei shuo	57950
+在合同	zai he tong	57940
+同于	tong yu	57930
+又没	you mei	57910
+兴业	xing ye	57905
+一连串	yi lian chuan	57895
+深造	shen zao	57855
+下垂	xia chui	57835
+届满	jie man	57830
+出动	chu dong	57825
+缤纷	bin fen	57790
+精神病	jing shen bing	57770
+互换	hu huan	57745
+鲤鱼	li yu	57705
+宅基地	zhai ji di	57691
+后进行	hou jin xing	57685
+采购信息	cai gou xin xi	57680
+这小子	zhe xiao zi	57660
+索道	suo dao	57640
+装甲	zhuang jia	57635
+尿道	niao dao	57620
+治国	zhi guo	57615
+为人民	wei ren min	57610
+纪检监察	ji jian jian cha	57610
+双子座	shuang zi zuo	57595
+无常	wu chang	57595
+这都	zhe dou	57565
+闭上眼睛	bi shang yan jing	57565
+崇高的	chong gao de	57540
+客运站	ke yun zhan	57530
+青霉素	qing mei su	57524
+获得更多	huo de geng duo	57510
+威尼斯	wei ni si	57505
+微波炉	wei bo lu	57480
+个头	ge tou	57450
+该怎么	gai zen me	57430
+本地化	ben di hua	57425
+人际	ren ji	57395
+有这种	you zhe zhong	57390
+通的	tong de	57370
+介质	jie zhi	57365
+督办	du ban	57345
+情调	qing diao	57265
+由上	you shang	57260
+征婚	zheng hun	57240
+退换	tui huan	57235
+代言人	dai yan ren	57205
+在天	zai tian	57205
+源文件	yuan wen jian	57200
+有重要	you zhong yao	57185
+珊瑚	shan hu	57180
+巡回	xun hui	57155
+致力	zhi li	57140
+上千	shang qian	57125
+出了问题	chu le wen ti	57120
+婚前	hun qian	57095
+抽奖	chou jiang	57065
+大吃一惊	da chi yi jing	57030
+小产权	xiao chan quan	57007
+记事本	ji shi ben	56980
+就等于	jiu deng yu	56975
+麻痹	ma bi	56970
+硫酸	liu suan	56945
+洗手间	xi shou jian	56940
+之举	zhi ju	56900
+可笑	ke xiao	56890
+迅猛	xun meng	56870
+在文字	zai wen zi	56845
+选修	xuan xiu	56845
+有经验的	you jing yan de	56835
+各不相同	ge bu xiang tong	56805
+实用技术	shi yong ji shu	56800
+保税区	bao shui qu	56790
+鲜艳	xian yan	56785
+一滴	yi di	56780
+以实现	yi shi xian	56765
+第七届	di qi jie	56765
+二路	er lu	56760
+罪行	zui xing	56745
+西洋	xi yang	56730
+转折	zhuan zhe	56725
+不懈的	bu xie de	56715
+基督	ji du	56715
+区号	qu hao	56710
+像一个	xiang yi ge	56705
+检察官	jian cha guan	56670
+祥和	xiang he	56655
+真假	zhen jia	56650
+被逼上了	bei bi shang le	56640
+想得	xiang de	56630
+合格率	he ge lv	56585
+一如	yi ru	56570
+中转	zhong zhuan	56565
+罗湖	luo hu	56560
+最合适	zui he shi	56550
+团员青年	tuan yuan qing nian	56530
+易学	yi xue	56510
+信中	xin zhong	56505
+第二十	di er shi	56495
+客家	ke jia	56485
+奥斯卡	ao si ka	56460
+旗舰	qi jian	56460
+蓝图	lan tu	56460
+林立	lin li	56440
+有重大	you zhong da	56430
+互通	hu tong	56405
+两头	liang tou	56355
+化验	hua yan	56355
+你跟我	ni gen wo	56350
+独生子女	du sheng zi nv	56335
+与法律	yu fa lv	56330
+史诗	shi shi	56330
+离退休	li tui xiu	56325
+你跟	ni gen	56320
+形势下	xing shi xia	56315
+总成	zong cheng	56300
+有理	you li	56295
+无色	wu se	56290
+玩得	wan de	56270
+三角形	san jiao xing	56250
+警报	jing bao	56245
+有特色	you te se	56225
+私有	si you	56220
+分隔	fen ge	56210
+不经	bu jing	56205
+总承包	zong cheng bao	56180
+未遂	wei sui	56179
+三轮	san lun	56160
+嗓子	sang zi	56150
+与国外	yu guo wai	56110
+爆破	bao po	56110
+事事	shi shi	56099
+征途	zheng tu	56090
+农用	nong yong	56065
+太长	tai chang	56065
+雄伟	xiong wei	56055
+在西方	zai xi fang	56035
+风度	feng du	55995
+绝不是	jue bu shi	55990
+挑剔	tiao ti	55985
+挂靠	gua kao	55973
+以南	yi nan	55965
+小提琴	xiao ti qin	55965
+我每天	wo mei tian	55955
+宏大	hong da	55920
+性高潮	xing gao chao	55920
+序幕	xu mu	55905
+在南京	zai nan jing	55900
+白发	bai fa	55885
+脑海里	nao hai li	55840
+水土流失	shui tu liu shi	55835
+有很好	you hen hao	55825
+五星级	wu xing ji	55810
+在法国	zai fa guo	55805
+计时	ji shi	55800
+和解	he jie	55780
+冰淇淋	bing qi lin	55760
+外事	wai shi	55755
+有道理	you dao li	55755
+把一个	ba yi ge	55735
+感想	gan xiang	55715
+同安	tong an	55695
+野蛮	ye man	55695
+半球	ban qiu	55685
+在最后	zai zui hou	55665
+时不时	shi bu shi	55650
+在法律	zai fa lv	55640
+小红	xiao hong	55620
+出声	chu sheng	55595
+无处不在	wu chu bu zai	55590
+梦境	meng jing	55570
+请稍候	qing shao hou	55560
+一去	yi qu	55555
+从那儿	cong na er	55555
+采矿	cai kuang	55540
+制剂	zhi ji	55510
+为什么呢	wei shen me ne	55470
+不善	bu shan	55460
+水利部	shui li bu	55460
+防盗	fang dao	55445
+重金属	zhong jin shu	55415
+疑虑	yi lv	55405
+解毒	jie du	55390
+队列	dui lie	55385
+在游戏	zai you xi	55360
+红豆	hong dou	55350
+正气	zheng qi	55330
+弄清	nong qing	55315
+悬赏	xuan shang	55265
+机电产品	ji dian chan pin	55265
+从那	cong na	55225
+在安装	zai an zhuang	55215
+同济大学	tong ji da xue	55210
+覆盖率	fu gai lv	55210
+两份	liang fen	55200
+寻常	xun chang	55190
+一端	yi duan	55185
+渐变	jian bian	55185
+报国务院	bao guo wu yuan	55180
+无证	wu zheng	55170
+才不	cai bu	55150
+更可	geng ke	55095
+宏伟	hong wei	55090
+画画	hua hua	55085
+新天地	xin tian di	55055
+信徒	xin tu	55050
+不确定	bu que ding	55045
+西安	xi an	55003
+自立	zi li	54995
+恒温	heng wen	54980
+天蝎座	tian xie zuo	54975
+静止	jing zhi	54925
+在一家	zai yi jia	54915
+日光	ri guang	54905
+无处	wu chu	54890
+不正	bu zheng	54830
+生殖器	sheng zhi qi	54810
+东山	dong shan	54785
+妖怪	yao guai	54775
+干警	gan jing	54775
+住地	zhu di	54760
+手写	shou xie	54755
+看吧	kan ba	54755
+在两个	zai liang ge	54750
+师资队伍	shi zi dui wu	54740
+站起身	zhan qi shen	54735
+新台阶	xin tai jie	54710
+学识	xue shi	54695
+口译	kou yi	54670
+那几个	na ji ge	54650
+睡着	shui zhao	54610
+在最近	zai zui jin	54600
+非金属	fei jin shu	54550
+招待所	zhao dai suo	54530
+古怪	gu guai	54515
+切片	qie pian	54510
+把握好	ba wo hao	54465
+院子	yuan zi	54460
+之言	zhi yan	54455
+月下	yue xia	54410
+武力	wu li	54360
+水利水电	shui li shui dian	54340
+球星	qiu xing	54340
+以一个	yi yi ge	54335
+无能为力	wu neng wei li	54315
+穆斯林	mu si lin	54275
+复杂度	fu za du	54261
+阿富汗	a fu han	54219
+省略	sheng lve	54215
+大衣	da yi	54205
+迅猛发展	xun meng fa zhan	54185
+不比	bu bi	54170
+之光	zhi guang	54160
+食用菌	shi yong jun	54140
+悬崖	xuan ya	54110
+次序	ci xu	54110
+礼服	li fu	54090
+提纲	ti gang	54070
+出让金	chu rang jin	54065
+敏锐的	min rui de	54045
+海湾	hai wan	54010
+买一	mai yi	54005
+不打	bu da	53995
+你知道吗	ni zhi dao ma	53995
+带头人	dai tou ren	53940
+保质期	bao zhi qi	53920
+学徒	xue tu	53900
+富强	fu qiang	53890
+越来越少	yue lai yue shao	53830
+大巴	da ba	53785
+彼岸	bi an	53775
+问一下	wen yi xia	53760
+纺织服装	fang zhi fu zhuang	53740
+黑衣	hei yi	53720
+双边	shuang bian	53705
+河西	he xi	53705
+在一旁	zai yi pang	53700
+垂询	chui xun	53640
+放纵	fang zong	53640
+可信	ke xin	53610
+垂钓	chui diao	53605
+盲人	mang ren	53595
+在经营	zai jing ying	53585
+少将	shao jiang	53575
+七星	qi xing	53570
+天亮	tian liang	53565
+热衷于	re zhong yu	53565
+不懈努力	bu xie nu li	53530
+岳阳	yue yang	53505
+委托书	wei tuo shu	53500
+方略	fang lve	53500
+独具	du ju	53495
+物力	wu li	53475
+那不	na bu	53465
+饺子	jiao zi	53460
+难看	nan kan	53455
+好书	hao shu	53445
+不怎么	bu zen me	53430
+再也不	zai ye bu	53405
+在床上	zai chuang shang	53370
+中的一些	zhong de yi xie	53350
+二维	er wei	53310
+易用	yi yong	53310
+驳回	bo hui	53270
+在接到	zai jie dao	53165
+一例	yi li	53140
+致命	zhi ming	53125
+大好	da hao	53110
+可比	ke bi	53105
+乳腺	ru xian	53095
+低收入	di shou ru	53095
+硬币	ying bi	53090
+受到影响	shou dao ying xiang	53060
+防雷	fang lei	53050
+大图	da tu	53025
+输卵管	shu luan guan	52995
+铁矿石	tie kuang shi	52990
+与政府	yu zheng fu	52975
+偏见	pian jian	52975
+农林	nong lin	52955
+青藏铁路	qing zang tie lu	52910
+特困	te kun	52905
+好不	hao bu	52865
+平均值	ping jun zhi	52865
+皆是	jie shi	52850
+大半	da ban	52840
+紧跟	jin gen	52835
+马铃薯	ma ling shu	52835
+售楼	shou lou	52780
+淮南	huai nan	52755
+低迷	di mi	52740
+南湖	nan hu	52740
+我当然	wo dang ran	52730
+顽强	wan qiang	52710
+克拉	ke la	52705
+护卫	hu wei	52685
+齐齐哈尔	qi qi ha er	52685
+该怎么办	gai zen me ban	52675
+妄想	wang xiang	52670
+高尔夫球	gao er fu qiu	52585
+你为	ni wei	52575
+胰岛素	yi dao su	52565
+妇产科	fu chan ke	52530
+勤劳	qin lao	52510
+九天	jiu tian	52495
+机车	ji che	52460
+等离子	deng li zi	52455
+补助费	bu zhu fei	52445
+情书	qing shu	52440
+新方法	xin fang fa	52410
+英尺	ying chi	52375
+命名的	ming ming de	52370
+师资力量	shi zi li liang	52370
+一国	yi guo	52350
+加点	jia dian	52300
+打扫	da sao	52295
+法兰克福	fa lan ke fu	52265
+龙王	long wang	52200
+制法	zhi fa	52185
+劳累	lao lei	52185
+不收	bu shou	52155
+国营	guo ying	52120
+螺纹	luo wen	52090
+有太多的	you tai duo de	52080
+亲和力	qin he li	52055
+料理	liao li	52050
+刑罚	xing fa	52015
+两道	liang dao	51995
+时分	shi fen	51970
+药师	yao shi	51955
+核电	he dian	51930
+龙岗	long gang	51925
+主教练	zhu jiao lian	51920
+师大	shi da	51915
+驰名商标	chi ming shang biao	51895
+实录	shi lu	51890
+金牛座	jin niu zuo	51890
+生殖	sheng zhi	51850
+百分之百	bai fen zhi bai	51790
+举手	ju shou	51770
+木制	mu zhi	51760
+南京大学	nan jing da xue	51740
+烧伤	shao shang	51730
+占有率	zhan you lv	51705
+洽谈会	qia tan hui	51695
+一连	yi lian	51690
+合资公司	he zi gong si	51685
+外经贸	wai jing mao	51685
+造假	zao jia	51680
+没看	mei kan	51655
+树下	shu xia	51650
+射手	she shou	51600
+万千	wan qian	51590
+打量	da liang	51560
+挺过了	ting guo le	51550
+出事	chu shi	51535
+不爽	bu shuang	51530
+轻重	qing zhong	51505
+特此	te ci	51470
+战线	zhan xian	51465
+朴实	pu shi	51425
+说不出	shuo bu chu	51390
+有这个	you zhe ge	51325
+在电子	zai dian zi	51305
+生产厂	sheng chan chang	51300
+吞吐量	tun tu liang	51270
+崇高	chong gao	51230
+不理解	bu li jie	51225
+被害人	bei hai ren	51225
+娱乐圈	yu le quan	51205
+升学	sheng xue	51200
+得失	de shi	51180
+对性	dui xing	51155
+岂不是	qi bu shi	51145
+斯巴鲁	si ba lu	51137
+特级	te ji	51135
+过人	guo ren	51115
+往常	wang chang	51070
+大增	da zeng	51050
+千金	qian jin	51030
+财产权	cai chan quan	51030
+一元	yi yuan	51025
+青藏高原	qing zang gao yuan	51005
+可说	ke shuo	50980
+二千	er qian	50970
+辛勤	xin qin	50925
+出炉	chu lu	50920
+闭上	bi shang	50900
+女大学生	nv da xue sheng	50895
+鼓楼	gu lou	50875
+新意	xin yi	50845
+统一组织	tong yi zu zhi	50840
+额定	e ding	50825
+业者	ye zhe	50820
+贪婪	tan lan	50820
+浴缸	yu gang	50795
+即时通讯	ji shi tong xun	50730
+复选框	fu xuan kuang	50720
+本来就是	ben lai jiu shi	50710
+不干	bu gan	50685
+以一种	yi yi zhong	50675
+二氧化硫	er yang hua liu	50665
+吃苦耐劳	chi ku nai lao	50610
+敏锐	min rui	50610
+充沛	chong pei	50600
+小家伙	xiao jia huo	50565
+抗原	kang yuan	50550
+五时	wu shi	50505
+当当	dang dang	50505
+像你	xiang ni	50495
+大发展	da fa zhan	50495
+我马上	wo ma shang	50490
+提示	ti shi	50486
+鸡尾酒	ji wei jiu	50476
+日用	ri yong	50465
+一声	yi sheng	50456
+可可	ke ke	50440
+没见过	mei jian guo	50440
+名言	ming yan	50400
+不经意	bu jing yi	50395
+做任何	zuo ren he	50390
+不二	bu er	50375
+九十年代	jiu shi nian dai	50365
+切尔西	qie er xi	50350
+武夷山	wu yi shan	50350
+衷心	zhong xin	50350
+省级	sheng ji	50344
+火烧	huo shao	50330
+若无	ruo wu	50330
+台词	tai ci	50300
+后发现	hou fa xian	50275
+应采取	ying cai qu	50275
+登记证	deng ji zheng	50210
+以下	yi xia	50204
+有爱	you ai	50200
+小花	xiao hua	50160
+已发展	yi fa zhan	50155
+为了	wei le	50150
+明快	ming kuai	50145
+救护	jiu hu	50140
+环氧树脂	huan yang shu zhi	50120
+弄清楚	nong qing chu	50110
+除了	chu le	50106
+来的	lai de	50105
+及其	ji qi	50099
+符合	fu he	50076
+受到	shou dao	50075
+有雨	you yu	50070
+蝙蝠	bian fu	50065
+第二	di er	50057
+绿豆	lv dou	50055
+成了	cheng le	50049
+不理	bu li	50045
+南京	nan jing	50045
+接口	jie kou	50045
+出了	chu le	50039
+履行	lv xing	50038
+把握	ba wo	50038
+真实	zhen shi	50036
+考察	kao cha	50033
+青岛	qing dao	50029
+智能	zhi neng	50027
+汉堡	han bao	49995
+没见	mei jian	49985
+高密度	gao mi du	49975
+大奖赛	da jiang sai	49955
+在保证	zai bao zheng	49925
+在海外	zai hai wai	49920
+清纯	qing chun	49915
+马鞍山	ma an shan	49905
+省人大	sheng ren da	49892
+车牌	che pai	49885
+逆转	ni zhuan	49880
+湘西	xiang xi	49875
+受托	shou tuo	49860
+对讲机	dui jiang ji	49855
+重申	chong shen	49840
+出乎	chu hu	49825
+四条	si tiao	49810
+由中央	you zhong yang	49810
+哺乳	bu ru	49790
+满怀	man huai	49770
+运算符	yun suan fu	49767
+只管	zhi guan	49760
+应纳税	ying na shui	49755
+斑点	ban dian	49755
+斑点儿	ban dian er	49755
+古巴	gu ba	49745
+不稳	bu wen	49725
+普京	pu jing	49718
+射手座	she shou zuo	49715
+在医院	zai yi yuan	49710
+据新华社	ju xin hua she	49705
+流逝	liu shi	49700
+全军	quan jun	49675
+绝不能	jue bu neng	49640
+无事	wu shi	49630
+在广东	zai guang dong	49610
+发展成	fa zhan cheng	49585
+镇压	zhen ya	49580
+夺目	duo mu	49575
+火腿	huo tui	49575
+西餐	xi can	49545
+不健全	bu jian quan	49525
+小强	xiao qiang	49485
+性行为	xing xing wei	49480
+广交会	guang jiao hui	49455
+无能	wu neng	49450
+脚踏实地	jiao ta shi di	49445
+二进制	er jin zhi	49435
+村村	cun cun	49435
+惊醒	jing xing	49430
+车窗	che chuang	49430
+密封	mi feng	49395
+中世纪	zhong shi ji	49380
+结石	jie shi	49375
+催化	cui hua	49355
+大路	da lu	49355
+打电话给	da dian hua gei	49350
+词组	ci zu	49350
+靠的	kao de	49290
+惊天动地	jing tian dong di	49250
+法拉利	fa la li	49245
+一包	yi bao	49240
+太好	tai hao	49230
+高楼	gao lou	49225
+中新网	zhong xin wang	49205
+有去	you qu	49175
+我一眼	wo yi yan	49160
+点歌	dian ge	49160
+四天	si tian	49155
+放大器	fang da qi	49140
+为主线	wei zhu xian	49120
+入场	ru chang	49120
+名著	ming zhu	49120
+与生活	yu sheng huo	49110
+清热	qing re	49105
+统一战线	tong yi zhan xian	49095
+显微镜	xian wei jing	49055
+有助	you zhu	49030
+阅览室	yue lan shi	49010
+向北	xiang bei	49005
+潜意识	qian yi shi	49005
+烟火	yan huo	48990
+河东	he dong	48985
+长篇	chang pian	48975
+也一直	ye yi zhi	48970
+超时	chao shi	48970
+释迦	shi jia	48944
+指教	zhi jiao	48910
+无罪	wu zui	48890
+小城	xiao cheng	48870
+下周	xia zhou	48860
+框中	kuang zhong	48860
+门上	men shang	48850
+仙境	xian jing	48845
+法门	fa men	48835
+指正	zhi zheng	48820
+东城	dong cheng	48805
+农业税	nong ye shui	48801
+要领	yao ling	48795
+议事日程	yi shi ri cheng	48790
+屠杀	tu sha	48785
+鼓掌	gu zhang	48785
+亿万	yi wan	48760
+脑海中	nao hai zhong	48755
+注塑	zhu su	48745
+死死	si si	48730
+匈牙利	xiong ya li	48695
+氨基	an ji	48695
+在先	zai xian	48690
+被拆迁	bei chai qian	48665
+不提醒	bu ti xing	48650
+地中海	di zhong hai	48645
+救护车	jiu hu che	48645
+被国家	bei guo jia	48645
+毛毛虫	mao mao chong	48631
+多公里	duo gong li	48630
+弹药	dan yao	48610
+红颜	hong yan	48600
+大力开展	da li kai zhan	48590
+降落	jiang luo	48575
+更可以	geng ke yi	48565
+遗留	yi liu	48555
+攻坚	gong jian	48550
+体外	ti wai	48540
+沧州	cang zhou	48520
+独具特色	du ju te se	48515
+从严	cong yan	48510
+统一部署	tong yi bu shu	48450
+赌场	du chang	48410
+友爱	you ai	48405
+模拟器	mo ni qi	48390
+大棚	da peng	48360
+福音	fu yin	48345
+中高级车	zhong gao ji che	48325
+人头	ren tou	48310
+内阁	nei ge	48305
+试验机	shi yan ji	48295
+温室	wen shi	48285
+满天	man tian	48265
+经审查	jing shen cha	48250
+更名	geng ming	48235
+一不小心	yi bu xiao xin	48220
+飞来	fei lai	48195
+两万	liang wan	48170
+要等	yao deng	48165
+不耐烦	bu nai fan	48145
+一支	yi zhi	48120
+一波	yi bo	48110
+上等	shang deng	48095
+关照	guan zhao	48085
+不作为	bu zuo wei	48080
+茯苓饼	fu ling bing	48080
+悠久	you jiu	48075
+为基本	wei ji ben	48070
+护法	hu fa	48045
+我一个人	wo yi ge ren	48030
+在办理	zai ban li	48025
+你的心	ni de xin	47985
+晶莹	jing ying	47940
+三部分	san bu fen	47935
+心上	xin shang	47935
+自定	zi ding	47925
+那一个	na yi ge	47910
+议事	yi shi	47900
+小动物	xiao dong wu	47865
+犹太	you tai	47865
+不失为	bu shi wei	47845
+售票	shou piao	47830
+朴素	pu su	47825
+威士忌	wei shi ji	47814
+联谊会	lian yi hui	47795
+读物	du wu	47785
+忘不了	wang bu liao	47780
+北极	bei ji	47755
+但只要	dan zhi yao	47695
+壁垒	bi lei	47695
+感光	gan guang	47690
+跟不上	gen bu shang	47675
+要学会	yao xue hui	47670
+通了	tong le	47670
+不提	bu ti	47625
+褐色	he se	47610
+交融	jiao rong	47605
+恨不得	hen bu de	47575
+很自然	hen zi ran	47525
+与现实	yu xian shi	47430
+证号	zheng hao	47405
+受托人	shou tuo ren	47385
+顽固	wan gu	47370
+驾照	jia zhao	47345
+受欢迎	shou huan ying	47340
+通货膨胀	tong huo peng zhang	47330
+三万	san wan	47325
+所提	suo ti	47320
+星火	xing huo	47310
+毒药	du yao	47300
+为国	wei guo	47285
+史密斯	shi mi si	47260
+特惠	te hui	47260
+附中	fu zhong	47230
+繁多	fan duo	47205
+大力加强	da li jia qiang	47195
+名胜古迹	ming sheng gu ji	47191
+得体	de ti	47190
+质保	zhi bao	47185
+少不了	shao bu liao	47150
+华东地区	hua dong di qu	47145
+前三	qian san	47120
+修长	xiu chang	47115
+学法	xue fa	47105
+富翁	fu weng	47080
+土木工程	tu mu gong cheng	47060
+商定	shang ding	47025
+白玉	bai yu	47020
+林场	lin chang	46960
+存折	cun zhe	46930
+未分类	wei fen lei	46925
+特快	te kuai	46925
+目睹	mu du	46925
+检察	jian cha	46920
+那不是	na bu shi	46915
+怪不得	guai bu de	46910
+比上	bi shang	46910
+差不多了	cha bu duo le	46890
+在大陆	zai da lu	46880
+最重	zui zhong	46880
+疑难	yi nan	46875
+奢侈品	she chi pin	46820
+校门	xiao men	46740
+井冈山	jing gang shan	46705
+未到	wei dao	46695
+离家	li jia	46690
+非线性	fei xian xing	46680
+强壮	qiang zhuang	46675
+轰轰烈烈	hong hong lie lie	46675
+几万	ji wan	46670
+不实	bu shi	46660
+在改革	zai gai ge	46650
+应提交	ying ti jiao	46590
+大不了	da bu liao	46580
+核武器	he wu qi	46575
+犹太人	you tai ren	46575
+因果关系	yin guo guan xi	46565
+到哪里	dao na li	46545
+积压	ji ya	46540
+不是吗	bu shi ma	46505
+新会员	xin hui yuan	46455
+墙纸	qiang zhi	46430
+相交	xiang jiao	46420
+不正当	bu zheng dang	46400
+我一定会	wo yi ding hui	46385
+信用社	xin yong she	46365
+兴致	xing zhi	46335
+海豚	hai tun	46335
+痉挛	jing luan	46325
+就成	jiu cheng	46265
+必修课	bi xiu ke	46250
+一斤	yi jin	46245
+闭幕	bi mu	46235
+负责制	fu ze zhi	46220
+称得上	cheng de shang	46205
+符合要求	fu he yao qiu	46205
+在成都	zai cheng du	46200
+走光	zou guang	46190
+各族人民	ge zu ren min	46175
+出汗	chu han	46170
+在大学	zai da xue	46170
+阿森纳	a sen na	46160
+详解	xiang jie	46150
+突变	tu bian	46145
+罗汉	luo han	46145
+起重	qi zhong	46115
+不离	bu li	46065
+切入	qie ru	46065
+不胜	bu sheng	46060
+作坊	zuo fang	46045
+综艺	zong yi	46045
+椭圆	tuo yuan	46040
+一进	yi jin	46030
+请参阅	qing can yue	46015
+风声	feng sheng	46000
+公认	gong ren	45995
+有相关	you xiang guan	45980
+益处	yi chu	45950
+样本	yang ben	45940
+总成绩	zong cheng ji	45925
+女歌手	nv ge shou	45915
+乐山	le shan	45910
+文稿	wen gao	45910
+界线	jie xian	45900
+首相	shou xiang	45875
+无可	wu ke	45855
+获得国家	huo de guo jia	45850
+交朋友	jiao peng you	45845
+居高不下	ju gao bu xia	45845
+无一	wu yi	45845
+上任	shang ren	45825
+纪念碑	ji nian bei	45825
+宣武区	xuan wu qu	45820
+广安	guang an	45820
+商报	shang bao	45815
+在各自	zai ge zi	45810
+有明确	you ming que	45775
+西餐厅	xi can ting	45765
+一览	yi lan	45755
+天台	tian tai	45745
+防空	fang kong	45745
+嘉兴市	jia xing shi	45720
+觉醒	jue xing	45720
+着了	zhao le	45715
+我回	wo hui	45710
+一枝	yi zhi	45705
+在公共	zai gong gong	45695
+排泄	pai xie	45695
+六条	liu tiao	45690
+解忧	jie you	45690
+中英	zhong ying	45675
+好说	hao shuo	45675
+不考虑	bu kao lv	45655
+踪影	zong ying	45625
+家家	jia jia	45615
+在当今	zai dang jin	45575
+有问题的	you wen ti de	45570
+繁体	fan ti	45545
+羽绒服	yu rong fu	45545
+收视率	shou shi lv	45530
+现金流	xian jin liu	45510
+先机	xian ji	45485
+出问题	chu wen ti	45475
+连环	lian huan	45465
+火柴	huo chai	45440
+结核病	jie he bing	45420
+剪辑	jian ji	45410
+哥伦比亚	ge lun bi ya	45410
+为国内	wei guo nei	45395
+流通股	liu tong gu	45395
+同心	tong xin	45385
+以外	yi wai	45318
+二等	er deng	45290
+蓬勃	peng bo	45255
+南开大学	nan kai da xue	45250
+管辖权	guan xia quan	45250
+摸摸	mo mo	45240
+正处在	zheng chu zai	45215
+天池	tian chi	45205
+身亡	shen wang	45190
+占全部	zhan quan bu	45185
+万份	wan fen	45175
+像我	xiang wo	45165
+供应量	gong ying liang	45160
+邻近	lin jin	45160
+变频	bian pin	45145
+竞选	jing xuan	45125
+又怕	you pa	45090
+应变	ying bian	45070
+不安全	bu an quan	45050
+简体	jian ti	45035
+台式	tai shi	45030
+能干	neng gan	45030
+所获	suo huo	45010
+古怪的	gu guai de	45005
+处世	chu shi	45000
+应提供	ying ti gong	44975
+有很强	you hen qiang	44950
+离合器	li he qi	44920
+憔悴	qiao cui	44905
+计量单位	ji liang dan wei	44900
+引人	yin ren	44880
+手足	shou zu	44860
+初步	chu bu	44821
+过重	guo zhong	44805
+无双	wu shuang	44795
+小山	xiao shan	44780
+新思路	xin si lu	44760
+防盗器	fang dao qi	44745
+着眼	zhuo yan	44740
+计程车	ji cheng che	44724
+可真	ke zhen	44720
+来啊	lai a	44720
+概不负责	gai bu fu ze	44690
+洁白	jie bai	44690
+孔明	kong ming	44685
+实木	shi mu	44680
+日用品	ri yong pin	44665
+在长期	zai chang qi	44640
+该文	gai wen	44615
+在日常	zai ri chang	44610
+作废	zuo fei	44600
+从哪里	cong na li	44595
+养路费	yang lu fei	44575
+该说	gai shuo	44560
+小产权房	xiao chan quan fang	44545
+六合	liu he	44535
+大眼睛	da yan jing	44525
+变电站	bian dian zhan	44505
+近三年	jin san nian	44470
+出租房	chu zu fang	44455
+闪亮	shan liang	44455
+冲浪	chong lang	44425
+一案	yi an	44420
+回调函数	hui diao han shu	44415
+新风	xin feng	44410
+以实际	yi shi ji	44385
+失调	shi tiao	44355
+聊了	liao le	44325
+抗氧化	kang yang hua	44315
+辩证	bian zheng	44310
+排骨	pai gu	44275
+边防	bian fang	44275
+才子	cai zi	44255
+决算	jue suan	44250
+三等	san deng	44245
+一米	yi mi	44240
+五万元	wu wan yuan	44240
+在进入	zai jin ru	44240
+方块	fang kuai	44215
+单元格	dan yuan ge	44210
+板凳	ban deng	44210
+响声	xiang sheng	44200
+说一	shuo yi	44180
+中医院	zhong yi yuan	44160
+在调查	zai diao cha	44155
+奇异的	qi yi de	44150
+齐备	qi bei	44150
+引资	yin zi	44145
+学前教育	xue qian jiao yu	44115
+聚酯	ju zhi	44110
+动力学	dong li xue	44105
+要学	yao xue	44085
+剑桥	jian qiao	44075
+阻抗	zu kang	44060
+禁不住	jin bu zhu	44055
+天窗	tian chuang	44040
+年销售额	nian xiao shou e	44040
+参政议政	can zheng yi zheng	44030
+五次	wu ci	44015
+舒畅	shu chang	43990
+软件包	ruan jian bao	43980
+不光	bu guang	43945
+狂风	kuang feng	43925
+当家	dang jia	43905
+与上年	yu shang nian	43900
+警戒	jing jie	43900
+活化	huo hua	43895
+官僚	guan liao	43850
+有识之士	you shi zhi shi	43850
+南亚	nan ya	43845
+用意	yong yi	43845
+付清	fu qing	43835
+古迹	gu ji	43820
+奈何	nai he	43820
+与经营	yu jing ying	43805
+又怎么	you zen me	43800
+淄博市	zi bo shi	43800
+排气	pai qi	43780
+看上	kan shang	43775
+剧目	ju mu	43770
+滴滴	di di	43770
+这部电影	zhe bu dian ying	43760
+人来说	ren lai shuo	43755
+小龙	xiao long	43750
+毛毛	mao mao	43750
+老兵	lao bing	43750
+多数人	duo shu ren	43740
+二十四	er shi si	43715
+花边	hua bian	43715
+轻工业	qing gong ye	43700
+好歹	hao dai	43690
+诺言	nuo yan	43680
+走走	zou zou	43675
+喷泉	pen quan	43670
+细雨	xi yu	43670
+上个	shang ge	43620
+向国家	xiang guo jia	43585
+请查看	qing cha kan	43580
+电热	dian re	43575
+反腐败	fan fu bai	43565
+维也纳	wei ye na	43560
+连带	lian dai	43555
+红楼	hong lou	43550
+以其他	yi qi ta	43545
+工会组织	gong hui zu zhi	43545
+年华	nian hua	43540
+紫砂	zi sha	43535
+绝大	jue da	43520
+统一考试	tong yi kao shi	43505
+小黑	xiao hei	43455
+安娜	an na	43450
+便携	bian xie	43440
+开场	kai chang	43430
+如一	ru yi	43415
+三号	san hao	43405
+欠款	qian kuan	43405
+应考虑	ying kao lv	43385
+红细胞	hong xi bao	43385
+结业	jie ye	43370
+贬值	bian zhi	43355
+用不着	yong bu zhao	43350
+坚实	jian shi	43335
+甲状腺	jia zhuang xian	43330
+对齐	dui qi	43310
+新潮	xin chao	43280
+百分百	bai fen bai	43255
+请参考	qing can kao	43250
+群岛	qun dao	43230
+防盗门	fang dao men	43210
+流露	liu lu	43200
+南洋	nan yang	43185
+并保证	bing bao zheng	43180
+有数	you shu	43165
+用得	yong de	43150
+大力	da li	43139
+请稍等	qing shao deng	43135
+西城	xi cheng	43110
+低沉	di chen	43095
+可说是	ke shuo shi	43090
+喝彩	he cai	43075
+不排除	bu pai chu	43050
+就发现	jiu fa xian	43035
+鲜美	xian mei	43035
+脸红	lian hong	43030
+置身于	zhi shen yu	43015
+西游记	xi you ji	42990
+在社会上	zai she hui shang	42975
+水电站	shui dian zhan	42895
+要成为	yao cheng wei	42895
+长时间的	chang shi jian de	42890
+不参加	bu can jia	42880
+超低	chao di	42875
+坦白	tan bai	42870
+米线	mi xian	42854
+出局	chu ju	42835
+无上	wu shang	42835
+老同志	lao tong zhi	42825
+鲜艳的	xian yan de	42805
+亚运村	ya yun cun	42795
+营救	ying jiu	42795
+极好的	ji hao de	42775
+自驾车	zi jia che	42765
+不甘	bu gan	42755
+前程	qian cheng	42740
+聊聊	liao liao	42740
+尼泊尔	ni bo er	42720
+橡皮	xiang pi	42720
+获得成功	huo de cheng gong	42690
+一户	yi hu	42665
+为师	wei shi	42635
+在电视	zai dian shi	42605
+白细胞	bai xi bao	42605
+打个	da ge	42590
+五分钟	wu fen zhong	42575
+猛烈	meng lie	42570
+丝绸之路	si chou zhi lu	42565
+你最好	ni zui hao	42560
+试一试	shi yi shi	42535
+是什么样	shi shen me yang	42515
+表决权	biao jue quan	42495
+爱普生	ai pu sheng	42490
+克莱斯勒	ke lai si le	42475
+名利	ming li	42470
+春晚	chun wan	42460
+不得了	bu de le	42450
+滑稽	hua ji	42445
+白羊座	bai yang zuo	42435
+严寒	yan han	42430
+五花八门	wu hua ba men	42430
+统战部	tong zhan bu	42430
+五彩	wu cai	42405
+履行合同	lv xing he tong	42386
+殖民地	zhi min di	42385
+飞速	fei su	42360
+注册商	zhu ce shang	42315
+那一年	na yi nian	42310
+区中	qu zhong	42290
+变幻	bian huan	42290
+都市报	du shi bao	42280
+纸条	zhi tiao	42270
+集美区	ji mei qu	42270
+冷战	leng zhan	42265
+电容器	dian rong qi	42240
+不注意	bu zhu yi	42225
+闪耀	shan yao	42225
+拉丁	la ding	42215
+翻页	fan ye	42215
+不值得	bu zhi de	42205
+炼油	lian you	42190
+笑说	xiao shuo	42175
+在国际上	zai guo ji shang	42165
+面纱	mian sha	42160
+眼界	yan jie	42145
+越小	yue xiao	42140
+红火	hong huo	42135
+大江	da jiang	42125
+开庭	kai ting	42110
+黄土	huang tu	42105
+黯然	an ran	42100
+一刹那	yi cha na	42095
+新经济	xin jing ji	42095
+党性	dang xing	42090
+从头	cong tou	42075
+有说	you shuo	41980
+杏仁	xing ren	41965
+衰落	shuai luo	41965
+伺服	si fu	41960
+学籍	xue ji	41950
+杀伤力	sha shang li	41930
+黑龙	hei long	41930
+资信	zi xin	41905
+作用域	zuo yong yu	41900
+不懈地	bu xie de	41855
+实木地板	shi mu di ban	41855
+气泡	qi pao	41830
+共和	gong he	41820
+金华市	jin hua shi	41820
+以中国	yi zhong guo	41780
+维多利亚	wei duo li ya	41775
+还贷	huan dai	41775
+扇区	shan qu	41770
+盐水	yan shui	41765
+后遗症	hou yi zheng	41745
+淋浴	lin yu	41725
+造福	zao fu	41725
+人寿	ren shou	41705
+争端	zheng duan	41685
+在政治	zai zheng zhi	41670
+非经营性	fei jing ying xing	41670
+性教育	xing jiao yu	41665
+工商业	gong shang ye	41655
+有影响的	you ying xiang de	41650
+这两年	zhe liang nian	41615
+直通	zhi tong	41605
+就回	jiu hui	41555
+下放	xia fang	41550
+在生活	zai sheng huo	41545
+同安区	tong an qu	41530
+港区	gang qu	41515
+统一规划	tong yi gui hua	41500
+饿了	e le	41495
+吸收合并	xi shou he bing	41492
+西西里	xi xi li	41480
+男歌手	nan ge shou	41475
+日落	ri luo	41455
+共存	gong cun	41435
+本学期	ben xue qi	41415
+周转	zhou zhuan	41410
+师姐	shi jie	41405
+中海	zhong hai	41400
+奇异	qi yi	41400
+金牛	jin niu	41400
+就那么	jiu na me	41370
+枪支	qiang zhi	41365
+加薪	jia xin	41335
+但无论	dan wu lun	41330
+雷同	lei tong	41325
+外星人	wai xing ren	41320
+内战	nei zhan	41315
+天马	tian ma	41310
+祖师	zu shi	41295
+看守	kan shou	41275
+李小姐	li xiao jie	41260
+在充分	zai chong fen	41215
+山羊	shan yang	41215
+附着	fu zhuo	41190
+交大	jiao da	41145
+而此时	er ci shi	41140
+好成绩	hao cheng ji	41130
+家长们	jia zhang men	41120
+新标准	xin biao zhun	41120
+橄榄	gan lan	41120
+清清楚楚	qing qing chu chu	41110
+急促	ji cu	41100
+天桥	tian qiao	41080
+就这	jiu zhe	41070
+德育工作	de yu gong zuo	41065
+应采用	ying cai yong	41060
+亲亲	qin qin	41040
+宜昌市	yi chang shi	41040
+不谈	bu tan	40975
+大势	da shi	40975
+靠前	kao qian	40965
+很慢	hen man	40960
+矿工	kuang gong	40955
+国门	guo men	40950
+乌龙茶	wu long cha	40948
+摩尔	mo er	40935
+宏伟目标	hong wei mu biao	40925
+挡风玻璃	dang feng bo li	40925
+阅览	yue lan	40870
+在现有	zai xian you	40855
+企鹅	qi e	40850
+与上海	yu shang hai	40845
+换一个	huan yi ge	40845
+四六级	si liu ji	40830
+遵义	zun yi	40820
+新机制	xin ji zhi	40805
+储藏	chu cang	40775
+给药	gei yao	40760
+与地方	yu di fang	40750
+游击队	you ji dui	40745
+学前班	xue qian ban	40725
+多来	duo lai	40705
+张小姐	zhang xiao jie	40705
+抓着	zhua zhe	40705
+像这样	xiang zhe yang	40695
+可信度	ke xin du	40650
+胜地	sheng di	40630
+文教	wen jiao	40615
+肖像	xiao xiang	40615
+发抖	fa dou	40600
+卓有成效	zhuo you cheng xiao	40590
+振奋	zhen fen	40585
+在心	zai xin	40565
+书记	shu ji	40540
+一战	yi zhan	40530
+脂肪酸	zhi fang suan	40510
+计量器具	ji liang qi ju	40500
+旅店	lv dian	40485
+污泥	wu ni	40480
+深思	shen si	40480
+在水中	zai shui zhong	40460
+巴勒斯坦	ba le si tan	40460
+类库	lei ku	40453
+螺纹钢	luo wen gang	40450
+在开展	zai kai zhan	40445
+上饶	shang rao	40410
+想我	xiang wo	40405
+一星期	yi xing qi	40380
+适用	shi yong	40373
+未完成	wei wan cheng	40360
+踏板	ta ban	40360
+贝克汉姆	bei ke han mu	40355
+前两天	qian liang tian	40340
+王老师	wang lao shi	40330
+家常菜	jia chang cai	40327
+谣言	yao yan	40310
+为学校	wei xue xiao	40305
+空空	kong kong	40305
+所提出的	suo ti chu de	40300
+退房	tui fang	40300
+海珠区	hai zhu qu	40290
+三轮车	san lun che	40280
+圆明园	yuan ming yuan	40255
+悲痛	bei tong	40255
+肾功能	shen gong neng	40250
+耳目一新	er mu yi xin	40245
+不正之风	bu zheng zhi feng	40240
+热衷	re zhong	40240
+益智	yi zhi	40230
+及其应用	ji qi ying yong	40205
+在科学	zai ke xue	40155
+通州	tong zhou	40150
+花岗岩	hua gang yan	40140
+本钱	ben qian	40135
+在世	zai shi	40125
+鱼肉	yu rou	40120
+肩负	jian fu	40115
+本世纪	ben shi ji	40110
+选修课	xuan xiu ke	40105
+我认识	wo ren shi	40085
+减压	jian ya	40065
+在原有	zai yuan you	40065
+典礼	dian li	40055
+红十字会	hong shi zi hui	40045
+出人意料	chu ren yi liao	40040
+变速	bian su	40040
+吸收	xi shou	40031
+热转印	re zhuan yin	40030
+快报	kuai bao	40015
+有价证券	you jia zheng quan	40011
+四分之一	si fen zhi yi	40005
+有条件	you tiao jian	40005
+传不上来	chuan bu shang lai	40000
+这几	zhe ji	39980
+合营企业	he ying qi ye	39960
+有较高	you jiao gao	39930
+而立	er li	39930
+为数不多	wei shu bu duo	39925
+传记	zhuan ji	39910
+就我	jiu wo	39885
+只可惜	zhi ke xi	39870
+一无所知	yi wu suo zhi	39865
+钢丝	gang si	39860
+时效性	shi xiao xing	39845
+伊始	yi shi	39825
+蝙蝠侠	bian fu xia	39805
+没来	mei lai	39800
+万事如意	wan shi ru yi	39755
+最可	zui ke	39725
+在安全	zai an quan	39720
+十字路口	shi zi lu kou	39710
+百科	bai ke	39685
+农牧民	nong mu min	39680
+三门	san men	39670
+聚丙烯	ju bing xi	39670
+符合规定	fu he gui ding	39660
+比不上	bi bu shang	39625
+去的地方	qu de di fang	39620
+有责任	you ze ren	39580
+求生存	qiu sheng cun	39565
+在制订	zai zhi ding	39560
+长白山	chang bai shan	39560
+奥克斯	ao ke si	39557
+海参	hai shen	39550
+起义	qi yi	39540
+六七	liu qi	39510
+招手	zhao shou	39445
+水乡	shui xiang	39435
+大熊猫	da xiong mao	39425
+复合型	fu he xing	39420
+阵列	zhen lie	39400
+不幸的	bu xing de	39390
+战车	zhan che	39390
+宜人	yi ren	39380
+制版	zhi ban	39365
+春雨	chun yu	39360
+挂号	gua hao	39345
+心肌	xin ji	39320
+不承认	bu cheng ren	39265
+麻雀	ma que	39265
+美美	mei mei	39260
+照料	zhao liao	39210
+集约化	ji yue hua	39205
+在生活中	zai sheng huo zhong	39200
+董事	dong shi	39187
+百科全书	bai ke quan shu	39180
+四星	si xing	39175
+要重点	yao zhong dian	39170
+不顺	bu shun	39165
+试用版	shi yong ban	39155
+剥削	bo xue	39145
+协和	xie he	39140
+后盾	hou dun	39135
+下个	xia ge	39130
+避孕药	bi yun yao	39115
+千家万户	qian jia wan hu	39060
+编者	bian zhe	39050
+我自	wo zi	39045
+美满	mei man	39040
+明智的	ming zhi de	39010
+留守	liu shou	39000
+试运行	shi yun xing	38985
+床垫	chuang dian	38980
+供销社	gong xiao she	38960
+夏威夷	xia wei yi	38945
+双子	shuang zi	38935
+大红	da hong	38920
+视网膜	shi wang mo	38915
+美少女	mei shao nv	38905
+折射	zhe she	38890
+比比皆是	bi bi jie shi	38890
+水厂	shui chang	38880
+洛克	luo ke	38880
+在开	zai kai	38870
+新进展	xin jin zhan	38870
+耕耘	geng yun	38865
+已过	yi guo	38850
+逛逛	guang guang	38845
+出钱	chu qian	38830
+在开发	zai kai fa	38830
+碳酸	tan suan	38830
+有保障	you bao zhang	38825
+经纪公司	jing ji gong si	38800
+穿不上去	chuan bu shang qu	38765
+在本地	zai ben di	38760
+石灰	shi hui	38760
+回调	hui tiao	38741
+无异	wu yi	38735
+是那个	shi na ge	38690
+大丰收	da feng shou	38682
+忠于	zhong yu	38665
+好学	hao xue	38660
+日本政府	ri ben zheng fu	38660
+世贸组织	shi mao zu zhi	38635
+茉莉	mo li	38620
+麻辣	ma la	38620
+光谱	guang pu	38605
+及其相关	ji qi xiang guan	38590
+同一种	tong yi zhong	38580
+水龙头	shui long tou	38580
+公有制	gong you zhi	38560
+桃源	tao yuan	38555
+电解	dian jie	38535
+要注重	yao zhu zhong	38525
+崭新	zhan xin	38495
+南开	nan kai	38480
+在某个	zai mou ge	38475
+呆呆	dai dai	38470
+自适应	zi shi ying	38465
+为王	wei wang	38460
+税负	shui fu	38445
+他的心	ta de xin	38390
+扁平	bian ping	38375
+一丝	yi si	38360
+吃苦	chi ku	38360
+三国志	san guo zhi	38350
+在天津	zai tian jin	38340
+缺损	que sun	38330
+不经意间	bu jing yi jian	38325
+新发展	xin fa zhan	38300
+黑眼圈	hei yan quan	38290
+在街上	zai jie shang	38285
+连带责任	lian dai ze ren	38280
+制片	zhi pian	38245
+不进	bu jin	38230
+小鸡	xiao ji	38210
+普陀	pu tuo	38210
+致敬	zhi jing	38210
+再回	zai hui	38200
+一辈子的	yi bei zi de	38195
+木雕	mu diao	38190
+洗手	xi shou	38190
+等几年	deng ji nian	38190
+向量	xiang liang	38185
+在提高	zai ti gao	38155
+九点	jiu dian	38150
+脱产	tuo chan	38150
+可执行	ke zhi xing	38118
+是这么	shi zhe me	38110
+工农	gong nong	38090
+胶原蛋白	jiao yuan dan bai	38090
+歉意	qian yi	38080
+短时间	duan shi jian	38075
+订金	ding jin	38055
+专有	zhuan you	38045
+肾病	shen bing	38045
+大西洋	da xi yang	38030
+古文	gu wen	38015
+一转	yi zhuan	38010
+小节	xiao jie	38010
+编者按	bian zhe an	38010
+除尘	chu chen	38005
+适用机型	shi yong ji xing	37980
+好好学习	hao hao xue xi	37940
+高亮	gao liang	37935
+长假	chang jia	37920
+马德里	ma de li	37915
+纲领	gang ling	37910
+在全世界	zai quan shi jie	37885
+机电设备	ji dian she bei	37880
+行政法	xing zheng fa	37880
+总长	zong chang	37865
+更喜欢	geng xi huan	37860
+记事	ji shi	37860
+天花	tian hua	37830
+佳木斯	jia mu si	37825
+评析	ping xi	37800
+美体	mei ti	37785
+什么都	shen me dou	37775
+明媚	ming mei	37740
+研修	yan xiu	37740
+主教	zhu jiao	37730
+挺好	ting hao	37730
+交锋	jiao feng	37725
+诗意	shi yi	37725
+从一开始	cong yi kai shi	37720
+脑海	nao hai	37720
+在重庆	zai chong qing	37710
+摇摆	yao bai	37695
+小商品	xiao shang pin	37690
+次要	ci yao	37675
+伪劣产品	wei lie chan pin	37671
+在世界上	zai shi jie shang	37660
+在购物	zai gou wu	37650
+在短期内	zai duan qi nei	37630
+二元	er yuan	37565
+穿衣	chuan yi	37560
+输液	shu ye	37555
+洁白的	jie bai de	37545
+补课	bu ke	37525
+华尔街	hua er jie	37520
+起见	qi jian	37520
+发生器	fa sheng qi	37500
+首歌	shou ge	37495
+大拇指	da mu zhi	37490
+房地产商	fang di chan shang	37485
+学府	xue fu	37480
+我认	wo ren	37470
+山河	shan he	37460
+驰骋	chi cheng	37460
+六日	liu ri	37455
+心有	xin you	37440
+液化气	ye hua qi	37405
+冷暖	leng nuan	37395
+名优	ming you	37395
+好呀	hao ya	37355
+八方	ba fang	37350
+实用	shi yong	37345
+张家口	zhang jia kou	37335
+芜湖市	wu hu shi	37315
+体位	ti wei	37310
+流下	liu xia	37295
+意见书	yi jian shu	37275
+不收费	bu shou fei	37270
+以保持	yi bao chi	37270
+管理所	guan li suo	37265
+荡漾	dang yang	37245
+盈余	ying yu	37205
+等几分钟	deng ji fen zhong	37185
+代码块	dai ma kuai	37184
+吃什么	chi shen me	37175
+表上	biao shang	37175
+燕窝	yan wo	37160
+三地	san di	37110
+影楼	ying lou	37095
+三部	san bu	37080
+以看	yi kan	37070
+音视频	yin shi pin	37050
+百强	bai qiang	37045
+在历史	zai li shi	37030
+大白菜	da bai cai	37020
+分了	fen le	37000
+铁矿	tie kuang	36985
+可分	ke fen	36975
+奖牌	jiang pai	36970
+鲫鱼	ji yu	36950
+在百度	zai bai du	36885
+了得	liao de	36880
+不和谐	bu he xie	36865
+齐心协力	qi xin xie li	36855
+有志	you zhi	36845
+因人而异	yin ren er yi	36835
+低谷	di gu	36830
+不妙	bu miao	36780
+教具	jiao ju	36780
+五点	wu dian	36770
+柬埔寨	jian pu zhai	36770
+艰巨	jian ju	36770
+中国网	zhong guo wang	36750
+臭氧	chou yang	36750
+礼堂	li tang	36740
+常委	chang wei	36735
+扑克	pu ke	36725
+西班牙语	xi ban ya yu	36715
+口音	kou yin	36700
+长生	chang sheng	36695
+再接再厉	zai jie zai li	36690
+宝座	bao zuo	36690
+二十五	er shi wu	36685
+爱过	ai guo	36685
+重症	zhong zheng	36675
+上他	shang ta	36670
+殖民	zhi min	36670
+一急	yi ji	36650
+看不起	kan bu qi	36650
+龙岗区	long gang qu	36645
+切不可	qie bu ke	36630
+喘息	chuan xi	36630
+国旅	guo lv	36615
+无赖	wu lai	36615
+吃点	chi dian	36610
+尼日利亚	ni ri li ya	36605
+随心	sui xin	36605
+网中	wang zhong	36600
+真实情况	zhen shi qing kuang	36595
+后发	hou fa	36585
+女工	nv gong	36565
+出力	chu li	36560
+长篇小说	chang pian xiao shuo	36560
+春光	chun guang	36550
+来函	lai han	36550
+可编程	ke bian cheng	36545
+在等	zai deng	36535
+嫌疑人	xian yi ren	36535
+挺好的	ting hao de	36495
+舞会	wu hui	36485
+自驾游	zi jia you	36470
+致病	zhi bing	36445
+以身作则	yi shen zuo ze	36435
+酥油	su you	36432
+普洱	pu er	36425
+说一下	shuo yi xia	36420
+时日	shi ri	36415
+网内	wang nei	36405
+酸痛	suan tong	36385
+采矿权	cai kuang quan	36385
+浅浅	qian qian	36355
+贴吧	tie ba	36345
+意料	yi liao	36320
+米粉	mi fen	36320
+米粉儿	mi fen er	36320
+你跟他	ni gen ta	36310
+主义	zhu yi	36305
+旺旺	wang wang	36290
+有大量	you da liang	36255
+中高	zhong gao	36245
+递减	di jian	36245
+王小姐	wang xiao jie	36230
+自重	zi zhong	36200
+命名空间	ming ming kong jian	36192
+在加强	zai jia qiang	36190
+肥大	fei da	36190
+无我	wu wo	36160
+之四	zhi si	36150
+勾结	gou jie	36145
+早报	zao bao	36135
+二极管	er ji guan	36115
+亚马逊	ya ma xun	36115
+寄生	ji sheng	36105
+有专家	you zhuan jia	36105
+紫外	zi wai	36070
+园区	yuan qu	36063
+正经	zheng jing	36055
+不保证	bu bao zheng	36010
+为代价	wei dai jia	35995
+滨海新区	bin hai xin qu	35995
+大石	da shi	35975
+飞去	fei qu	35975
+食用	shi yong	35975
+被判	bei pan	35965
+液化	ye hua	35955
+做强	zuo qiang	35945
+新机	xin ji	35940
+安东尼	an dong ni	35935
+团中央	tuan zhong yang	35930
+崇文区	chong wen qu	35920
+胃肠道	wei chang dao	35920
+外力	wai li	35910
+动地	dong di	35905
+不告诉你	bu gao su ni	35895
+在同一个	zai tong yi ge	35895
+记号	ji hao	35885
+超额	chao e	35855
+苗条	miao tiao	35850
+灯笼	deng long	35845
+增发	zeng fa	35840
+公开赛	gong kai sai	35835
+飙升	biao sheng	35835
+豪情	hao qing	35825
+湿疹	shi zhen	35810
+实用新型	shi yong xin xing	35800
+效仿	xiao fang	35800
+力所能及	li suo neng ji	35790
+丰台	feng tai	35780
+在全社会	zai quan she hui	35780
+量子	liang zi	35780
+禽兽	qin shou	35745
+要坚决	yao jian jue	35745
+枯竭	ku jie	35730
+神农	shen nong	35725
+请点这里	qing dian zhe li	35720
+睡不着	shui bu zhao	35690
+步步	bu bu	35680
+出在	chu zai	35675
+耐劳	nai lao	35675
+来不	lai bu	35670
+县级市	xian ji shi	35650
+食用油	shi yong you	35650
+到老	dao lao	35645
+越快	yue kuai	35645
+非正常	fei zheng chang	35645
+解锁	jie suo	35640
+团伙	tuan huo	35625
+应纳	ying na	35625
+土木	tu mu	35620
+国务院令	guo wu yuan ling	35610
+支气管	zhi qi guan	35600
+满满的	man man de	35595
+面包车	mian bao che	35595
+大世界	da shi jie	35580
+堂堂	tang tang	35560
+娱乐网	yu le wang	35555
+小提示	xiao ti shi	35555
+同心路	tong xin lu	35550
+微电子	wei dian zi	35540
+始发	shi fa	35535
+不甘心	bu gan xin	35530
+我下	wo xia	35530
+到一起	dao yi qi	35525
+一枪	yi qiang	35510
+在工程	zai gong cheng	35510
+准确率	zhun que lv	35505
+周全	zhou quan	35505
+安居	an ju	35505
+大拇脚趾	da mu jiao zhi	35500
+一整天	yi zheng tian	35480
+无害	wu hai	35475
+植物油	zhi wu you	35475
+穿刺	chuan ci	35465
+微量	wei liang	35455
+红十字	hong shi zi	35430
+大包	da bao	35415
+美式	mei shi	35410
+中游	zhong you	35405
+娜娜	na na	35390
+一丝不苟	yi si bu gou	35385
+上下文	shang xia wen	35385
+人教版	ren jiao ban	35380
+三门峡	san men xia	35375
+以太	yi tai	35375
+千秋	qian qiu	35370
+研修班	yan xiu ban	35370
+抽搐	chou chu	35355
+起重机	qi zhong ji	35350
+在本次	zai ben ci	35345
+中老年	zhong lao nian	35335
+霓虹灯	ni hong deng	35330
+二级市场	er ji shi chang	35315
+数十年	shu shi nian	35305
+请留言	qing liu yan	35305
+辞典	ci dian	35305
+淋巴	lin ba	35300
+配电	pei dian	35290
+杆菌	gan jun	35285
+制片人	zhi pian ren	35275
+很可能是	hen ke neng shi	35270
+以自己	yi zi ji	35250
+吐了	tu le	35250
+洞察	dong cha	35245
+牛肉面	niu rou mian	35230
+医学会	yi xue hui	35225
+画中	hua zhong	35225
+总工程师	zong gong cheng shi	35220
+讲讲	jiang jiang	35220
+高收入	gao shou ru	35215
+李世民	li shi min	35200
+药厂	yao chang	35200
+传不上去	chuan bu shang qu	35165
+出乎意料	chu hu yi liao	35160
+天主教	tian zhu jiao	35155
+危急	wei ji	35150
+抗氧化剂	kang yang hua ji	35141
+置身	zhi shen	35095
+肝功能	gan gong neng	35095
+扶助	fu zhu	35080
+一试	yi shi	35075
+病原体	bing yuan ti	35060
+伊斯兰教	yi si lan jiao	35055
+煎饼	jian bing	35051
+一秒	yi miao	35040
+不干胶	bu gan jiao	35030
+灭绝	mie jue	35020
+可控	ke kong	35005
+抗病毒	kang bing du	35005
+有较好	you jiao hao	35005
+挺过来	ting guo lai	35000
+排球	pai qiu	34990
+传达了	chuan da le	34985
+长方形	chang fang xing	34985
+篆刻	zhuan ke	34980
+会晤	hui wu	34960
+张学友	zhang xue you	34945
+瓜子	gua zi	34940
+大力实施	da li shi shi	34930
+道上	dao shang	34930
+栖息	qi xi	34925
+小公司	xiao gong si	34920
+十名	shi ming	34910
+真不知道	zhen bu zhi dao	34905
+不败	bu bai	34895
+名胜	ming sheng	34895
+外经贸部	wai jing mao bu	34895
+昌平区	chang ping qu	34880
+老太	lao tai	34845
+鼓楼区	gu lou qu	34845
+生生	sheng sheng	34840
+直肠	zhi chang	34835
+只手	zhi shou	34815
+合营	he ying	34770
+肿块	zhong kuai	34765
+干干净净	gan gan jing jing	34740
+换乘	huan cheng	34740
+富士康	fu shi kang	34735
+世博会	shi bo hui	34725
+我知道你	wo zhi dao ni	34700
+堡垒	bao lei	34695
+八点	ba dian	34690
+蔷薇	qiang wei	34690
+议事规则	yi shi gui ze	34665
+被害	bei hai	34660
+王府井	wang fu jing	34635
+冰糖	bing tang	34630
+在文化	zai wen hua	34615
+买不到	mai bu dao	34600
+我行	wo xing	34585
+不进行	bu jin xing	34580
+冲锋	chong feng	34580
+在广告	zai guang gao	34520
+水壶	shui hu	34505
+一无所有	yi wu suo you	34500
+预处理	yu chu li	34496
+主席团	zhu xi tuan	34475
+以国家	yi guo jia	34475
+分不开的	fen bu kai de	34465
+语境	yu jing	34440
+原生	yuan sheng	34385
+节前	jie qian	34375
+基督徒	ji du tu	34360
+想当	xiang dang	34350
+铃音	ling yin	34350
+内需	nei xu	34334
+才不会	cai bu hui	34315
+沉沦	chen lun	34305
+最喜	zui xi	34295
+以保护	yi bao hu	34290
+反腐	fan fu	34290
+看不懂	kan bu dong	34290
+中意	zhong yi	34270
+后现代	hou xian dai	34265
+两路	liang lu	34260
+未定	wei ding	34255
+无悔	wu hui	34240
+沼泽	zhao ze	34235
+黄山市	huang shan shi	34215
+光阴	guang yin	34205
+砂浆	sha jiang	34205
+十多个	shi duo ge	34190
+打个电话	da ge dian hua	34190
+小家电	xiao jia dian	34185
+调频	tiao pin	34185
+还行	hai xing	34180
+无尽	wu jin	34175
+学上	xue shang	34155
+三届	san jie	34145
+不锈	bu xiu	34145
+监督权	jian du quan	34139
+你跟她	ni gen ta	34115
+导论	dao lun	34115
+北斗	bei dou	34110
+寄生虫	ji sheng chong	34110
+通宝	tong bao	34110
+五万	wu wan	34105
+不减	bu jian	34095
+是用	shi yong	34090
+一站	yi zhan	34055
+梅州	mei zhou	34050
+以人	yi ren	34020
+与生俱来	yu sheng ju lai	34015
+花鸟	hua niao	34005
+水瓶	shui ping	33980
+打不	da bu	33975
+极好	ji hao	33970
+活性炭	huo xing tan	33965
+断路器	duan lu qi	33960
+是那种	shi na zhong	33940
+活着的	huo zhe de	33910
+我笑	wo xiao	33905
+生理学	sheng li xue	33895
+商标权	shang biao quan	33890
+叫什么	jiao shen me	33880
+大开	da kai	33875
+红润	hong run	33860
+力不从心	li bu cong xin	33850
+经办人	jing ban ren	33835
+天国	tian guo	33805
+被调查	bei diao cha	33800
+收银	shou yin	33790
+杀伤	sha shang	33780
+破灭	po mie	33775
+非正式	fei zheng shi	33765
+从外	cong wai	33750
+火辣	huo la	33740
+鸡汤	ji tang	33715
+普陀区	pu tuo qu	33705
+非农	fei nong	33705
+就变得	jiu bian de	33695
+在推进	zai tui jin	33650
+感光度	gan guang du	33650
+石化	shi hua	33629
+跟风	gen feng	33625
+和田	he tian	33610
+一盆	yi pen	33575
+一盆儿	yi pen er	33575
+不予	bu yu	33551
+苏格拉底	su ge la di	33550
+细看	xi kan	33545
+适用法律	shi yong fa lv	33545
+在制造	zai zhi zao	33530
+同中国	tong zhong guo	33525
+小贩	xiao fan	33500
+不齐	bu qi	33485
+赔偿金	pei chang jin	33485
+不重视	bu zhong shi	33480
+植树	zhi shu	33475
+着地	zhuo di	33460
+在面对	zai mian dui	33455
+驿站	yi zhan	33455
+晨报	chen bao	33445
+酒会	jiu hui	33430
+守信	shou xin	33410
+那好	na hao	33395
+西站	xi zhan	33380
+不理想	bu li xiang	33375
+贵重	gui zhong	33375
+好一点	hao yi dian	33370
+中新社	zhong xin she	33365
+演习	yan xi	33365
+顽强的	wan qiang de	33365
+被一个	bei yi ge	33360
+跑道	pao dao	33355
+特异性	te yi xing	33350
+会出	hui chu	33333
+定的	ding de	33333
+舞弊	wu bi	33325
+预审	yu shen	33325
+亚麻	ya ma	33310
+迟缓	chi huan	33280
+迷迷糊糊	mi mi hu hu	33270
+离心	li xin	33250
+高危	gao wei	33240
+在农业	zai nong ye	33220
+勿扰	wu rao	33205
+纪念日	ji nian ri	33205
+太白	tai bai	33195
+在通过	zai tong guo	33190
+多得	duo de	33185
+团圆	tuan yuan	33180
+天长地久	tian chang di jiu	33150
+分批	fen pi	33140
+雨林	yu lin	33140
+出了门	chu le men	33100
+北街	bei jie	33065
+务工	wu gong	33060
+在保持	zai bao chi	33060
+悬殊	xuan shu	33055
+不复存在	bu fu cun zai	33045
+这三种	zhe san zhong	33040
+敬礼	jing li	33030
+怀柔	huai rou	33010
+人际交往	ren ji jiao wang	32985
+我明白	wo ming bai	32970
+落泪	luo lei	32935
+蒸馏	zheng liu	32935
+大礼	da li	32925
+最简单	zui jian dan	32900
+太仓	tai cang	32895
+很可爱	hen ke ai	32895
+党风廉政	dang feng lian zheng	32890
+信箱	xin xiang	32882
+只可	zhi ke	32870
+吃饱	chi bao	32850
+十二个	shi er ge	32830
+稀有	xi you	32830
+李云龙	li yun long	32810
+走下	zou xia	32810
+求生	qiu sheng	32805
+很不好	hen bu hao	32780
+一亿	yi yi	32765
+在体内	zai ti nei	32760
+没那么	mei na me	32750
+粗暴	cu bao	32745
+参差不齐	cen ci bu qi	32735
+好汉	hao han	32735
+用不	yong bu	32710
+马蹄	ma ti	32700
+克林顿	ke lin dun	32670
+党和	dang he	32670
+不光是	bu guang shi	32665
+成群	cheng qun	32665
+陈小姐	chen xiao jie	32655
+怒吼	nu hou	32635
+太行	tai hang	32625
+被选	bei xuan	32625
+爱不释手	ai bu shi shou	32605
+不耐	bu nai	32595
+回事	hui shi	32585
+椭圆形	tuo yuan xing	32585
+总不能	zong bu neng	32570
+奖杯	jiang bei	32555
+不急	bu ji	32540
+写一篇	xie yi pian	32540
+大选	da xuan	32520
+小龙女	xiao long nv	32510
+说一句	shuo yi ju	32505
+在电话	zai dian hua	32500
+与电子	yu dian zi	32480
+加速器	jia su qi	32480
+南站	nan zhan	32465
+家居用品	jia ju yong pin	32465
+应纳税额	ying na shui e	32465
+有条不紊	you tiao bu wen	32465
+一列	yi lie	32440
+就完全	jiu wan quan	32440
+坚实基础	jian shi ji chu	32435
+教皇	jiao huang	32435
+总不	zong bu	32430
+不法分子	bu fa fen zi	32425
+难事	nan shi	32410
+修正案	xiu zheng an	32395
+看不清	kan bu qing	32395
+出走	chu zou	32350
+水利局	shui li ju	32345
+闪闪	shan shan	32340
+在比赛	zai bi sai	32320
+大刀	da dao	32320
+室友	shi you	32315
+怪怪的	guai guai de	32315
+致癌	zhi ai	32315
+倾心	qing xin	32305
+迟钝	chi dun	32305
+兴致勃勃	xing zhi bo bo	32280
+宝塔	bao ta	32275
+了了	liao le	32250
+所爱	suo ai	32250
+告示	gao shi	32245
+有风险	you feng xian	32245
+比拟	bi ni	32240
+聚餐	ju can	32235
+大力推广	da li tui guang	32230
+紧缩	jin suo	32230
+国泰	guo tai	32225
+一式两份	yi shi liang fen	32220
+医科大学	yi ke da xue	32215
+有别	you bie	32210
+步枪	bu qiang	32210
+镇江市	zhen jiang shi	32210
+不重	bu zhong	32205
+不重复	bu chong fu	32205
+让一个	rang yi ge	32180
+明智	ming zhi	32175
+老龄化	lao ling hua	32165
+打车	da che	32160
+无异于	wu yi yu	32160
+超低价	chao di jia	32160
+别有	bie you	32155
+再进	zai jin	32135
+李小龙	li xiao long	32135
+礼盒	li he	32135
+经不起	jing bu qi	32115
+乱了	luan le	32100
+就完成	jiu wan cheng	32100
+回过头来	hui guo tou lai	32095
+高跟鞋	gao gen xie	32085
+胸中	xiong zhong	32075
+回过头	hui guo tou	32070
+奔放	ben fang	32070
+以诚信	yi cheng xin	32065
+通州区	tong zhou qu	32065
+字词	zi ci	32060
+对数	dui shu	32060
+纠错	jiu cuo	32055
+我知道了	wo zhi dao le	32050
+背书	bei shu	32035
+情操	qing cao	32025
+上个月	shang ge yue	32015
+公款	gong kuan	32010
+理发	li fa	32010
+以确定	yi que ding	32000
+吃喝	chi he	31985
+甜甜的	tian tian de	31985
+有专门	you zhuan men	31960
+小东西	xiao dong xi	31950
+魔术师	mo shu shi	31940
+跳起来	tiao qi lai	31925
+四时	si shi	31920
+二十二	er shi er	31915
+十二年	shi er nian	31910
+句柄	ju bing	31907
+邯郸市	han dan shi	31895
+缝纫机	feng ren ji	31890
+新课标	xin ke biao	31860
+再一	zai yi	31855
+在基层	zai ji ceng	31850
+淮安市	huai an shi	31830
+芭蕾	ba lei	31830
+皮质	pi zhi	31825
+中院	zhong yuan	31820
+不愧是	bu kui shi	31815
+甘油	gan you	31815
+相望	xiang wang	31810
+草草	cao cao	31805
+在实践	zai shi jian	31795
+朴素的	pu su de	31775
+浮点数	fu dian shu	31770
+教徒	jiao tu	31765
+塞尔	sai er	31750
+牧羊犬	mu yang quan	31745
+人道主义	ren dao zhu yi	31735
+在客户	zai ke hu	31725
+农科院	nong ke yuan	31720
+他本人	ta ben ren	31710
+局域	ju yu	31710
+相间	xiang jian	31710
+标间	biao jian	31690
+爱了	ai le	31690
+铜陵	tong ling	31690
+手拉手	shou la shou	31685
+在西安	zai xi an	31655
+雷霆	lei ting	31655
+有更多	you geng duo	31645
+有专业	you zhuan ye	31625
+不显示	bu xian shi	31615
+你应	ni ying	31570
+在商业	zai shang ye	31560
+欢快	huan kuai	31540
+主任委员	zhu ren wei yuan	31535
+看不见的	kan bu jian de	31535
+到目前	dao mu qian	31530
+疑难问题	yi nan wen ti	31530
+在运行	zai yun xing	31505
+殆尽	dai jin	31485
+向日葵	xiang ri kui	31480
+破绽	po zhan	31475
+真的吗	zhen de ma	31465
+敬老院	jing lao yuan	31460
+软骨	ruan gu	31450
+多边	duo bian	31440
+富士通	fu shi tong	31440
+应考	ying kao	31425
+大手	da shou	31420
+石英	shi ying	31415
+一提	yi ti	31395
+临汾	lin fen	31395
+分不清	fen bu qing	31390
+北岸	bei an	31370
+在旅游	zai lv you	31365
+打不开	da bu kai	31330
+首要任务	shou yao ren wu	31325
+重构	chong gou	31315
+在山东	zai shan dong	31295
+注目	zhu mu	31290
+洗发水	xi fa shui	31290
+中意的	zhong yi de	31285
+外星	wai xing	31285
+上等兵	shang deng bing	31280
+被判处	bei pan chu	31265
+微电脑	wei dian nao	31260
+白纸	bai zhi	31240
+长长	chang chang	31235
+安居乐业	an ju le ye	31225
+死活	si huo	31225
+特级教师	te ji jiao shi	31215
+保定市	bao ding shi	31200
+未完	wei wan	31195
+前三名	qian san ming	31190
+两难	liang nan	31185
+莉莉	li li	31175
+国资	guo zi	31170
+教职员工	jiao zhi yuan gong	31150
+色相	se xiang	31140
+氧化物	yang hua wu	31130
+滴水	di shui	31130
+密密麻麻	mi mi ma ma	31125
+屏保	ping bao	31125
+娱乐休闲	yu le xiu xian	31120
+在发生	zai fa sheng	31115
+劲儿	jin er	31100
+房管局	fang guan ju	31100
+名册	ming ce	31085
+做一次	zuo yi ci	31075
+洞庭	dong ting	31070
+高校招生	gao xiao zhao sheng	31065
+晶莹剔透	jing ying ti tou	31060
+二十一	er shi yi	31055
+在广大	zai guang da	31050
+抱负	bao fu	31050
+附加费	fu jia fei	31035
+停靠	ting kao	31020
+结核	jie he	30990
+直通车	zhi tong che	30985
+手提	shou ti	30975
+人行	ren xing	30970
+口罩	kou zhao	30965
+羽绒	yu rong	30965
+准备金	zhun bei jin	30955
+听不懂	ting bu dong	30940
+与政治	yu zheng zhi	30935
+用功	yong gong	30935
+黑衣人	hei yi ren	30915
+奥林巴斯	ao lin ba si	30905
+上万	shang wan	30885
+提示符	ti shi fu	30885
+不重要	bu zhong yao	30865
+脚踏	jiao ta	30860
+多线	duo xian	30845
+连云港市	lian yun gang shi	30845
+绵阳	mian yang	30840
+风趣	feng qu	30840
+划算	hua suan	30835
+考察团	kao cha tuan	30830
+隔绝	ge jue	30830
+农牧	nong mu	30825
+吐鲁番	tu lu fan	30825
+在一片	zai yi pian	30815
+胡椒粉	hu jiao fen	30810
+设防	she fang	30790
+在巴黎	zai ba li	30785
+女同学	nv tong xue	30780
+遇难	yu nan	30780
+佳肴	jia yao	30770
+淋巴结	lin ba jie	30760
+谐音	xie yin	30755
+大计	da ji	30750
+先发	xian fa	30740
+初步设计	chu bu she ji	30735
+调速	tiao su	30735
+已过期	yi guo qi	30725
+温度计	wen du ji	30715
+这笔钱	zhe bi qian	30695
+共青团员	gong qing tuan yuan	30685
+兴衰	xing shuai	30665
+在比赛中	zai bi sai zhong	30640
+听不到	ting bu dao	30620
+掌上	zhang shang	30610
+大革命	da ge ming	30585
+是哪个	shi na ge	30575
+无影无踪	wu ying wu zong	30560
+有源	you yuan	30560
+肋骨	lei gu	30550
+对症	dui zheng	30545
+智能卡	zhi neng ka	30545
+难关	nan guan	30545
+多用户	duo yong hu	30535
+喧哗	xuan hua	30530
+人机	ren ji	30525
+写照	xie zhao	30520
+交易者	jiao yi zhe	30510
+在办公室	zai ban gong shi	30505
+自卫	zi wei	30505
+争辩	zheng bian	30485
+支气管炎	zhi qi guan yan	30485
+既定的	ji ding de	30485
+作响	zuo xiang	30475
+有很多人	you hen duo ren	30470
+复合肥	fu he fei	30465
+抨击	peng ji	30465
+有规律	you gui lv	30460
+职能作用	zhi neng zuo yong	30455
+逃逸	tao yi	30445
+据我	ju wo	30440
+年增加	nian zeng jia	30435
+那间	na jian	30435
+为例	wei li	30430
+大手笔	da shou bi	30425
+村村通	cun cun tong	30420
+注塑机	zhu su ji	30420
+荣辱观	rong ru guan	30420
+你放心	ni fang xin	30415
+太难	tai nan	30410
+法典	fa dian	30410
+科大	ke da	30405
+在现在	zai xian zai	30400
+新教材	xin jiao cai	30385
+外环	wai huan	30380
+该怎样	gai zen yang	30380
+肖像权	xiao xiang quan	30374
+有影响	you ying xiang	30370
+品行	pin xing	30365
+氯化	lv hua	30355
+上岸	shang an	30345
+大排骨	da pai gu	30330
+创造者	chuang zao zhe	30310
+周转率	zhou zhuan lv	30310
+照耀	zhao yao	30305
+年金	nian jin	30285
+悲惨	bei can	30270
+应变能力	ying bian neng li	30265
+引人入胜	yin ren ru sheng	30260
+越来越好	yue lai yue hao	30250
+进退	jin tui	30245
+大力弘扬	da li hong yang	30220
+没有想	mei you xiang	30220
+串通	chuan tong	30210
+好手	hao shou	30210
+象牙	xiang ya	30205
+顾不上	gu bu shang	30205
+临沂市	lin yi shi	30190
+抢注	qiang zhu	30190
+无可厚非	wu ke hou fei	30180
+大观	da guan	30160
+南大街	nan da jie	30140
+外向	wai xiang	30140
+鼎盛	ding sheng	30130
+企业法	qi ye fa	30110
+早知道	zao zhi dao	30110
+洗涤剂	xi di ji	30110
+新成员	xin cheng yuan	30105
+在大家	zai da jia	30100
+并肩	bing jian	30095
+澎湃	peng pai	30095
+你老	ni lao	30075
+家常	jia chang	30075
+有志于	you zhi yu	30070
+本学科	ben xue ke	30070
+沃尔沃	wo er wo	30070
+甜甜	tian tian	30070
+老龄	lao ling	30065
+本分	ben fen	30060
+主任	zhu ren	30047
+在欧美	zai ou mei	30045
+好意思	hao yi si	30045
+小排骨	xiao pai gu	30030
+在平时	zai ping shi	30025
+满满	man man	30020
+安装包	an zhuang bao	30016
+检察长	jian cha zhang	30015
+特异	te yi	30015
+收买	shou mai	30000
+不凡	bu fan	29999
+行径	xing jing	29995
+好意	hao yi	29975
+金沙江	jin sha jiang	29970
+代数	dai shu	29965
+单是	dan shi	29965
+各族	ge zu	29965
+门禁	men jin	29965
+天蝎	tian xie	29955
+诗篇	shi pian	29955
+不包含	bu bao han	29945
+喀什	ka shi	29945
+得把	dei ba	29905
+脚趾	jiao zhi	29905
+这有	zhe you	29895
+在车上	zai che shang	29885
+拉丝儿	la si er	29850
+纺织业	fang zhi ye	29840
+下拉	xia la	29815
+私家	si jia	29810
+适用性	shi yong xing	29795
+大帝	da di	29785
+谱写	pu xie	29770
+转折点	zhuan zhe dian	29765
+很冷	hen leng	29745
+校本	jiao ben	29745
+龙江	long jiang	29740
+有目共睹	you mu gong du	29730
+这两位	zhe liang wei	29715
+过问	guo wen	29710
+囊肿	nang zhong	29695
+种群	zhong qun	29690
+小飞	xiao fei	29685
+节后	jie hou	29685
+去啊	qu a	29680
+而归	er gui	29670
+菲亚特	fei ya te	29670
+大口	da kou	29665
+路易	lu yi	29660
+甲板	jia ban	29635
+张国荣	zhang guo rong	29630
+马来	ma lai	29625
+不复	bu fu	29615
+玩儿	wan er	29605
+买点	mai dian	29600
+在考试	zai kao shi	29595
+过几天	guo ji tian	29590
+不言	bu yan	29530
+九九	jiu jiu	29530
+学学	xue xue	29515
+海鸥	hai ou	29505
+不均匀	bu jun yun	29485
+布鲁斯	bu lu si	29475
+争霸	zheng ba	29460
+得不偿失	de bu chang shi	29455
+一汽大众	yi qi da zhong	29450
+活儿	huo er	29450
+履行义务	lv xing yi wu	29445
+驱逐	qu zhu	29420
+飘扬	piao yang	29390
+受欢迎的	shou huan ying de	29385
+住所地	zhu suo di	29370
+光栅	guang shan	29370
+在临床	zai lin chuang	29370
+不透	bu tou	29365
+右下	you xia	29365
+女声	nv sheng	29355
+初步形成	chu bu xing cheng	29345
+山海	shan hai	29345
+性疾病	xing ji bing	29345
+北大街	bei da jie	29340
+线路板	xian lu ban	29340
+全系统	quan xi tong	29330
+狂犬病	kuang quan bing	29315
+同一时间	tong yi shi jian	29310
+马赛克	ma sai ke	29305
+从头到尾	cong tou dao wei	29295
+五条	wu tiao	29290
+孩儿	hai er	29285
+上半场	shang ban chang	29280
+一星	yi xing	29275
+与政策	yu zheng ce	29275
+可再	ke zai	29260
+五分	wu fen	29255
+推敲	tui qiao	29250
+考上了	kao shang le	29245
+肩负着	jian fu zhe	29245
+无味	wu wei	29220
+透漏出	tou lou chu	29200
+售票处	shou piao chu	29195
+跳起	tiao qi	29190
+中科	zhong ke	29150
+掉下来	diao xia lai	29150
+谷歌	gu ge	29145
+通则	tong ze	29145
+小伙	xiao huo	29140
+军校	jun xiao	29135
+服了	fu le	29125
+硫化	liu hua	29105
+创始	chuang shi	29095
+有相应	you xiang ying	29095
+二级域名	er ji yu ming	29085
+淋巴细胞	lin ba xi bao	29080
+榜上	bang shang	29070
+上学期	shang xue qi	29060
+盛典	sheng dian	29045
+军士	jun shi	29035
+清真	qing zhen	29035
+衰竭	shuai jie	29010
+家居	jia ju	28998
+在数据	zai shu ju	28990
+之差	zhi cha	28980
+定金	ding jin	28980
+非国有	fei guo you	28980
+在一般	zai yi ban	28975
+束手无策	shu shou wu ce	28975
+没看到	mei kan dao	28970
+不打折	bu da zhe	28965
+数理	shu li	28955
+有价值	you jia zhi	28955
+倾销	qing xiao	28930
+下学期	xia xue qi	28920
+不低	bu di	28910
+慈溪市	ci xi shi	28895
+裁定书	cai ding shu	28891
+车床	che chuang	28885
+白皮书	bai pi shu	28880
+一国两制	yi guo liang zhi	28875
+如梦	ru meng	28870
+不差	bu cha	28865
+不客气	bu ke qi	28860
+工会工作	gong hui gong zuo	28860
+阅览数	yue lan shu	28850
+等一下	deng yi xia	28835
+河西区	he xi qu	28830
+耕地面积	geng di mian ji	28810
+在各级	zai ge ji	28800
+正派	zheng pai	28800
+在某种	zai mou zhong	28795
+省政协	sheng zheng xie	28795
+四合院	si he yuan	28780
+千家	qian jia	28740
+无益	wu yi	28735
+加以解决	jia yi jie jue	28725
+点对点	dian dui dian	28710
+十字架	shi zi jia	28700
+在工业	zai gong ye	28695
+在考虑	zai kao lv	28690
+可持续的	ke chi xu de	28685
+大江南北	da jiang nan bei	28685
+被称作	bei cheng zuo	28670
+构造器	gou zao qi	28651
+新乡市	xin xiang shi	28650
+周公	zhou gong	28645
+十八日	shi ba ri	28635
+私有化	si you hua	28620
+少先队员	shao xian dui yuan	28615
+更重	geng zhong	28615
+到晚	dao wan	28600
+有什么事	you shen me shi	28590
+春色	chun se	28520
+偿付	chang fu	28515
+三部曲	san bu qu	28505
+湛江市	zhan jiang shi	28505
+从今天	cong jin tian	28490
+电解铝	dian jie lv	28470
+以最快	yi zui kuai	28460
+殷勤	yin qin	28455
+清热解毒	qing re jie du	28450
+直言	zhi yan	28450
+大名鼎鼎	da ming ding ding	28440
+铁路局	tie lu ju	28420
+看守所	kan shou suo	28418
+大同小异	da tong xiao yi	28415
+我并没有	wo bing mei you	28410
+天人	tian ren	28390
+二叉树	er cha shu	28380
+洞察力	dong cha li	28380
+何事	he shi	28375
+私家车	si jia che	28365
+去哪里	qu na li	28355
+多功能厅	duo gong neng ting	28345
+做这个	zuo zhe ge	28325
+清真寺	qing zhen si	28325
+而外	er wai	28325
+别具一格	bie ju yi ge	28310
+先不	xian bu	28305
+该不该	gai bu gai	28300
+晶莹的	jing ying de	28280
+我明白了	wo ming bai le	28270
+重创	zhong chuang	28270
+得住	de zhu	28255
+粽子	zong zi	28255
+听了	ting le	28246
+兴业银行	xing ye yin hang	28245
+内部类	nei bu lei	28241
+西游	xi you	28220
+在每年	zai mei nian	28215
+来不及了	lai bu ji le	28215
+清的	qing de	28210
+风月	feng yue	28210
+佳节	jia jie	28195
+军委	jun wei	28190
+可支持	ke zhi chi	28190
+前所	qian suo	28180
+单号	dan hao	28170
+达人	da ren	28160
+刚开	gang kai	28130
+二十三	er shi san	28125
+大兴区	da xing qu	28125
+杨梅	yang mei	28115
+农牧业	nong mu ye	28080
+大话西游	da hua xi you	28070
+旗舰店	qi jian dian	28065
+开一个	kai yi ge	28060
+提要	ti yao	28060
+公有	gong you	28055
+辛勤劳动	xin qin lao dong	28050
+忘了	wang le	28045
+拐杖	guai zhang	28030
+有市场	you shi chang	28030
+在制作	zai zhi zuo	28020
+新发现	xin fa xian	28015
+都出现	dou chu xian	28010
+买不起	mai bu qi	27995
+右下角	you xia jiao	27990
+门内	men nei	27990
+朝气	zhao qi	27985
+红河	hong he	27980
+大中专	da zhong zhuan	27975
+无一例外	wu yi li wai	27975
+功名	gong ming	27965
+分隔符	fen ge fu	27962
+工学院	gong xue yuan	27955
+如玉	ru yu	27945
+简章	jian zhang	27935
+球拍	qiu pai	27915
+见不到	jian bu dao	27915
+重组	chong zu	27911
+一新	yi xin	27910
+在一边	zai yi bian	27900
+第七次	di qi ci	27900
+两分钟	liang fen zhong	27895
+乳酸	ru suan	27895
+南开区	nan kai qu	27890
+结业证书	jie ye zheng shu	27890
+后劲	hou jin	27880
+后劲儿	hou jin er	27880
+就发生	jiu fa sheng	27875
+乙酸	yi suan	27835
+才智	cai zhi	27835
+当头	dang tou	27815
+陵园	ling yuan	27810
+我老婆	wo lao po	27800
+不充分	bu chong fen	27795
+无水	wu shui	27795
+贺岁	he sui	27785
+统治	tong zhi	27781
+顾不得	gu bu de	27780
+女主人	nv zhu ren	27765
+被认定	bei ren ding	27765
+物资	wu zi	27758
+怕了	pa le	27745
+鞍山市	an shan shi	27740
+不乱	bu luan	27725
+有创意	you chuang yi	27720
+防治法	fang zhi fa	27715
+内燃机	nei ran ji	27695
+没的	mei de	27695
+在出现	zai chu xian	27675
+大庆市	da qing shi	27670
+三万元	san wan yuan	27655
+郁金香	yu jin xiang	27650
+像我们	xiang wo men	27645
+乡里	xiang li	27575
+而异	er yi	27565
+供销	gong xiao	27555
+鸦片	ya pian	27555
+前十名	qian shi ming	27545
+在新疆	zai xin jiang	27535
+翩翩	pian pian	27530
+黏膜	nian mo	27515
+五星	wu xing	27510
+知心	zhi xin	27505
+满面	man mian	27500
+学园	xue yuan	27465
+把一些	ba yi xie	27445
+占全省	zhan quan sheng	27435
+遮阳	zhe yang	27430
+顾忌	gu ji	27425
+四通八达	si tong ba da	27420
+论者	lun zhe	27420
+领事	ling shi	27395
+智能型	zhi neng xing	27390
+离家出走	li jia chu zou	27385
+在等待	zai deng dai	27380
+省人事厅	sheng ren shi ting	27375
+防辐射	fang fu she	27375
+新变化	xin bian hua	27370
+行啊	xing a	27370
+舰艇	jian ting	27365
+闪亮的	shan liang de	27365
+我老	wo lao	27360
+脑后	nao hou	27350
+挨打	ai da	27340
+十条	shi tiao	27335
+响的	xiang de	27335
+掌上电脑	zhang shang dian nao	27320
+优胜劣汰	you sheng lie tai	27310
+在实现	zai shi xian	27310
+税后	shui hou	27310
+类推	lei tui	27310
+小女	xiao nv	27305
+小虎	xiao hu	27285
+由得	you de	27280
+听不	ting bu	27250
+金丝	jin si	27250
+不感兴趣	bu gan xing qu	27240
+五里	wu li	27230
+不哭	bu ku	27215
+当家做主	dang jia zuo zhu	27215
+封信	feng xin	27205
+大数据	da shu ju	27185
+等几天	deng ji tian	27175
+有感	you gan	27170
+龙井	long jing	27165
+商品名	shang pin ming	27145
+受教育者	shou jiao yu zhe	27140
+新形象	xin xing xiang	27130
+虾仁	xia ren	27130
+理查德	li cha de	27125
+请人	qing ren	27120
+不参与	bu can yu	27105
+荣辱	rong ru	27105
+各样	ge yang	27100
+管控	guan kong	27100
+有道	you dao	27095
+驰名	chi ming	27090
+肇事	zhao shi	27080
+茯苓	fu ling	27080
+事变	shi bian	27075
+更优	geng you	27070
+连环画	lian huan hua	27065
+显微	xian wei	27060
+洪山区	hong shan qu	27055
+这两者	zhe liang zhe	27055
+在相关	zai xiang guan	27040
+半场	ban chang	27030
+有那么多	you na me duo	27025
+逊色	xun se	27025
+退伍	tui wu	27020
+暂行	zan xing	27015
+越少	yue shao	26995
+一式三份	yi shi san fen	26985
+精工	jing gong	26980
+原生态	yuan sheng tai	26960
+有回复	you hui fu	26960
+被逼	bei bi	26950
+正因	zheng yin	26935
+亲生	qin sheng	26930
+在科技	zai ke ji	26930
+在市区	zai shi qu	26900
+扫地	sao di	26900
+非商业	fei shang ye	26900
+工作会	gong zuo hui	26885
+加权	jia quan	26870
+新浪	xin lang	26854
+马鞍山市	ma an shan shi	26845
+折射出	zhe she chu	26840
+最前沿	zui qian yan	26835
+林志玲	lin zhi ling	26825
+五彩缤纷	wu cai bin fen	26800
+本系列	ben xi lie	26790
+代理权	dai li quan	26785
+一言不发	yi yan bu fa	26775
+没找到	mei zhao dao	26765
+中后期	zhong hou qi	26755
+从那以后	cong na yi hou	26745
+重演	chong yan	26735
+超群	chao qun	26675
+风风雨雨	feng feng yu yu	26675
+到处都	dao chu dou	26660
+有感情	you gan qing	26655
+举一反三	ju yi fan san	26650
+会更好	hui geng hao	26615
+病原	bing yuan	26610
+核电站	he dian zhan	26605
+山海关	shan hai guan	26600
+纯收入	chun shou ru	26580
+敌对	di dui	26575
+同感	tong gan	26560
+支部书记	zhi bu shu ji	26555
+在资源	zai zi yuan	26550
+下半场	xia ban chang	26545
+随地	sui di	26545
+高能	gao neng	26545
+数人	shu ren	26540
+千百	qian bai	26535
+预订电话	yu ding dian hua	26530
+及其制品	ji qi zhi pin	26525
+能到	neng dao	26520
+冰封	bing feng	26515
+水利	shui li	26515
+峭壁	qiao bi	26505
+与广大	yu guang da	26490
+在数	zai shu	26460
+帮帮	bang bang	26460
+狙击	ju ji	26455
+省委常委	sheng wei chang wei	26445
+你最喜欢	ni zui xi huan	26430
+法西斯	fa xi si	26420
+猛烈的	meng lie de	26420
+在国民	zai guo min	26410
+从现在	cong xian zai	26405
+学前	xue qian	26400
+有保证	you bao zheng	26395
+高品位	gao pin wei	26395
+党史	dang shi	26380
+淮海	huai hai	26380
+安庆市	an qing shi	26375
+哆嗦	duo suo	26365
+采购网	cai gou wang	26355
+骨质疏松	gu zhi shu song	26355
+硝酸	xiao suan	26340
+买菜	mai cai	26335
+在加拿大	zai jia na da	26335
+博物	bo wu	26325
+下不	xia bu	26320
+不单	bu dan	26315
+由上海	you shang hai	26315
+三餐	san can	26300
+意思了	yi si le	26290
+红烧	hong shao	26285
+碳酸钙	tan suan gai	26283
+匀称	yun chen	26280
+丹尼尔	dan ni er	26255
+以提供	yi ti gong	26255
+耐火	nai huo	26245
+洋溢	yang yi	26235
+在法定	zai fa ding	26230
+在当代	zai dang dai	26215
+小飞侠	xiao fei xia	26215
+糜烂	mi lan	26215
+花花公子	hua hua gong zi	26215
+克星	ke xing	26210
+自力更生	zi li geng sheng	26210
+按一定	an yi ding	26205
+之际	zhi ji	26200
+整的	zheng de	26200
+千岛湖	qian dao hu	26185
+纺织行业	fang zhi hang ye	26175
+瞧不起	qiao bu qi	26170
+总工会	zong gong hui	26166
+麻辣烫	ma la tang	26155
+毫不犹豫	hao bu you yu	26145
+被拆迁人	bei chai qian ren	26144
+在办公	zai ban gong	26135
+外向型	wai xiang xing	26130
+有责任心	you ze ren xin	26130
+苍穹	cang qiong	26120
+勤俭	qin jian	26115
+试一下	shi yi xia	26115
+广发	guang fa	26110
+在三个	zai san ge	26100
+回龙观	hui long guan	26090
+徐家汇	xu jia hui	26085
+十二日	shi er ri	26070
+生殖健康	sheng zhi jian kang	26065
+越来越小	yue lai yue xiao	26055
+陆家嘴	lu jia zui	26055
+之徒	zhi tu	26050
+总指挥	zong zhi hui	26025
+在本市	zai ben shi	26015
+在新闻	zai xin wen	26000
+宜居	yi ju	26000
+教务	jiao wu	25995
+符合法律	fu he fa lv	25995
+党派	dang pai	25960
+无理	wu li	25960
+震慑	zhen she	25955
+生过	sheng guo	25945
+区块	qu kuai	25940
+区块儿	qu kuai er	25940
+在每一个	zai mei yi ge	25940
+童心	tong xin	25940
+近两年来	jin liang nian lai	25940
+间谍软件	jian die ruan jian	25940
+共进	gong jin	25935
+售货员	shou huo yuan	25935
+加一个	jia yi ge	25930
+重工	zhong gong	25925
+水蜜桃	shui mi tao	25919
+报应	bao ying	25910
+格兰仕	ge lan shi	25905
+放不下	fang bu xia	25895
+喝一杯	he yi bei	25885
+在新加坡	zai xin jia po	25885
+领事馆	ling shi guan	25875
+工会主席	gong hui zhu xi	25870
+紫光	zi guang	25870
+久远	jiu yuan	25850
+心电图	xin dian tu	25845
+不外乎	bu wai hu	25840
+布莱尔	bu lai er	25840
+已定	yi ding	25835
+我行我素	wo xing wo su	25805
+非主流	fei zhu liu	25765
+进销存	jin xiao cun	25760
+交响曲	jiao xiang qu	25735
+后半	hou ban	25735
+就开	jiu kai	25735
+又快又好	you kuai you hao	25730
+有什么用	you shen me yong	25725
+分局	fen ju	25707
+优异成绩	you yi cheng ji	25695
+未成	wei cheng	25695
+不值	bu zhi	25675
+一百多	yi bai duo	25665
+大头贴	da tou tie	25665
+天主	tian zhu	25665
+大佛	da fo	25660
+跋涉	ba she	25655
+计量	ji liang	25641
+八条	ba tiao	25630
+立方	li fang	25625
+阿波罗	a bo luo	25625
+周内	zhou nei	25615
+不喝	bu he	25610
+回过神来	hui guo shen lai	25610
+海阔天空	hai kuo tian kong	25610
+国务委员	guo wu wei yuan	25600
+差一点	cha yi dian	25580
+绷带	beng dai	25545
+你怎么了	ni zen me le	25535
+铁丝	tie si	25525
+不散	bu san	25520
+辛劳	xin lao	25520
+境遇	jing yu	25510
+夹具	jia ju	25510
+工程学	gong cheng xue	25480
+看车	kan che	25475
+天安门	tian an men	25460
+红心	hong xin	25460
+之命	zhi ming	25445
+举重	ju zhong	25425
+之数	zhi shu	25395
+十八岁	shi ba sui	25395
+贵重物品	gui zhong wu pin	25385
+起舞	qi wu	25375
+采购项目	cai gou xiang mu	25360
+无话可说	wu hua ke shuo	25355
+一朝	yi chao	25340
+在资金	zai zi jin	25320
+情深	qing shen	25320
+可及	ke ji	25310
+一付	yi fu	25305
+对症下药	dui zheng xia yao	25300
+第四	di si	25300
+政局	zheng ju	25295
+胡椒	hu jiao	25295
+画法	hua fa	25285
+驱逐舰	qu zhu jian	25280
+冲撞	chong zhuang	25265
+常理	chang li	25260
+释迦牟尼	shi jia mou ni	25255
+派生	pai sheng	25240
+下拉菜单	xia la cai dan	25230
+有异	you yi	25225
+农用地	nong yong di	25220
+在医疗	zai yi liao	25210
+有经验	you jing yan	25210
+算不上	suan bu shang	25185
+线段	xian duan	25175
+涡轮	wo lun	25170
+前三季度	qian san ji du	25165
+水土	shui tu	25155
+宇航员	yu hang yuan	25150
+前两个	qian liang ge	25135
+酒泉	jiu quan	25135
+第七节	di qi jie	25130
+信服	xin fu	25120
+括号	kuo hao	25115
+娱乐设施	yu le she shi	25110
+有本事	you ben shi	25110
+端午节	duan wu jie	25105
+数十个	shu shi ge	25095
+堵车	du che	25085
+为学	wei xue	25075
+亲和	qin he	25075
+十进制	shi jin zhi	25067
+可操作	ke cao zuo	25065
+自大	zi da	25060
+饱和度	bao he du	25055
+倒车	dao che	25050
+这两项	zhe liang xiang	25040
+上她	shang ta	25030
+开庭审理	kai ting shen li	25025
+代表人	dai biao ren	25015
+灭火器	mie huo qi	25010
+后备	hou bei	24995
+像我这样	xiang wo zhe yang	24990
+知性	zhi xing	24990
+受保护	shou bao hu	24980
+大得多	da de duo	24970
+加一	jia yi	24960
+味儿	wei er	24950
+十二指肠	shi er zhi chang	24935
+无损	wu sun	24935
+日本经济	ri ben jing ji	24935
+会战	hui zhan	24930
+与生态	yu sheng tai	24915
+软软	ruan ruan	24910
+订票电话	ding piao dian hua	24905
+在政策	zai zheng ce	24890
+在西藏	zai xi zang	24890
+水利建设	shui li jian she	24885
+保税	bao shui	24880
+肾炎	shen yan	24880
+近亲属	jin qin shu	24880
+为什么说	wei shen me shuo	24875
+娱乐性	yu le xing	24855
+往昔	wang xi	24855
+重来	chong lai	24855
+磁铁	ci tie	24850
+评论员	ping lun yuan	24845
+在选购	zai xuan gou	24830
+软硬	ruan ying	24830
+二万	er wan	24825
+不具	bu ju	24820
+绵阳市	mian yang shi	24815
+镀膜	du mo	24800
+十四日	shi si ri	24785
+想得到	xiang de dao	24785
+后备干部	hou bei gan bu	24765
+在各大	zai ge da	24765
+在保护	zai bao hu	24755
+小朋友们	xiao peng you men	24745
+玉女	yu nv	24745
+大厅	da ting	24739
+未发	wei fa	24735
+二十多	er shi duo	24725
+驶入	shi ru	24720
+有啊	you a	24710
+有规定	you gui ding	24710
+很可能会	hen ke neng hui	24700
+拍打	pai da	24700
+摸了摸	mo le mo	24680
+游击	you ji	24660
+半透明	ban tou ming	24650
+大同市	da tong shi	24640
+中高层	zhong gao ceng	24635
+超导	chao dao	24635
+告白	gao bai	24625
+不厌其烦	bu yan qi fan	24620
+不均	bu jun	24620
+过不去	guo bu qu	24615
+与发达	yu fa da	24610
+与电脑	yu dian nao	24610
+不相同	bu xiang tong	24605
+倒不	dao bu	24600
+大肠	da chang	24600
+常青	chang qing	24585
+大草原	da cao yuan	24565
+红宝石	hong bao shi	24565
+在机场	zai ji chang	24550
+就一个	jiu yi ge	24550
+省委书记	sheng wei shu ji	24545
+不统一	bu tong yi	24540
+狰狞	zheng ning	24540
+新街口	xin jie kou	24520
+娱乐业	yu le ye	24505
+无纺布	wu fang bu	24500
+电子城	dian zi cheng	24470
+核问题	he wen ti	24460
+西直门	xi zhi men	24460
+葵花	kui hua	24450
+不接	bu jie	24445
+不均衡	bu jun heng	24435
+冷凝	leng ning	24435
+穿衣服	chuan yi fu	24430
+中标	zhong biao	24426
+有学者	you xue zhe	24425
+行医	xing yi	24420
+清清	qing qing	24405
+南京路	nan jing lu	24390
+推送	tui song	24384
+大中华区	da zhong hua qu	24370
+按一下	an yi xia	24360
+颐和园	yi he yuan	24350
+热电	re dian	24320
+掌上明珠	zhang shang ming zhu	24313
+一氧化碳	yi yang hua tan	24305
+电解质	dian jie zhi	24305
+女鬼	nv gui	24295
+挡不住	dang bu zhu	24295
+人教	ren jiao	24290
+在历史上	zai li shi shang	24290
+走下去	zou xia qu	24290
+遥遥	yao yao	24280
+公差	gong cha	24275
+在床	zai chuang	24260
+据我所知	ju wo suo zhi	24260
+罗斯福	luo si fu	24250
+妖魔	yao mo	24245
+中肯	zhong ken	24240
+越秀区	yue xiu qu	24230
+晚安	wan an	24220
+鸦片战争	ya pian zhan zheng	24220
+人类学	ren lei xue	24215
+太慢	tai man	24210
+百花齐放	bai hua qi fang	24210
+税前	shui qian	24205
+千百年来	qian bai nian lai	24185
+吃不	chi bu	24180
+演义	yan yi	24180
+在西部	zai xi bu	24175
+老太婆	lao tai po	24175
+自以为是	zi yi wei shi	24175
+米尔	mi er	24170
+赵家人	zhao jia ren	24170
+有特别	you te bie	24165
+一进门	yi jin men	24160
+房管	fang guan	24150
+我帮	wo bang	24140
+科威特	ke wei te	24125
+暂住	zan zhu	24115
+神经病	shen jing bing	24100
+帮帮忙	bang bang mang	24095
+税前扣除	shui qian kou chu	24095
+大行其道	da xing qi dao	24085
+一发	yi fa	24070
+采购中心	cai gou zhong xin	24070
+方程式	fang cheng shi	24065
+爆竹	bao zhu	24050
+阜阳市	fu yang shi	24045
+暂住证	zan zhu zheng	24030
+中高端	zhong gao duan	23990
+头儿	tou er	23985
+缝纫	feng ren	23985
+赶不上	gan bu shang	23985
+好了吗	hao le ma	23965
+统战	tong zhan	23930
+丽水市	li shui shi	23925
+在全面	zai quan mian	23915
+不确定的	bu que ding de	23905
+口舌	kou she	23905
+以优质	yi you zhi	23900
+建国以来	jian guo yi lai	23900
+忙得	mang de	23900
+忙得都	mang de dou	23900
+糖尿病的	tang niao bing de	23900
+院所	yuan suo	23900
+两不误	liang bu wu	23890
+卡塔尔	ka ta er	23890
+狙击手	ju ji shou	23885
+纺织机械	fang zhi ji xie	23870
+北师大	bei shi da	23855
+窃听器	qie ting qi	23855
+抗病	kang bing	23845
+缔约	di yue	23840
+额定电压	e ding dian ya	23840
+一统	yi tong	23820
+木制品	mu zhi pin	23815
+语法	yu fa	23813
+常量	chang liang	23810
+再就是	zai jiu shi	23800
+可真是	ke zhen shi	23800
+核算	he suan	23790
+在商品	zai shang pin	23780
+票面	piao mian	23770
+一关	yi guan	23765
+实用价值	shi yong jia zhi	23760
+亲生父母	qin sheng fu mu	23753
+傻傻的	sha sha de	23745
+在面试	zai mian shi	23745
+甚少	shen shao	23745
+疏松	shu song	23745
+退伍军人	tui wu jun ren	23745
+与传播	yu chuan bo	23740
+险恶	xian e	23730
+我帮你	wo bang ni	23715
+一汽丰田	yi qi feng tian	23710
+以保障	yi bao zhang	23695
+属地	shu di	23690
+尽心尽力	jin xin jin li	23685
+认错	ren cuo	23685
+一平	yi ping	23675
+数以	shu yi	23670
+公有住房	gong you zhu fang	23665
+他本身	ta ben shen	23660
+气概	qi gai	23650
+收银员	shou yin yuan	23645
+无间	wu jian	23645
+有性	you xing	23640
+官僚主义	guan liao zhu yi	23635
+我一样	wo yi yang	23635
+纪检	ji jian	23630
+省级重点	sheng ji zhong dian	23625
+与地面	yu di mian	23620
+奖状	jiang zhuang	23600
+顺差	shun cha	23600
+元宵	yuan xiao	23590
+尽心	jin xin	23585
+就等	jiu deng	23580
+不计其数	bu ji qi shu	23565
+白话	bai hua	23560
+在江苏	zai jiang su	23555
+地坪	di ping	23555
+绿灯	lv deng	23555
+重金	zhong jin	23555
+等下	deng xia	23550
+萧条	xiao tiao	23550
+可扩展	ke kuo zhan	23530
+原油价格	yuan you jia ge	23525
+总成本	zong cheng ben	23520
+耐火材料	nai huo cai liao	23520
+边看	bian kan	23510
+我一下	wo yi xia	23505
+隔阂	ge he	23500
+就提出	jiu ti chu	23495
+不记得	bu ji de	23480
+不认	bu ren	23450
+肯尼亚	ken ni ya	23450
+在提供	zai ti gong	23445
+临界	lin jie	23440
+好学生	hao xue sheng	23435
+从现在起	cong xian zai qi	23420
+重定向	chong ding xiang	23420
+全心	quan xin	23410
+大肠杆菌	da chang gan jun	23405
+有成	you cheng	23400
+电热水器	dian re shui qi	23400
+天人合一	tian ren he yi	23395
+潺潺	chan chan	23395
+不坏	bu huai	23375
+舟山市	zhou shan shi	23370
+既定	ji ding	23360
+新浪娱乐	xin lang yu le	23355
+宇航	yu hang	23345
+最出色	zui chu se	23340
+日本企业	ri ben qi ye	23330
+兵马	bing ma	23320
+之家	zhi jia	23315
+台式电脑	tai shi dian nao	23305
+入内	ru nei	23290
+洗面奶	xi mian nai	23290
+雪莲	xue lian	23290
+把握住	ba wo zhu	23285
+大吉	da ji	23270
+但只有	dan zhi you	23260
+开开心心	kai kai xin xin	23245
+心不在焉	xin bu zai yan	23245
+人行道	ren xing dao	23235
+含水量	han shui liang	23235
+谐波	xie bo	23230
+上证指数	shang zheng zhi shu	23225
+从政	cong zheng	23220
+在南方	zai nan fang	23215
+快照	kuai zhao	23215
+变送器	bian song qi	23200
+大富豪	da fu hao	23198
+光合作用	guang he zuo yong	23185
+四通	si tong	23185
+除此以外	chu ci yi wai	23165
+宜兴市	yi xing shi	23155
+激化	ji hua	23155
+优选	you xuan	23150
+在近期	zai jin qi	23145
+重阳	chong yang	23145
+不自然	bu zi ran	23140
+大观园	da guan yuan	23130
+宫颈癌	gong jing ai	23125
+玩儿转	wan er zhuan	23115
+洗发	xi fa	23110
+大脚	da jiao	23105
+合唱团	he chang tuan	23090
+管内	guan nei	23090
+商榷	shang que	23085
+傻傻	sha sha	23070
+在每次	zai mei ci	23070
+有理想	you li xiang	23070
+延庆	yan qing	23055
+有生命	you sheng ming	23040
+登记日	deng ji ri	23040
+董事局	dong shi ju	23030
+菱形	ling xing	23020
+受到限制	shou dao xian zhi	23015
+脱贫	tuo pin	23005
+乌斯	wu si	22995
+必修	bi xiu	22995
+一星会员	yi xing hui yuan	22990
+在新世纪	zai xin shi ji	22990
+检查站	jian cha zhan	22990
+棍子	gun zi	22990
+城楼	cheng lou	22980
+白费	bai fei	22980
+在网吧	zai wang ba	22975
+无价	wu jia	22970
+乌龙	wu long	22955
+忐忑	tan te	22945
+智能家居	zhi neng jia ju	22945
+没看见	mei kan jian	22935
+本页	ben ye	22933
+算不算	suan bu suan	22920
+副主编	fu zhu bian	22905
+在冬季	zai dong ji	22895
+三合一	san he yi	22890
+亲眼	qin yan	22885
+可可西里	ke ke xi li	22880
+搞不好	gao bu hao	22880
+云端	yun duan	22860
+中日关系	zhong ri guan xi	22845
+非专业	fei zhuan ye	22830
+未注明	wei zhu ming	22825
+很会	hen hui	22820
+政体	zheng ti	22820
+圣保罗	sheng bao luo	22815
+非公开	fei gong kai	22815
+高技能	gao ji neng	22815
+橡胶	xiang jiao	22808
+售楼处	shou lou chu	22800
+日本人的	ri ben ren de	22800
+高粱	gao liang	22795
+已完	yi wan	22790
+不需	bu xu	22781
+切身	qie shen	22780
+纺织企业	fang zhi qi ye	22780
+请参见	qing can jian	22780
+轻快	qing kuai	22780
+被调查者	bei diao cha zhe	22775
+拉拢	la long	22770
+吃喝玩乐	chi he wan le	22755
+主播	zhu bo	22725
+多伦多	duo lun duo	22725
+小城市	xiao cheng shi	22720
+未发生	wei fa sheng	22715
+二分之一	er fen zhi yi	22710
+比价	bi jia	22710
+痴呆	chi dai	22710
+诺斯	nuo si	22710
+赛跑	sai pao	22710
+批处理	pi chu li	22705
+冒犯	mao fan	22700
+性关系	xing guan xi	22700
+水面上	shui mian shang	22700
+天安	tian an	22695
+统治阶级	tong zhi jie ji	22690
+下半身	xia ban shen	22685
+小蜜蜂	xiao mi feng	22680
+单元测试	dan yuan ce shi	22677
+不堪设想	bu kan she xiang	22645
+过不了	guo bu liao	22640
+花的	hua de	22630
+克拉玛依	ke la ma yi	22625
+短小	duan xiao	22625
+有风	you feng	22615
+透镜	tou jing	22615
+准考证号	zhun kao zheng hao	22605
+卡西欧	ka xi ou	22600
+猪蹄	zhu ti	22595
+大中华	da zhong hua	22590
+大不相同	da bu xiang tong	22585
+小天使	xiao tian shi	22580
+忠于职守	zhong yu zhi shou	22570
+有哪	you na	22570
+升学率	sheng xue lv	22560
+这两个字	zhe liang ge zi	22560
+与公共	yu gong gong	22555
+八仙	ba xian	22555
+进制	jin zhi	22547
+吨位	dun wei	22545
+绿水	lv shui	22545
+钢丝绳	gang si sheng	22540
+没听	mei ting	22525
+第三十	di san shi	22525
+不关	bu guan	22520
+生根	sheng gen	22520
+贫富差距	pin fu cha ju	22505
+科院	ke yuan	22490
+小新	xiao xin	22465
+教科研	jiao ke yan	22465
+老同学	lao tong xue	22465
+越来越近	yue lai yue jin	22460
+央企	yang qi	22450
+布袋	bu dai	22450
+再说吧	zai shuo ba	22430
+好可爱	hao ke ai	22425
+怨言	yuan yan	22425
+用一些	yong yi xie	22425
+面罩	mian zhao	22425
+球赛	qiu sai	22415
+行不行	xing bu xing	22410
+携带者	xie dai zhe	22400
+马鞍	ma an	22400
+全貌	quan mao	22385
+情景模式	qing jing mo shi	22385
+老区	lao qu	22385
+排行榜	pai hang bang	22373
+在当	zai dang	22360
+数以万计	shu yi wan ji	22360
+这部	zhe bu	22343
+积木	ji mu	22335
+出了事	chu le shi	22330
+在广西	zai guang xi	22320
+有几分	you ji fen	22320
+不亦乐乎	bu yi le hu	22315
+心心	xin xin	22310
+防盗报警	fang dao bao jing	22310
+上证	shang zheng	22305
+家居装饰	jia ju zhuang shi	22290
+联欢	lian huan	22290
+好得	hao de	22285
+安德鲁	an de lu	22285
+千年	qian nian	22277
+在东北	zai dong bei	22270
+一城	yi cheng	22260
+一季	yi ji	22260
+南阳市	nan yang shi	22260
+一开	yi kai	22235
+两分	liang fen	22235
+前十	qian shi	22222
+即时	ji shi	22222
+对嘛	dui ma	22222
+来得	lai de	22222
+香锅	xiang guo	22222
+又爱又恨	you ai you hen	22220
+在心上	zai xin shang	22210
+没意思	mei yi si	22205
+花岗石	hua gang shi	22195
+在相当	zai xiang dang	22190
+联运	lian yun	22190
+百分之十	bai fen zhi shi	22185
+有高有低	you gao you di	22180
+进行曲	jin xing qu	22175
+教育法	jiao yu fa	22170
+连珠	lian zhu	22165
+说一声	shuo yi sheng	22160
+起居	qi ju	22160
+司仪	si yi	22155
+钟情	zhong qing	22135
+倒数	dao shu	22125
+测试用例	ce shi yong li	22124
+游乐场	you le chang	22120
+勤政	qin zheng	22115
+别有一番	bie you yi fan	22110
+商贩	shang fan	22090
+红绿灯	hong lv deng	22090
+藏身	cang shen	22090
+正反	zheng fan	22080
+加以	jia yi	22075
+朝上	chao shang	22075
+非农业	fei nong ye	22075
+水利厅	shui li ting	22055
+交响乐团	jiao xiang yue tuan	22050
+二次开发	er ci kai fa	22045
+喂奶	wei nai	22040
+理睬	li cai	22035
+我并	wo bing	22030
+昌盛	chang sheng	22030
+新成立	xin cheng li	22020
+小女人	xiao nv ren	22015
+与本网	yu ben wang	22005
+意料之外	yi liao zhi wai	22005
+书局	shu ju	22000
+慧眼	hui yan	21995
+红领巾	hong ling jin	21995
+火腿肠	huo tui chang	21994
+保质	bao zhi	21990
+爱上你	ai shang ni	21985
+这周	zhe zhou	21985
+安阳市	an yang shi	21980
+小公主	xiao gong zhu	21970
+除尘器	chu chen qi	21960
+威慑	wei she	21955
+注意安全	zhu yi an quan	21955
+惊天	jing tian	21950
+举世瞩目	ju shi zhu mu	21945
+共处	gong chu	21935
+挂起	gua qi	21935
+别无	bie wu	21930
+北部的	bei bu de	21930
+马拉松	ma la song	21925
+在合理	zai he li	21920
+新台币	xin tai bi	21915
+闭幕式	bi mu shi	21910
+保龄球	bao ling qiu	21895
+二维数组	er wei shu zu	21886
+蓝黑	lan hei	21885
+原形	yuan xing	21875
+有什么样	you shen me yang	21870
+未发现	wei fa xian	21860
+泰安市	tai an shi	21850
+密云	mi yun	21840
+步步高	bu bu gao	21840
+真实身份	zhen shi shen fen	21830
+蒙特	meng te	21830
+有选择	you xuan ze	21825
+可比性	ke bi xing	21820
+齐齐	qi qi	21815
+优惠券	you hui quan	21800
+也支持	ye zhi chi	21795
+花茶	hua cha	21795
+菜单栏	cai dan lan	21795
+人的能力	ren de neng li	21790
+在运输	zai yun shu	21775
+把一切	ba yi qie	21775
+日久	ri jiu	21775
+写一个	xie yi ge	21770
+死地	si di	21770
+报酬	bao chou	21769
+出了名	chu le ming	21765
+可转换	ke zhuan huan	21765
+牛肉干	niu rou gan	21765
+在空间	zai kong jian	21760
+客串	ke chuan	21760
+锣鼓	luo gu	21760
+最可怕	zui ke pa	21745
+北部湾	bei bu wan	21740
+国安	guo an	21740
+风起云涌	feng qi yun yong	21735
+百分之五	bai fen zhi wu	21725
+四轮	si lun	21710
+观之	guan zhi	21695
+与时间	yu shi jian	21685
+在推动	zai tui dong	21685
+几类	ji lei	21655
+倒车雷达	dao che lei da	21650
+番禺区	pan yu qu	21650
+临终	lin zhong	21640
+二万元	er wan yuan	21635
+棵树	ke shu	21625
+利弊	li bi	21620
+提神	ti shen	21620
+看起	kan qi	21610
+书记员	shu ji yuan	21605
+在路边	zai lu bian	21580
+搞不懂	gao bu dong	21580
+别出心裁	bie chu xin cai	21565
+比方	bi fang	21560
+笔法	bi fa	21555
+二十七	er shi qi	21550
+请查收	qing cha shou	21515
+半山	ban shan	21510
+房山区	fang shan qu	21510
+传单	chuan dan	21505
+有道德	you dao de	21505
+前几	qian ji	21500
+满天星	man tian xing	21490
+报国	bao guo	21485
+不屈	bu qu	21475
+待客	dai ke	21475
+才发	cai fa	21475
+用不了	yong bu liao	21470
+放火	fang huo	21450
+五金工具	wu jin gong ju	21440
+生子	sheng zi	21440
+照应	zhao ying	21435
+海尔集团	hai er ji tuan	21430
+楼阁	lou ge	21425
+上半身	shang ban shen	21415
+高新科技	gao xin ke ji	21410
+办得	ban de	21405
+消沉	xiao chen	21405
+病理学	bing li xue	21405
+记忆棒	ji yi bang	21405
+下个月	xia ge yue	21400
+在政治上	zai zheng zhi shang	21400
+弗兰克	fu lan ke	21395
+白玉堂	bai yu tang	21395
+二轮	er lun	21390
+有发展	you fa zhan	21390
+逼人	bi ren	21385
+迥异	jiong yi	21370
+黄石市	huang shi shi	21370
+万万	wan wan	21365
+词库	ci ku	21365
+手足无措	shou zu wu cuo	21355
+赤字	chi zi	21345
+自来	zi lai	21340
+校本教研	xiao ben jiao yan	21335
+没发现	mei fa xian	21335
+点水	dian shui	21335
+自卫队	zi wei dui	21335
+第七十条	di qi shi tiao	21320
+他自	ta zi	21305
+水饺	shui jiao	21300
+入狱	ru yu	21290
+敲诈	qiao zha	21285
+外商独资	wai shang du zi	21280
+性问题	xing wen ti	21275
+在台	zai tai	21270
+拖拉	tuo la	21270
+真不错	zhen bu cuo	21270
+张学良	zhang xue liang	21255
+对得起	dui de qi	21250
+边走	bian zou	21240
+在北方	zai bei fang	21235
+乳酸钙	ru suan gai	21233
+家家户户	jia jia hu hu	21230
+扳手	ban shou	21230
+待续	dai xu	21225
+新成果	xin cheng guo	21220
+新街	xin jie	21220
+绝顶	jue ding	21220
+名门	ming men	21215
+不失时机	bu shi shi ji	21210
+黄埔	huang pu	21210
+德意志	de yi zhi	21200
+抚恤金	fu xu jin	21195
+电化教育	dian hua jiao yu	21195
+不怎么样	bu zen me yang	21190
+反倾销税	fan qing xiao shui	21180
+法兰西	fa lan xi	21180
+门铃	men ling	21180
+回滚	hui gun	21163
+黄山	huang shan	21163
+漆黑	qi hei	21160
+一汽轿车	yi qi jiao che	21157
+天马行空	tian ma xing kong	21150
+铣床	xi chuang	21135
+忍不住了	ren bu zhu le	21130
+在会议	zai hui yi	21120
+最前	zui qian	21120
+棕榈	zong lv	21115
+猿人	yuan ren	21112
+号码是	hao ma shi	21105
+朝天	chao tian	21105
+本来想	ben lai xiang	21100
+生殖器官	sheng zhi qi guan	21090
+寥寥无几	liao liao wu ji	21085
+大老板	da lao ban	21065
+兵马俑	bing ma yong	21060
+骨肉	gu rou	21055
+好好想想	hao hao xiang xiang	21045
+在规划	zai gui hua	21040
+查查	cha cha	21040
+举一个	ju yi ge	21035
+有很高	you hen gao	21025
+在长沙	zai chang sha	21020
+就必然	jiu bi ran	21020
+那一瞬间	na yi shun jian	21020
+保险杠	bao xian gang	21015
+国界	guo jie	21010
+小天鹅	xiao tian e	21000
+纺织工业	fang zhi gong ye	20995
+在公开	zai gong kai	20990
+符合标准	fu he biao zhun	20985
+好一个	hao yi ge	20970
+空港	kong gang	20965
+小女生	xiao nv sheng	20960
+特此通知	te ci tong zhi	20940
+灰心	hui xin	20930
+凉鞋	liang xie	20915
+上上下下	shang shang xia xia	20910
+人的手	ren de shou	20900
+党代表	dang dai biao	20900
+九九年	jiu jiu nian	20890
+说实在的	shuo shi zai de	20890
+长治久安	chang zhi jiu an	20885
+要的是	yao de shi	20880
+思源	si yuan	20865
+无性	wu xing	20860
+豆角	dou jiao	20860
+国泰君安	guo tai jun an	20855
+星火计划	xing huo ji hua	20850
+水煮鱼	shui zhu yu	20850
+清了	qing le	20850
+死锁	si suo	20839
+龙井茶	long jing cha	20837
+睡吧	shui ba	20830
+敲诈勒索	qiao zha le suo	20827
+外卖	wai mai	20825
+小家	xiao jia	20820
+公诉	gong su	20815
+易懂	yi dong	20815
+草稿	cao gao	20815
+为什么你	wei shen me ni	20805
+杯赛	bei sai	20805
+三角洲	san jiao zhou	20800
+数十万	shu shi wan	20800
+冷了	leng le	20785
+希尔顿	xi er dun	20785
+起重机械	qi zhong ji xie	20785
+肯尼迪	ken ni di	20775
+小女子	xiao nv zi	20770
+高水准	gao shui zhun	20765
+宏伟的	hong wei de	20760
+独白	du bai	20760
+贩子	fan zi	20750
+之约	zhi yue	20735
+好动	hao dong	20735
+刁难	diao nan	20730
+单片	dan pian	20730
+在北美	zai bei mei	20715
+看不出来	kan bu chu lai	20700
+不存	bu cun	20695
+我打算	wo da suan	20690
+最适宜	zui shi yi	20685
+城关镇	cheng guan zhen	20680
+如山	ru shan	20680
+有来自	you lai zi	20675
+十四年	shi si nian	20670
+一发现	yi fa xian	20655
+十二星座	shi er xing zuo	20655
+十八年	shi ba nian	20650
+建树	jian shu	20650
+开场白	kai chang bai	20645
+所求	suo qiu	20645
+二十六	er shi liu	20635
+离合	li he	20635
+在文章	zai wen zhang	20625
+所欲	suo yu	20625
+就绪	jiu xu	20610
+同一天	tong yi tian	20595
+绿豆汤	lv dou tang	20591
+不报	bu bao	20590
+击破	ji po	20580
+飞车	fei che	20575
+比上月	bi shang yue	20570
+载重	zai zhong	20570
+不愧为	bu kui wei	20560
+偏大	pian da	20555
+打打	da da	20545
+括号内	kuo hao nei	20530
+考上大学	kao shang da xue	20530
+低落	di luo	20520
+小女儿	xiao nv er	20515
+载人	zai ren	20515
+忽忽	hu hu	20505
+五分之一	wu fen zhi yi	20500
+是什么人	shi shen me ren	20500
+见附表	jian fu biao	20490
+记录仪	ji lu yi	20480
+长方	chang fang	20480
+中老年人	zhong lao nian ren	20475
+级数	ji shu	20475
+对事	dui shi	20470
+脱衣	tuo yi	20465
+有理由	you li you	20455
+贫富	pin fu	20455
+发亮	fa liang	20450
+岳阳市	yue yang shi	20450
+合资	he zi	20447
+大公	da gong	20445
+统战工作	tong zhan gong zuo	20435
+衰弱	shuai ruo	20425
+唯物主义	wei wu zhu yi	20420
+在大多数	zai da duo shu	20420
+潮州市	chao zhou shi	20410
+师资培训	shi zi pei xun	20395
+在相同	zai xiang tong	20375
+有太多	you tai duo	20365
+之痛	zhi tong	20355
+如前	ru qian	20330
+青睐	qing lai	20329
+出神	chu shen	20325
+振荡器	zhen dang qi	20325
+好话	hao hua	20320
+早的	zao de	20320
+中低档	zhong di dang	20305
+辩证法	bian zheng fa	20280
+一支烟	yi zhi yan	20275
+均等	jun deng	20270
+克罗地亚	ke luo di ya	20260
+疱疹	pao zhen	20260
+路易斯	lu yi si	20260
+不思	bu si	20250
+向国际	xiang guo ji	20250
+好一些	hao yi xie	20250
+生津	sheng jin	20245
+克拉克	ke la ke	20235
+为伴	wei ban	20230
+分则	fen ze	20210
+摆布	bai bu	20210
+奢侈的	she chi de	20195
+载人航天	zai ren hang tian	20195
+新出	xin chu	20190
+在发布	zai fa bu	20175
+肉丝	rou si	20175
+杯酒	bei jiu	20170
+稳稳	wen wen	20165
+采购成本	cai gou cheng ben	20165
+错落	cuo luo	20160
+合营公司	he ying gong si	20155
+一望无际	yi wang wu ji	20140
+多边形	duo bian xing	20135
+意大利语	yi da li yu	20125
+矿泉	kuang quan	20125
+打一个	da yi ge	20120
+人种	ren zhong	20115
+再回到	zai hui dao	20115
+堂课	tang ke	20115
+千山	qian shan	20110
+顺风	shun feng	20105
+做主	zuo zhu	20095
+失传	shi chuan	20095
+等会	deng hui	20090
+肃穆	su mu	20085
+宝山区	bao shan qu	20075
+东直门	dong zhi men	20070
+化痰	hua tan	20070
+中低端	zhong di duan	20055
+在东京	zai dong jing	20045
+每平方	mei ping fang	20045
+雅典娜	ya dian na	20045
+一格	yi ge	20030
+神农架	shen nong jia	20030
+讯问	xun wen	20030
+出了院	chu le yuan	20020
+闪闪发光	shan shan fa guang	20015
+实用型	shi yong xing	20000
+抖音	dou yin	20000
+相联	xiang lian	19999
+爽爽	shuang shuang	19995
+分水岭	fen shui ling	19990
+入场券	ru chang quan	19975
+五味	wu wei	19970
+布鲁塞尔	bu lu sai er	19965
+戏剧性	xi ju xing	19960
+我明天	wo ming tian	19955
+定点	ding dian	19952
+耕地	geng di	19939
+建国后	jian guo hou	19920
+与经验	yu jing yan	19915
+有能	you neng	19915
+市中心的	shi zhong xin de	19910
+是中国人	shi zhong guo ren	19905
+那一段	na yi duan	19905
+无异议	wu yi yi	19885
+法郎	fa lang	19885
+如雪	ru xue	19880
+紫罗兰	zi luo lan	19880
+红颜知己	hong yan zhi ji	19870
+刻苦学习	ke ku xue xi	19865
+已完全	yi wan quan	19855
+拿不到	na bu dao	19855
+一望	yi wang	19840
+不认真	bu ren zhen	19820
+又怎能	you zen neng	19820
+可随意	ke sui yi	19820
+排气量	pai qi liang	19820
+含水率	han shui lv	19810
+大得	da de	19810
+京华时报	jing hua shi bao	19805
+悲惨的	bei can de	19805
+摩洛哥	mo luo ge	19805
+从那时起	cong na shi qi	19800
+尽职	jin zhi	19800
+私有财产	si you cai chan	19800
+可信的	ke xin de	19785
+淮南市	huai nan shi	19780
+传感	chuan gan	19775
+有能力的	you neng li de	19775
+售票员	shou piao yuan	19770
+无病	wu bing	19765
+找不出	zhao bu chu	19755
+寄宿	ji su	19750
+车夫	che fu	19750
+按不同	an bu tong	19745
+在原来	zai yuan lai	19740
+二分	er fen	19735
+没好	mei hao	19730
+不漏	bu lou	19725
+火灾	huo zai	19725
+举世闻名	ju shi wen ming	19720
+召集人	zhao ji ren	19715
+采购管理	cai gou guan li	19700
+肉片	rou pian	19695
+人机界面	ren ji jie mian	19690
+开玩笑的	kai wan xiao de	19685
+有更大	you geng da	19680
+有更大的	you geng da de	19680
+不相适应	bu xiang shi ying	19675
+行事	xing shi	19656
+之遥	zhi yao	19650
+派生类	pai sheng lei	19648
+三里	san li	19645
+可去	ke qu	19645
+最上	zui shang	19645
+求真	qiu zhen	19645
+海德格尔	hai de ge er	19635
+游乐园	you le yuan	19635
+新特性	xin te xing	19631
+最前面	zui qian mian	19630
+在实验	zai shi yan	19615
+专有技术	zhuan you ji shu	19580
+不相上下	bu xiang shang xia	19575
+越有	yue you	19575
+寄存	ji cun	19565
+言情	yan qing	19550
+上半	shang ban	19545
+有很多种	you hen duo zhong	19545
+古埃及	gu ai ji	19540
+我每次	wo mei ci	19535
+朝下	chao xia	19535
+砂锅	sha guo	19525
+三联书店	san lian shu dian	19520
+在合作	zai he zuo	19520
+百家争鸣	bai jia zheng ming	19520
+行不	xing bu	19515
+在资本	zai zi ben	19510
+婚外情	hun wai qing	19505
+到了晚上	dao le wan shang	19500
+字符集	zi fu ji	19500
+实用程序	shi yong cheng xu	19480
+短时	duan shi	19475
+单打	dan da	19470
+不善于	bu shan yu	19465
+耳目	er mu	19455
+可控制	ke kong zhi	19450
+居高临下	ju gao lin xia	19440
+履行债务	lv xing zhai wu	19440
+试用	shi yong	19435
+多啊	duo a	19425
+是最早	shi zui zao	19420
+瞬息万变	shun xi wan bian	19415
+鸡精	ji jing	19405
+与上述	yu shang shu	19400
+参政	can zheng	19400
+搞活	gao huo	19395
+浴场	yu chang	19395
+同乐	tong le	19390
+贫苦	pin ku	19390
+秦皇岛市	qin huang dao shi	19385
+踢了	ti le	19380
+可转	ke zhuan	19375
+一亮	yi liang	19365
+新学期	xin xue qi	19365
+巨浪	ju lang	19360
+心机	xin ji	19360
+湘潭市	xiang tan shi	19360
+在基础	zai ji chu	19355
+顺义区	shun yi qu	19355
+尽责	jin ze	19345
+可扩展性	ke kuo zhan xing	19331
+数不清的	shu bu qing de	19310
+谈笑	tan xiao	19305
+骨质	gu zhi	19305
+洁净的	jie jing de	19300
+寄宿制	ji su zhi	19295
+清茶	qing cha	19295
+发白	fa bai	19285
+在多个	zai duo ge	19280
+总工	zong gong	19280
+浑然一体	hun ran yi ti	19280
+阿拉斯加	a la si jia	19270
+要严肃	yao yan su	19265
+那一夜	na yi ye	19265
+生生不息	sheng sheng bu xi	19260
+大乱	da luan	19255
+知了	zhi liao	19250
+咽炎	yan yan	19245
+摇摇晃晃	yao yao huang huang	19245
+运载	yun zai	19230
+倒不如	dao bu ru	19215
+广交	guang jiao	19215
+协力	xie li	19205
+交响乐	jiao xiang yue	19200
+商检机构	shang jian ji gou	19200
+白羊	bai yang	19200
+哺乳动物	bu ru dong wu	19195
+无烟	wu yan	19180
+强壮的	qiang zhuang de	19170
+之地	zhi di	19167
+贵了	gui le	19165
+单行本	dan xing ben	19145
+多一个	duo yi ge	19140
+双打	shuang da	19135
+热电偶	re dian ou	19135
+最合理	zui he li	19130
+销魂	xiao hun	19130
+有几种	you ji zhong	19125
+没睡	mei shui	19125
+蒙蒙	meng meng	19120
+无一不	wu yi bu	19105
+酒吧里	jiu ba li	19100
+后进入	hou jin ru	19095
+在街头	zai jie tou	19095
+隆隆	long long	19095
+静止的	jing zhi de	19090
+成真	cheng zhen	19085
+计量检定	ji liang jian ding	19055
+几份	ji fen	19050
+洞天	dong tian	19045
+碧螺春	bi luo chun	19041
+前些年	qian xie nian	19035
+勤俭节约	qin jian jie yue	19035
+增压	zeng ya	19035
+本来面目	ben lai mian mu	19020
+高效节能	gao xiao jie neng	19020
+节气	jie qi	19015
+伺服器	si fu qi	19010
+度日	du ri	18985
+通讯社	tong xun she	18970
+活性	huo xing	18968
+关山月	guan shan yue	18965
+在本届	zai ben jie	18965
+等离子体	deng li zi ti	18965
+输入框	shu ru kuang	18964
+上上	shang shang	18960
+加权平均	jia quan ping jun	18950
+十多年来	shi duo nian lai	18950
+拜拜	bai bai	18950
+海绵体	hai mian ti	18935
+在公众	zai gong zhong	18925
+胰岛	yi dao	18925
+为公	wei gong	18920
+总院	zong yuan	18920
+下大了	xia da le	18870
+好一会儿	hao yi hui er	18860
+挺不错	ting bu cuo	18860
+额定功率	e ding gong lv	18860
+一上	yi shang	18855
+六中	liu zhong	18855
+困苦	kun ku	18855
+超额完成	chao e wan cheng	18855
+在相应	zai xiang ying	18850
+计时器	ji shi qi	18845
+接单	jie dan	18835
+大城	da cheng	18830
+斯通	si tong	18820
+非公	fei gong	18820
+河东区	he dong qu	18810
+三公	san gong	18805
+管理法	guan li fa	18800
+芭蕾舞	ba lei wu	18795
+行宫	xing gong	18790
+衣冠	yi guan	18790
+道中	dao zhong	18790
+到了极点	dao le ji dian	18785
+杀机	sha ji	18770
+但并不是	dan bing bu shi	18765
+班机	ban ji	18750
+别无选择	bie wu xuan ze	18745
+萧山区	xiao shan qu	18735
+在中共	zai zhong gong	18730
+拓扑	tuo pu	18725
+揭秘	jie mi	18725
+塔里	ta li	18720
+微生物学	wei sheng wu xue	18715
+房山	fang shan	18690
+继发性	ji fa xing	18690
+并保存	bing bao cun	18685
+电位器	dian wei qi	18670
+远不如	yuan bu ru	18670
+乒乓	ping pang	18655
+计生工作	ji sheng gong zuo	18655
+等价	deng jia	18650
+缔约方	di yue fang	18645
+想当年	xiang dang nian	18640
+松江区	song jiang qu	18640
+开一家	kai yi jia	18635
+息肉	xi rou	18630
+近一年	jin yi nian	18630
+在水里	zai shui li	18620
+多国语言	duo guo yu yan	18620
+头子	tou zi	18620
+看穿	kan chuan	18615
+声色	sheng se	18590
+我笑了	wo xiao le	18590
+勒索	le suo	18575
+输电	shu dian	18565
+茉莉花	mo li hua	18560
+但并没有	dan bing mei you	18550
+越不	yue bu	18550
+医师资格	yi shi zi ge	18535
+毫不留情	hao bu liu qing	18535
+我老公	wo lao gong	18525
+那一次	na yi ci	18520
+账款	zhang kuan	18510
+以优异	yi you yi	18505
+泌尿外科	mi niao wai ke	18500
+十二点	shi er dian	18485
+在各类	zai ge lei	18485
+对讲	dui jiang	18485
+小伙伴	xiao huo ban	18465
+有差异	you cha yi	18465
+杏花	xing hua	18465
+不测	bu ce	18455
+适用技术	shi yong ji shu	18455
+青岛啤酒	qing dao pi jiu	18450
+火灾事故	huo zai shi gu	18445
+被一些	bei yi xie	18445
+为善	wei shan	18430
+郁郁葱葱	yu yu cong cong	18430
+贪婪的	tan lan de	18425
+达尔文	da er wen	18420
+老少	lao shao	18415
+在文件	zai wen jian	18400
+惨重	can zhong	18400
+出发地	chu fa di	18395
+取货	qu huo	18395
+恨我	hen wo	18395
+来袭	lai xi	18390
+二条	er tiao	18380
+做一名	zuo yi ming	18360
+在海边	zai hai bian	18360
+营口市	ying kou shi	18350
+有条	you tiao	18345
+让孩子们	rang hai zi men	18345
+附着物	fu zhuo wu	18340
+时刻表	shi ke biao	18325
+布拉格	bu la ge	18320
+西楼	xi lou	18320
+不干净	bu gan jing	18315
+电化学	dian hua xue	18315
+以高度	yi gao du	18310
+非公经济	fei gong jing ji	18310
+大势所趋	da shi suo qu	18305
+丙烯酸	bing xi suan	18300
+校本课程	xiao ben ke cheng	18300
+黄土高原	huang tu gao yuan	18295
+为国内外	wei guo nei wai	18285
+是这样吗	shi zhe yang ma	18285
+恭维	gong wei	18280
+从那里	cong na li	18255
+在战争	zai zhan zheng	18255
+奇异果	qi yi guo	18250
+红肠	hong chang	18250
+而知	er zhi	18250
+以其	yi qi	18236
+二千元	er qian yuan	18235
+高楼大厦	gao lou da sha	18225
+看一眼	kan yi yan	18220
+中南海	zhong nan hai	18210
+高升	gao sheng	18205
+以诚	yi cheng	18200
+栋梁	dong liang	18200
+钟点工	zhong dian gong	18200
+前些日子	qian xie ri zi	18180
+可好	ke hao	18180
+在发达	zai fa da	18180
+日晒	ri shai	18180
+先出	xian chu	18160
+利比亚	li bi ya	18160
+吃饱了	chi bao le	18150
+斑斓	ban lan	18150
+迎新	ying xin	18145
+纪检组	ji jian zu	18140
+更可怕	geng ke pa	18135
+从外面	cong wai mian	18100
+要吗	yao ma	18100
+所成	suo cheng	18080
+入秋	ru qiu	18075
+碱性	jian xing	18060
+品性	pin xing	18050
+尼奥	ni ao	18050
+在中间	zai zhong jian	18045
+变电	bian dian	18035
+收不到	shou bu dao	18035
+在大连	zai da lian	18030
+国药	guo yao	18020
+搞笑	gao xiao	18016
+有方	you fang	18015
+铆钉	mao ding	18008
+一言一行	yi yan yi xing	18005
+上屏	shang ping	18000
+二维码	er wei ma	18000
+代码库	dai ma ku	18000
+会话	hui hua	18000
+你在哪	ni zai na	18000
+候选词	hou xuan ci	18000
+分词	fen ci	18000
+到了	dao le	18000
+单字	dan zi	18000
+吃了吗	chi le ma	18000
+同音词	tong yin ci	18000
+回归测试	hui gui ce shi	18000
+在产业	zai chan ye	18000
+多模态	duo mo tai	18000
+大模型	da mo xing	18000
+小红书	xiao hong shu	18000
+工作流	gong zuo liu	18000
+待会	dai hui	18000
+接口文档	jie kou wen dang	18000
+提示词	ti shi ci	18000
+早上好	zao shang hao	18000
+早安	zao an	18000
+早点睡	zao dian shui	18000
+晚点	wan dian	18000
+智能体	zhi neng ti	18000
+有鬼	you gui	18000
+朋友圈	peng you quan	18000
+深度学习	shen du xue xi	18000
+短词	duan ci	18000
+笔画	bi hua	18000
+笔顺	bi shun	18000
+等会儿	deng hui er	18000
+语言模型	yu yan mo xing	18000
+谢啦	xie la	18000
+选词	xuan ci	18000
+部首	bu shou	18000
+重码	chong ma	18000
+买得	mai de	17995
+人行横道	ren xing heng dao	17980
+满堂	man tang	17975
+牧羊	mu yang	17975
+在工作上	zai gong zuo shang	17970
+风起	feng qi	17970
+我喜欢你	wo xi huan ni	17965
+亿万富翁	yi wan fu weng	17955
+心肌梗死	xin ji geng si	17955
+不自觉的	bu zi jue de	17950
+不透明	bu tou ming	17950
+热电厂	re dian chang	17950
+意大利面	yi da li mian	17941
+手拉	shou la	17935
+防治措施	fang zhi cuo shi	17935
+一秒钟	yi miao zhong	17925
+做一件	zuo yi jian	17920
+见不	jian bu	17915
+五金	wu jin	17903
+日本东京	ri ben dong jing	17900
+被看作	bei kan zuo	17900
+国营企业	guo ying qi ye	17895
+晚点儿	wan dian er	17895
+正因如此	zheng yin ru ci	17885
+线段树	xian duan shu	17881
+特此声明	te ci sheng ming	17880
+像一只	xiang yi zhi	17875
+含水	han shui	17875
+游侠	you xia	17873
+栖息地	qi xi di	17870
+离心机	li xin ji	17865
+遗留问题	yi liu wen ti	17860
+利落	li luo	17855
+好好休息	hao hao xiu xi	17855
+成事	cheng shi	17850
+着眼点	zhuo yan dian	17850
+俱全	ju quan	17840
+所料	suo liao	17830
+下半	xia ban	17820
+换代	huan dai	17815
+开开	kai kai	17800
+从严治党	cong yan zhi dang	17780
+上饶市	shang rao shi	17770
+在战场上	zai zhan chang shang	17770
+选一个	xuan yi ge	17770
+空手	kong shou	17750
+不落	bu luo	17745
+有爱心	you ai xin	17735
+新文化	xin wen hua	17730
+在山西	zai shan xi	17725
+马赛	ma sai	17725
+洞庭湖	dong ting hu	17715
+蒸馏水	zheng liu shui	17715
+二甲苯	er jia ben	17700
+用例	yong li	17685
+目不暇接	mu bu xia jie	17685
+反革命	fan ge ming	17680
+上不了	shang bu liao	17675
+难耐	nan nai	17665
+有选择的	you xuan ze de	17660
+我一看	wo yi kan	17655
+工事	gong shi	17645
+吉安市	ji an shi	17640
+三里屯	san li tun	17630
+与时代	yu shi dai	17630
+关头	guan tou	17615
+就这个	jiu zhe ge	17615
+二次创业	er ci chuang ye	17610
+莫斯	mo si	17605
+千千万	qian qian wan	17580
+礼包	li bao	17575
+智能控制	zhi neng kong zhi	17565
+请寄	qing ji	17565
+霓虹	ni hong	17565
+无影	wu ying	17560
+等几个	deng ji ge	17555
+可移动	ke yi dong	17545
+打了个	da le ge	17525
+我知	wo zhi	17520
+绝壁	jue bi	17520
+十字	shi zi	17516
+还击	huan ji	17515
+斯蒂芬	si di fen	17510
+大红肠	da hong chang	17505
+抽奖活动	chou jiang huo dong	17505
+接龙	jie long	17500
+悲剧的	bei ju de	17490
+不孝	bu xiao	17485
+在联合国	zai lian he guo	17475
+我感觉到	wo gan jue dao	17470
+命名	ming ming	17469
+史蒂夫	shi di fu	17465
+女同事	nv tong shi	17465
+布兰妮	bu lan ni	17465
+拉丁美洲	la ding mei zhou	17465
+农科	nong ke	17460
+财宝	cai bao	17460
+印第安	yin di an	17455
+一贯	yi guan	17445
+为基准	wei ji zhun	17445
+这有什么	zhe you shen me	17445
+万事	wan shi	17440
+向国内	xiang guo nei	17435
+在东方	zai dong fang	17425
+二十九	er shi jiu	17415
+在山上	zai shan shang	17400
+数不胜数	shu bu sheng shu	17400
+元宵节	yuan xiao jie	17390
+手提袋	shou ti dai	17385
+平均数	ping jun shu	17380
+程控	cheng kong	17370
+淋浴房	lin yu fang	17360
+十二生肖	shi er sheng xiao	17355
+在成长	zai cheng zhang	17355
+大白	da bai	17350
+西关	xi guan	17350
+有更好	you geng hao	17335
+有更好的	you geng hao de	17335
+关山	guan shan	17330
+在海上	zai hai shang	17325
+在经济上	zai jing ji shang	17325
+买得起	mai de qi	17320
+海事局	hai shi ju	17315
+非正规	fei zheng gui	17305
+占全球	zhan quan qiu	17300
+未定义	wei ding yi	17295
+班会	ban hui	17290
+入耳	ru er	17280
+累累	lei lei	17280
+维吾尔族	wei wu er zu	17280
+致病菌	zhi bing jun	17275
+日光灯	ri guang deng	17265
+目不转睛	mu bu zhuan jing	17265
+别具	bie ju	17260
+新特点	xin te dian	17245
+听不见	ting bu jian	17240
+大佬	da lao	17240
+垂柳	chui liu	17225
+家常便饭	jia chang bian fan	17220
+监理公司	jian li gong si	17215
+同声传译	tong sheng chuan yi	17210
+我怎么会	wo zen me hui	17205
+越办越好	yue ban yue hao	17205
+男同学	nan tong xue	17200
+树人	shu ren	17195
+倍率	bei lv	17185
+大男人	da nan ren	17185
+好一会	hao yi hui	17180
+浮点	fu dian	17176
+从今天起	cong jin tian qi	17170
+高歌	gao ge	17170
+刻苦钻研	ke ku zuan yan	17155
+在整体	zai zheng ti	17145
+杀了他	sha le ta	17145
+黑豹	hei bao	17145
+别有用心	bie you yong xin	17120
+大剧院	da ju yuan	17120
+建国门	jian guo men	17120
+支局	zhi ju	17120
+通货	tong huo	17100
+信了	xin le	17095
+南京西路	nan jing xi lu	17080
+总署	zong shu	17080
+在多年	zai duo nian	17075
+如初	ru chu	17070
+日本队	ri ben dui	17055
+第十一	di shi yi	17055
+有诗	you shi	17050
+过吧	guo ba	17050
+不打算	bu da suan	17045
+回调方法	hui diao fang fa	17042
+打了	da le	17040
+深重	shen zhong	17035
+副省级	fu sheng ji	17030
+王老	wang lao	17030
+有极大	you ji da	17025
+用得着	yong de zhao	17025
+有志之士	you zhi zhi shi	17015
+被选为	bei xuan wei	17015
+小名	xiao ming	17010
+金玉满堂	jin yu man tang	17009
+无瑕	wu xia	17005
+病患者	bing huan zhe	17005
+剑士	jian shi	17000
+后进生	hou jin sheng	17000
+出人头地	chu ren tou di	16995
+传达	chuan da	16993
+综艺节目	zong yi jie mu	16990
+一无所获	yi wu suo huo	16985
+十八	shi ba	16985
+可乘	ke cheng	16985
+几样	ji yang	16975
+单反	dan fan	16975
+在法律上	zai fa lv shang	16975
+斜视	xie shi	16970
+原油期货	yuan you qi huo	16965
+改过	gai guo	16965
+马尔代夫	ma er dai fu	16960
+降下	jiang xia	16955
+假体	jia ti	16950
+不认为	bu ren wei	16945
+小工具	xiao gong ju	16945
+二次会议	er ci hui yi	16925
+库尔勒	ku er le	16920
+罗拉	luo la	16920
+超能力	chao neng li	16920
+倾角	qing jiao	16905
+扁平化	bian ping hua	16885
+教科所	jiao ke suo	16875
+调研员	diao yan yuan	16865
+数理统计	shu li tong ji	16850
+太岁	tai sui	16840
+生殖系统	sheng zhi xi tong	16830
+孟加拉	meng jia la	16825
+嗡嗡	weng weng	16820
+三份	san fen	16815
+如故	ru gu	16815
+大开眼界	da kai yan jie	16790
+冲锋枪	chong feng qiang	16780
+同性恋者	tong xing lian zhe	16770
+好好珍惜	hao hao zhen xi	16770
+萨克斯	sa ke si	16760
+有相同	you xiang tong	16755
+南口	nan kou	16750
+闭上眼	bi shang yan	16750
+五金配件	wu jin pei jian	16745
+不厌	bu yan	16740
+在基本	zai ji ben	16735
+被处罚	bei chu fa	16735
+不胜枚举	bu sheng mei ju	16710
+会师	hui shi	16700
+小王子	xiao wang zi	16700
+新思想	xin si xiang	16700
+宫颈糜烂	gong jing mi lan	16690
+系数	xi shu	16680
+戏中	xi zhong	16675
+益智游戏	yi zhi you xi	16665
+保重	bao zhong	16660
+有目	you mu	16660
+一程	yi cheng	16655
+开的	kai de	16654
+不关心	bu guan xin	16650
+客家人	ke jia ren	16650
+之见	zhi jian	16645
+募集	mu ji	16645
+奋发向上	fen fa xiang shang	16645
+会堂	hui tang	16630
+私立学校	si li xue xiao	16630
+高效益	gao xiao yi	16630
+大富翁	da fu weng	16625
+敬老	jing lao	16620
+阿拉伯语	a la bo yu	16615
+八宝	ba bao	16610
+起不到	qi bu dao	16610
+阿克苏	a ke su	16605
+区政协	qu zheng xie	16600
+属地管理	shu di guan li	16600
+晚的	wan de	16600
+统治地位	tong zhi di wei	16595
+不拘	bu ju	16590
+三节	san jie	16585
+监理工作	jian li gong zuo	16585
+私有制	si you zhi	16585
+中长	zhong chang	16570
+丹尼斯	dan ni si	16570
+局域网内	ju yu wang nei	16570
+画中画	hua zhong hua	16570
+不屈不挠	bu qu bu nao	16565
+八宝饭	ba bao fan	16555
+我笑着	wo xiao zhe	16555
+不拘一格	bu ju yi ge	16550
+必不	bi bu	16550
+在忙	zai mang	16545
+祥云	xiang yun	16545
+脱产班	tuo chan ban	16545
+石灰石	shi hui shi	16540
+严明	yan ming	16535
+记不住	ji bu zhu	16535
+婚外恋	hun wai lian	16530
+无风	wu feng	16530
+鹿茸	lu rong	16530
+橡胶制品	xiang jiao zhi pin	16525
+球面	qiu mian	16520
+有德	you de	16515
+绞刑	jiao xing	16510
+大兴安岭	da xing an ling	16505
+闺女	gui nv	16505
+几万元	ji wan yuan	16485
+富饶	fu rao	16485
+你认识	ni ren shi	16475
+要进入	yao jin ru	16460
+医务室	yi wu shi	16455
+海内	hai nei	16450
+从哪里来	cong na li lai	16445
+与法国	yu fa guo	16440
+基体	ji ti	16440
+低低	di di	16435
+在日前	zai ri qian	16420
+意料之中	yi liao zhi zhong	16420
+特困户	te kun hu	16420
+小水电	xiao shui dian	16410
+你放	ni fang	16405
+税后利润	shui hou li run	16400
+毛滴虫	mao di chong	16392
+威尔士	wei er shi	16390
+梅州市	mei zhou shi	16365
+参差	cen ci	16360
+杂货	za huo	16355
+来一次	lai yi ci	16355
+活性物质	huo xing wu zhi	16355
+铜陵市	tong ling shi	16355
+解耦	jie ou	16350
+哈密瓜	ha mi gua	16348
+但并非	dan bing fei	16335
+协和医院	xie he yi yuan	16330
+宗师	zong shi	16330
+单行	dan xing	16325
+多言	duo yan	16320
+置之不理	zhi zhi bu li	16320
+该不会	gai bu hui	16315
+大口径	da kou jing	16305
+有经济	you jing ji	16305
+等价物	deng jia wu	16305
+胃炎	wei yan	16305
+流下了	liu xia le	16300
+淮海中路	huai hai zhong lu	16285
+中海油	zhong hai you	16280
+可重复	ke chong fu	16280
+往复	wang fu	16275
+全系	quan xi	16270
+人来人往	ren lai ren wang	16260
+以最大	yi zui da	16260
+我快乐	wo kuai le	16260
+又怎样	you zen yang	16255
+巴比伦	ba bi lun	16250
+邻近的	lin jin de	16250
+四年前	si nian qian	16245
+九条	jiu tiao	16230
+县政协	xian zheng xie	16230
+皆知	jie zhi	16225
+金城武	jin cheng wu	16210
+党委委员	dang wei wei yuan	16200
+在比较	zai bi jiao	16195
+定点医院	ding dian yi yuan	16195
+交响	jiao xiang	16190
+未动	wei dong	16190
+大礼包	da li bao	16185
+以全新	yi quan xin	16180
+硅酸盐	gui suan yan	16180
+色盲	se mang	16180
+新加	xin jia	16175
+肠子	chang zi	16175
+矿业权	kuang ye quan	16165
+到哪里去	dao na li qu	16150
+无涯	wu ya	16150
+一朝一夕	yi zhao yi xi	16145
+摇摇	yao yao	16145
+盎然	ang ran	16140
+到头	dao tou	16135
+大石头	da shi tou	16135
+管不了	guan bu liao	16135
+二甲	er jia	16130
+高校学生	gao xiao xue sheng	16130
+敏锐地	min rui de	16125
+手写输入	shou xie shu ru	16115
+真实写照	zhen shi xie zhao	16115
+窃听	qie ting	16115
+已发布	yi fa bu	16110
+辛勤工作	xin qin gong zuo	16110
+降下来	jiang xia lai	16110
+降下来了	jiang xia lai le	16110
+降下来啊	jiang xia lai a	16110
+有变	you bian	16105
+正则	zheng ze	16099
+胡同	hu tong	16075
+透亮	tou liang	16075
+上不去	shang bu qu	16065
+与自由	yu zi you	16065
+受不了了	shou bu liao le	16060
+感光器件	gan guang qi jian	16060
+好时机	hao shi ji	16045
+有来	you lai	16040
+夹击	jia ji	16035
+大东	da dong	16030
+画派	hua pai	16030
+有创新	you chuang xin	16010
+直辖	zhi xia	16005
+不堪重负	bu kan zhong fu	16000
+跑马	pao ma	16000
+做这种	zuo zhe zhong	15990
+为什么是	wei shen me shi	15985
+僵局	jiang ju	15985
+如歌	ru ge	15960
+赴会	fu hui	15955
+蒙特利尔	meng te li er	15945
+不笑	bu xiao	15935
+不重叠	bu chong die	15905
+在调整	zai tiao zheng	15895
+真不知	zhen bu zhi	15890
+千分	qian fen	15885
+基督教的	ji du jiao de	15885
+可免	ke mian	15880
+实用人才	shi yong ren cai	15880
+在江西	zai jiang xi	15875
+赏月	shang yue	15870
+二次污染	er ci wu ran	15865
+大红袍	da hong pao	15862
+氯化钠	lv hua na	15860
+黑水	hei shui	15860
+在重点	zai zhong dian	15855
+威尔逊	wei er xun	15855
+建国	jian guo	15855
+有问必答	you wen bi da	15845
+二甲基	er jia ji	15840
+争光	zheng guang	15835
+厚厚	hou hou	15835
+上万元	shang wan yuan	15830
+无风险	wu feng xian	15830
+创举	chuang ju	15825
+为妙	wei miao	15820
+有度	you du	15820
+留不住	liu bu zhu	15820
+打个招呼	da ge zhao hu	15810
+与中央	yu zhong yang	15800
+实处	shi chu	15800
+市委党校	shi wei dang xiao	15800
+残渣	can zha	15800
+遍历	bian li	15795
+在长江	zai chang jiang	15790
+不计	bu ji	15787
+大屠杀	da tu sha	15785
+说一说	shuo yi shuo	15785
+重阳节	chong yang jie	15785
+买一副	mai yi fu	15780
+合资合作	he zi he zuo	15770
+平放	ping fang	15765
+公诉人	gong su ren	15745
+保质保量	bao zhi bao liang	15740
+带过	dai guo	15735
+日本料理	ri ben liao li	15725
+又起	you qi	15720
+毫不客气	hao bu ke qi	15710
+臭氧层	chou yang ceng	15700
+一上班	yi shang ban	15693
+成型	cheng xing	15690
+附着力	fu zhuo li	15690
+经审理	jing shen li	15680
+赋税	fu shui	15670
+亚硝酸盐	ya xiao suan yan	15660
+符合实际	fu he shi ji	15660
+还有你	hai you ni	15660
+日用百货	ri yong bai huo	15635
+泌尿	mi niao	15635
+采购员	cai gou yuan	15635
+小动作	xiao dong zuo	15630
+本职	ben zhi	15630
+已发现	yi fa xian	15615
+海拉尔	hai la er	15615
+置信	zhi xin	15605
+同心同德	tong xin tong de	15600
+一统天下	yi tong tian xia	15590
+动笔	dong bi	15590
+密封件	mi feng jian	15580
+温室气体	wen shi qi ti	15580
+无可比拟	wu ke bi ni	15575
+合于	he yu	15565
+太仓市	tai cang shi	15565
+幸免	xing mian	15565
+搞不清楚	gao bu qing chu	15565
+翩翩起舞	pian pian qi wu	15565
+远不	yuan bu	15555
+校本培训	xiao ben pei xun	15540
+那几天	na ji tian	15540
+双边关系	shuang bian guan xi	15525
+牛津大学	niu jin da xue	15525
+不思进取	bu si jin qu	15520
+加粗	jia cu	15520
+小老鼠	xiao lao shu	15515
+乌拉圭	wu la gui	15495
+企业局	qi ye ju	15495
+初八	chu ba	15495
+无纸化	wu zhi hua	15495
+倒数第	dao shu di	15490
+没问	mei wen	15490
+从外观	cong wai guan	15475
+多国	duo guo	15475
+帕尔	pa er	15475
+找不到了	zhao bu dao le	15465
+打扫卫生	da sao wei sheng	15460
+主任科员	zhu ren ke yuan	15445
+人的价值	ren de jia zhi	15445
+那好吧	na hao ba	15445
+与民族	yu min zu	15440
+游乐设施	you le she shi	15430
+鱼虫	yu chong	15430
+运载火箭	yun zai huo jian	15420
+不经过	bu jing guo	15415
+在成功	zai cheng gong	15410
+有影响力	you ying xiang li	15405
+镇镇	zhen zhen	15400
+生殖道	sheng zhi dao	15395
+近视眼	jin shi yan	15390
+奋发有为	fen fa you wei	15375
+病毒性	bing du xing	15375
+在同类	zai tong lei	15365
+好客	hao ke	15365
+顽强拼搏	wan qiang pin bo	15365
+举手之劳	ju shou zhi lao	15360
+找一些	zhao yi xie	15360
+在原地	zai yuan di	15355
+联欢会	lian huan hui	15340
+边走边	bian zou bian	15340
+五金件	wu jin jian	15335
+户户	hu hu	15335
+点歌系统	dian ge xi tong	15335
+一不	yi bu	15330
+新干线	xin gan xian	15325
+宫颈炎	gong jing yan	15320
+水陆	shui lu	15315
+智能建筑	zhi neng jian zhu	15310
+一单	yi dan	15305
+遥遥领先	yao yao ling xian	15305
+永嘉县	yong jia xian	15300
+在体育	zai ti yu	15290
+心有余悸	xin you yu ji	15290
+抗灾	kang zai	15290
+有这么多	you zhe me duo	15290
+近一个月	jin yi ge yue	15290
+私生活	si sheng huo	15285
+平平淡淡	ping ping dan dan	15280
+近一半	jin yi ban	15280
+紧跟着	jin gen zhe	15275
+贺词	he ci	15275
+慢慢来	man man lai	15270
+有专人	you zhuan ren	15270
+三分之	san fen zhi	15265
+不彻底	bu che di	15255
+第十二	di shi er	15250
+防护林	fang hu lin	15250
+再起	zai qi	15240
+攸关	you guan	15240
+并保留	bing bao liu	15230
+就完了	jiu wan le	15220
+这几种	zhe ji zhong	15220
+副局	fu ju	15210
+下大力气	xia da li qi	15205
+农林牧渔	nong lin mu yu	15205
+春雷	chun lei	15205
+愈多	yu duo	15195
+有需求	you xu qiu	15195
+不显得	bu xian de	15190
+以提升	yi ti sheng	15190
+晚会	wan hui	15189
+不相符	bu xiang fu	15185
+准字	zhun zi	15185
+意大利人	yi da li ren	15185
+矮小	ai xiao	15185
+在安徽	zai an hui	15180
+文化宫	wen hua gong	15180
+出事了	chu shi le	15170
+收银台	shou yin tai	15170
+排气管	pai qi guan	15165
+无踪	wu zong	15165
+船闸	chuan zha	15165
+不落实	bu luo shi	15155
+勤劳的	qin lao de	15155
+手提电脑	shou ti dian nao	15150
+一番	yi fan	15146
+苯乙烯	ben yi xi	15145
+检察工作	jian cha gong zuo	15140
+非同寻常	fei tong xun chang	15140
+奋发	fen fa	15120
+不定时	bu ding shi	15115
+展出了	zhan chu le	15115
+有实际	you shi ji	15115
+乐山市	le shan shi	15110
+打不好	da bu hao	15110
+低语	di yu	15105
+高危人群	gao wei ren qun	15105
+冷凝器	leng ning qi	15100
+被开除	bei kai chu	15095
+就成功	jiu cheng gong	15085
+政治局	zheng zhi ju	15085
+救国	jiu guo	15070
+致癌物质	zhi ai wu zhi	15070
+做不好	zuo bu hao	15065
+包涵	bao han	15065
+不堪一击	bu kan yi ji	15060
+全日	quan ri	15060
+和田玉	he tian yu	15060
+无可挑剔	wu ke tiao ti	15055
+一枝独秀	yi zhi du xiu	15052
+同志	tong zhi	15043
+一丝不挂	yi si bu gua	15040
+高效能	gao xiao neng	15040
+在广泛	zai guang fan	15035
+在最初	zai zui chu	15035
+涡轮增压	wo lun zeng ya	15025
+付诸实施	fu zhu shi shi	15020
+无光	wu guang	15015
+在当天	zai dang tian	15010
+护卫舰	hu wei jian	15010
+零零	ling ling	15010
+四分	si fen	15005
+女同志	nv tong zhi	15005
+亲眼目睹	qin yan mu du	14995
+独具匠心	du ju jiang xin	14995
+东流	dong liu	14990
+无极限	wu ji xian	14985
+不进去	bu jin qu	14975
+中下游	zhong xia you	14970
+在当年	zai dang nian	14965
+在新年	zai xin nian	14965
+新大陆	xin da lu	14965
+只可以	zhi ke yi	14960
+没出	mei chu	14960
+又回来了	you hui lai le	14955
+一丝丝	yi si si	14950
+罗布泊	luo bu po	14950
+在两周内	zai liang zhou nei	14945
+工农业	gong nong ye	14945
+下笔	xia bi	14940
+外经	wai jing	14940
+太难了吧	tai nan le ba	14940
+抗诉	kang su	14940
+采购机构	cai gou ji gou	14935
+大不一样	da bu yi yang	14930
+有价	you jia	14930
+乳化剂	ru hua ji	14927
+偏颇	pian po	14925
+烂了	lan le	14925
+太美了	tai mei le	14915
+太美了吧	tai mei le ba	14915
+大半个	da ban ge	14910
+青藏	qing zang	14910
+有大型	you da xing	14900
+不离不弃	bu li bu qi	14895
+有这些	you zhe xie	14890
+青少年宫	qing shao nian gong	14890
+上吊	shang diao	14885
+再战	zai zhan	14885
+机电工程	ji dian gong cheng	14875
+高见	gao jian	14870
+在商场	zai shang chang	14865
+珠江路	zhu jiang lu	14865
+远远不	yuan yuan bu	14865
+非同小可	fei tong xiao ke	14855
+倒不是	dao bu shi	14850
+做不了	zuo bu liao	14850
+总务	zong wu	14845
+二级学科	er ji xue ke	14840
+咸阳市	xian yang shi	14840
+非公企业	fei gong qi ye	14840
+市中区	shi zhong qu	14835
+想当然	xiang dang ran	14830
+言谈	yan tan	14830
+布莱克	bu lai ke	14820
+下雨了	xia yu le	14810
+受到重视	shou dao zhong shi	14810
+已发生	yi fa sheng	14810
+闪耀着	shan yao zhe	14805
+纱窗	sha chuang	14785
+在本质上	zai ben zhi shang	14780
+非学历	fei xue li	14780
+分离器	fen li qi	14765
+案发	an fa	14765
+郁郁	yu yu	14765
+普陀山	pu tuo shan	14755
+金元宝	jin yuan bao	14750
+弄不好	nong bu hao	14745
+疑难杂症	yi nan za zheng	14745
+空手道	kong shou dao	14745
+在加入	zai jia ru	14740
+江汉区	jiang han qu	14740
+物资采购	wu zi cai gou	14720
+题了	ti le	14720
+附着在	fu zhuo zai	14715
+沉浸	chen jin	14710
+市委	shi wei	14709
+条形	tiao xing	14700
+提示音	ti shi yin	14695
+银泰	yin tai	14695
+七星彩	qi xing cai	14685
+喷发	pen fa	14685
+攻坚战	gong jian zhan	14680
+麦当娜	mai dang na	14670
+乳酸菌	ru suan jun	14665
+哥伦布	ge lun bu	14655
+就那样	jiu na yang	14655
+我打开	wo da kai	14655
+泌尿系统	mi niao xi tong	14655
+跳跳	tiao tiao	14655
+新课题	xin ke ti	14650
+在数字	zai shu zi	14645
+苯甲酸	ben jia suan	14645
+同位素	tong wei su	14640
+遗留下来	yi liu xia lai	14640
+王家卫	wang jia wei	14630
+史学家	shi xue jia	14625
+游击战	you ji zhan	14625
+吞吐	tun tu	14620
+没看过	mei kan guo	14620
+五味子	wu wei zi	14615
+蹊跷	qi qiao	14615
+酸碱	suan jian	14595
+不单是	bu dan shi	14590
+全军覆没	quan jun fu mo	14590
+在东莞	zai dong guan	14590
+特辑	te ji	14590
+报告单	bao gao dan	14580
+神来	shen lai	14580
+无业	wu ye	14570
+以身	yi shen	14565
+初五	chu wu	14555
+在客厅	zai ke ting	14555
+新上市	xin shang shi	14555
+在中心	zai zhong xin	14545
+不理会	bu li hui	14540
+大明星	da ming xing	14540
+本协定	ben xie ding	14535
+莫测	mo ce	14535
+排泄物	pai xie wu	14520
+联谊活动	lian yi huo dong	14515
+团员意识	tuan yuan yi shi	14505
+我并不是	wo bing bu shi	14505
+太行山	tai hang shan	14500
+平谷区	ping gu qu	14500
+六分半堂	liu fen ban tang	14495
+鼎立	ding li	14495
+有同样	you tong yang	14490
+被打破	bei da po	14490
+民商事	min shang shi	14480
+奥克兰	ao ke lan	14470
+勘探开发	kan tan kai fa	14460
+内膜	nei mo	14455
+帮帮我	bang bang wo	14455
+在医生	zai yi sheng	14450
+总投资额	zong tou zi e	14445
+飞来飞去	fei lai fei qu	14435
+不可逆	bu ke ni	14430
+十字军	shi zi jun	14430
+大话	da hua	14429
+之恩	zhi en	14425
+在加快	zai jia kuai	14420
+潜意识里	qian yi shi li	14420
+下不了	xia bu liao	14415
+举手投足	ju shou tou zu	14415
+起居室	qi ju shi	14415
+酥油茶	su you cha	14412
+在同样	zai tong yang	14405
+脱衣服	tuo yi fu	14405
+千千	qian qian	14390
+古寺	gu si	14385
+财会人员	cai kuai ren yuan	14380
+新东西	xin dong xi	14370
+弹头	dan tou	14365
+无遗	wu yi	14360
+请联络	qing lian luo	14360
+打不过	da bu guo	14350
+数十种	shu shi zhong	14350
+喷气	pen qi	14345
+怠慢	dai man	14340
+烟云	yan yun	14340
+一上来	yi shang lai	14335
+不相关	bu xiang guan	14335
+由国际	you guo ji	14315
+出马	chu ma	14310
+理学院	li xue yuan	14310
+由国内	you guo nei	14310
+再进入	zai jin ru	14305
+在使用中	zai shi yong zhong	14300
+备份文件	bei fen wen jian	14300
+巨款	ju kuan	14290
+致癌物	zhi ai wu	14285
+有才	you cai	14280
+因数	yin shu	14265
+大数	da shu	14260
+半小时后	ban xiao shi hou	14255
+年增长率	nian zeng zhang lv	14255
+进不了	jin bu liao	14255
+安邦	an bang	14250
+我回家	wo hui jia	14220
+建设费	jian she fei	14215
+见不得	jian bu de	14210
+烂漫	lan man	14205
+总经销	zong jing xiao	14195
+德州市	de zhou shi	14190
+野蛮人	ye man ren	14190
+普通用户	pu tong yong hu	14189
+下风	xia feng	14185
+编组	bian zu	14185
+小金库	xiao jin ku	14175
+在重大	zai zhong da	14170
+低收入者	di shou ru zhe	14165
+有生之年	you sheng zhi nian	14165
+海德堡	hai de bao	14165
+离心泵	li xin beng	14165
+不可不	bu ke bu	14160
+大行动	da xing dong	14155
+神威	shen wei	14155
+不自觉	bu zi jue	14150
+小水	xiao shui	14150
+独生子	du sheng zi	14145
+端午	duan wu	14145
+被国际	bei guo ji	14135
+一览无余	yi lan wu yu	14130
+复合物	fu he wu	14130
+警戒线	jing jie xian	14130
+想不起	xiang bu qi	14125
+在了	zai le	14122
+为数不少	wei shu bu shao	14110
+据分析	ju fen xi	14110
+新经验	xin jing yan	14105
+资信证明	zi xin zheng ming	14095
+无理取闹	wu li qu nao	14090
+睡不着觉	shui bu zhao jiao	14085
+西班牙人	xi ban ya ren	14085
+东山区	dong shan qu	14065
+再回来	zai hui lai	14055
+原状	yuan zhuang	14050
+归去	gui qu	14050
+中转站	zhong zhuan zhan	14045
+在北大	zai bei da	14040
+继承权	ji cheng quan	14040
+合意	he yi	14035
+耕地保护	geng di bao hu	14035
+列表框	lie biao kuang	14020
+高校教师	gao xiao jiao shi	14010
+比比	bi bi	14005
+飞人	fei ren	14005
+变电所	bian dian suo	13990
+干什么呢	gan shen me ne	13990
+抗病能力	kang bing neng li	13985
+其外	qi wai	13980
+同心协力	tong xin xie li	13980
+车牌号	che pai hao	13980
+隽永	juan yong	13975
+繁体字	fan ti zi	13970
+与交易	yu jiao yi	13965
+小老板	xiao lao ban	13950
+弹窗	tan chuang	13940
+哈萨克	ha sa ke	13935
+有那些	you na xie	13935
+洋房	yang fang	13935
+四合	si he	13905
+尿道炎	niao dao yan	13905
+户部	hu bu	13905
+宣武	xuan wu	13900
+该怎么做	gai zen me zuo	13900
+指路	zhi lu	13885
+商社	shang she	13880
+从外部	cong wai bu	13875
+千钧	qian jun	13870
+在发现	zai fa xian	13870
+剖腹产	pou fu chan	13863
+巡回赛	xun hui sai	13845
+起劲	qi jin	13845
+要建设	yao jian she	13840
+四年来	si nian lai	13835
+磅礴	pang bo	13830
+肩负起	jian fu qi	13825
+世面	shi mian	13820
+在加工	zai jia gong	13820
+密云县	mi yun xian	13820
+张家界市	zhang jia jie shi	13805
+忘怀	wang huai	13805
+一无是处	yi wu shi chu	13800
+中日友好	zhong ri you hao	13800
+多吧	duo ba	13800
+森严	sen yan	13800
+枚举	mei ju	13795
+好梦	hao meng	13790
+舞剧	wu ju	13790
+喷嚏	pen ti	13785
+在首都	zai shou du	13785
+校本部	xiao ben bu	13775
+与世隔绝	yu shi ge jue	13770
+肇事者	zhao shi zhe	13770
+回过去	hui guo qu	13767
+回过	hui guo	13765
+狮子头	shi zi tou	13760
+间歇	jian xie	13755
+中大股份	zhong da gu fen	13750
+八仙过海	ba xian guo hai	13740
+二审法院	er shen fa yuan	13739
+而终	er zhong	13730
+北极星	bei ji xing	13720
+我回来了	wo hui lai le	13720
+珊瑚虫	shan hu chong	13715
+付诸	fu zhu	13705
+报给	bao gei	13695
+同一性	tong yi xing	13690
+在国有	zai guo you	13685
+多媒体卡	duo mei ti ka	13685
+二级以上	er ji yi shang	13680
+才回来	cai hui lai	13680
+理发店	li fa dian	13680
+而退	er tui	13680
+俄罗斯人	e luo si ren	13675
+前五名	qian wu ming	13675
+吃啊	chi a	13675
+冠军杯	guan jun bei	13665
+一万年	yi wan nian	13660
+再接	zai jie	13660
+换一种	huan yi zhong	13660
+摇摇欲坠	yao yao yu zhui	13660
+不记得了	bu ji de le	13645
+找不着	zhao bu zhao	13645
+在会计	zai kuai ji	13640
+镀锌板	du xin ban	13640
+初步建立	chu bu jian li	13635
+防治方法	fang zhi fang fa	13635
+夜色中	ye se zhong	13630
+难言	nan yan	13630
+一转身	yi zhuan shen	13615
+在台上	zai tai shang	13615
+无一不是	wu yi bu shi	13615
+与现在	yu xian zai	13610
+球手	qiu shou	13605
+下拉列表	xia la lie biao	13600
+公认为	gong ren wei	13595
+越秀	yue xiu	13595
+水土不服	shui tu bu fu	13585
+新方案	xin fang an	13580
+有几次	you ji ci	13580
+在实行	zai shi xing	13575
+家居装修	jia ju zhuang xiu	13575
+先发制人	xian fa zhi ren	13570
+可再生	ke zai sheng	13560
+斩首	zhan shou	13560
+适配	shi pei	13550
+陈家洛	chen jia luo	13545
+备忘	bei wang	13540
+淮海路	huai hai lu	13540
+在经历	zai jing li	13535
+很不幸	hen bu xing	13535
+同一条	tong yi tiao	13530
+好学习	hao xue xi	13530
+最可能	zui ke neng	13500
+野蛮的	ye man de	13500
+数以千计	shu yi qian ji	13495
+拿不出	na bu chu	13485
+开了个	kai le ge	13480
+新形式	xin xing shi	13480
+有知识	you zhi shi	13480
+装甲车	zhuang jia che	13480
+人知	ren zhi	13475
+薯片	shu pian	13475
+一元钱	yi yuan qian	13470
+四轮驱动	si lun qu dong	13460
+不存在了	bu cun zai le	13455
+优胜者	you sheng zhe	13455
+才发觉	cai fa jue	13455
+同一首歌	tong yi shou ge	13445
+说一些	shuo yi xie	13445
+退一步	tui yi bu	13445
+看起来是	kan qi lai shi	13435
+可随	ke sui	13430
+在大量	zai da liang	13430
+工会经费	gong hui jing fei	13430
+在大众	zai da zhong	13425
+毫不	hao bu	13419
+在欧盟	zai ou meng	13415
+一闪而过	yi shan er guo	13410
+在西班牙	zai xi ban ya	13410
+拉丁舞	la ding wu	13410
+有学生	you xue sheng	13410
+枚举类型	mei ju lei xing	13402
+氢氧化钠	qing yang hua na	13395
+初步审查	chu bu shen cha	13390
+二分查找	er fen cha zhao	13382
+三四个	san si ge	13380
+戏里	xi li	13375
+在中学	zai zhong xue	13370
+从今年起	cong jin nian qi	13365
+上百万	shang bai wan	13360
+儿戏	er xi	13360
+一声令下	yi sheng ling xia	13350
+波尔多	bo er duo	13350
+可分别	ke fen bie	13345
+阿拉伯人	a la bo ren	13340
+很可惜	hen ke xi	13335
+监理人员	jian li ren yuan	13335
+可控硅	ke kong gui	13330
+两栖	liang qi	13325
+协奏曲	xie zou qu	13325
+执行官	zhi xing guan	13325
+王小丫	wang xiao ya	13325
+飞鱼	fei yu	13325
+手提包	shou ti bao	13315
+遗言	yi yan	13310
+前些天	qian xie tian	13305
+有差别	you cha bie	13300
+古文化	gu wen hua	13295
+密封胶	mi feng jiao	13295
+兼顾	jian gu	13292
+家居饰品	jia ju shi pin	13290
+以一定	yi yi ding	13280
+尼尔森	ni er sen	13280
+从今	cong jin	13265
+一整	yi zheng	13260
+红豆杉	hong dou shan	13260
+不识	bu shi	13255
+过几次	guo ji ci	13255
+三郎	san lang	13250
+弯弯	wan wan	13250
+意大利队	yi da li dui	13245
+摸不着	mo bu zhao	13245
+检疫机构	jian yi ji gou	13245
+我回到	wo hui dao	13240
+新大纲	xin da gang	13240
+这部片子	zhe bu pian zi	13240
+在机关	zai ji guan	13230
+新气象	xin qi xiang	13230
+存亡	cun wang	13225
+新教	xin jiao	13225
+而此次	er ci ci	13225
+印迹	yin ji	13220
+拉丁文	la ding wen	13220
+小毛	xiao mao	13215
+甚远	shen yuan	13215
+东征	dong zheng	13205
+中下	zhong xia	13205
+有高度	you gao du	13205
+杀了你	sha le ni	13205
+公案	gong an	13200
+无性婚姻	wu xing hun yin	13192
+三等功	san deng gong	13190
+无际	wu ji	13185
+电解液	dian jie ye	13180
+能动性	neng dong xing	13180
+在现阶段	zai xian jie duan	13175
+跑马灯	pao ma deng	13175
+一景	yi jing	13170
+文学奖	wen xue jiang	13155
+量子力学	liang zi li xue	13155
+广安门	guang an men	13150
+潮红	chao hong	13150
+很不舒服	hen bu shu fu	13140
+相干	xiang gan	13140
+配给	pei ji	13140
+浮点型	fu dian xing	13137
+无照	wu zhao	13135
+鳝鱼	shan yu	13130
+共和党	gong he dang	13125
+车厂	che chang	13120
+进不去	jin bu qu	13120
+让一些	rang yi xie	13115
+总装机	zong zhuang ji	13105
+防雷装置	fang lei zhuang zhi	13100
+一声不吭	yi sheng bu keng	13090
+上千元	shang qian yuan	13085
+早衰	zao shuai	13070
+在空气	zai kong qi	13065
+落落	luo luo	13060
+金字招牌	jin zi zhao pai	13040
+非政府	fei zheng fu	13040
+换个角度	huan ge jiao du	13035
+清纯的	qing chun de	13035
+五星红旗	wu xing hong qi	13030
+明珠	ming zhu	13026
+在每天	zai mei tian	13020
+五角大楼	wu jiao da lou	13015
+唱法	chang fa	13010
+切尔	qie er	13005
+新潮流	xin chao liu	13005
+安德烈	an de lie	12995
+中的每个	zhong de mei ge	12980
+满天飞	man tian fei	12980
+人际沟通	ren ji gou tong	12975
+在出口	zai chu kou	12975
+人头攒动	ren tou cuan dong	12965
+在相互	zai xiang hu	12965
+张家口市	zhang jia kou shi	12965
+珊瑚礁	shan hu jiao	12965
+大年	da nian	12955
+光光	guang guang	12950
+千百年	qian bai nian	12945
+安德森	an de sen	12940
+私家侦探	si jia zhen tan	12940
+可持续性	ke chi xu xing	12935
+搞错	gao cuo	12935
+打卡	da ka	12930
+有数据	you shu ju	12930
+千千万万	qian qian wan wan	12925
+抓不住	zhua bu zhu	12925
+北极熊	bei ji xiong	12920
+英才网	ying cai wang	12915
+怀柔区	huai rou qu	12905
+问一个	wen yi ge	12905
+因人	yin ren	12901
+总装	zong zhuang	12900
+把握机会	ba wo ji hui	12900
+遵义市	zun yi shi	12890
+不甘示弱	bu gan shi ruo	12885
+大眼	da yan	12870
+外经贸局	wai jing mao ju	12865
+二进	er jin	12860
+适用人群	shi yong ren qun	12860
+向中央	xiang zhong yang	12855
+过氧化	guo yang hua	12845
+五次会议	wu ci hui yi	12840
+在科研	zai ke yan	12840
+不保存	bu bao cun	12835
+大比拼	da bi pin	12835
+敌对势力	di dui shi li	12835
+维吾尔	wei wu er	12830
+同一个人	tong yi ge ren	12825
+世故	shi gu	12820
+获得性	huo de xing	12820
+氯化钾	lv hua jia	12815
+从今以后	cong jin yi hou	12810
+有目的的	you mu di de	12805
+知心朋友	zhi xin peng you	12805
+狂风暴雨	kuang feng bao yu	12790
+受到威胁	shou dao wei xie	12785
+变频调速	bian pin tiao su	12780
+在成本	zai cheng ben	12780
+有说有笑	you shuo you xiao	12780
+骨质增生	gu zhi zeng sheng	12780
+不记	bu ji	12777
+在各方面	zai ge fang mian	12775
+初步了解	chu bu liao jie	12770
+可持	ke chi	12770
+月考	yue kao	12770
+螺桨	luo jiang	12765
+返校	fan xiao	12765
+记不清	ji bu qing	12755
+额定电流	e ding dian liu	12755
+次要的	ci yao de	12745
+前茅	qian mao	12735
+大喝	da he	12735
+旧事	jiu shi	12735
+我回去	wo hui qu	12730
+东华大学	dong hua da xue	12725
+前三年	qian san nian	12720
+平平安安	ping ping an an	12720
+苔藓	tai xian	12720
+延庆县	yan qing xian	12710
+悔改	hui gai	12705
+皮层	pi ceng	12705
+又回到	you hui dao	12700
+原油	yuan you	12697
+中标单位	zhong biao dan wei	12695
+大部队	da bu dui	12695
+锦鲤	jin li	12690
+局域网中	ju yu wang zhong	12685
+李文秀	li wen xiu	12685
+示弱	shi ruo	12680
+从头开始	cong tou kai shi	12665
+初六	chu liu	12660
+二级学院	er ji xue yuan	12655
+在自由	zai zi you	12655
+不言而喻	bu yan er yu	12652
+有条理	you tiao li	12645
+杂货店	za huo dian	12645
+大屏	da ping	12640
+逃不过	tao bu guo	12635
+棕榈油	zong lv you	12630
+花花绿绿	hua hua lv lv	12630
+很明白	hen ming bai	12625
+必修课程	bi xiu ke cheng	12625
+洪亮	hong liang	12625
+语法错误	yu fa cuo wu	12617
+二大	er da	12615
+家居生活	jia ju sheng huo	12615
+初四	chu si	12610
+益智类	yi zhi lei	12610
+居住权	ju zhu quan	12605
+石灰岩	shi hui yan	12595
+符合性	fu he xing	12590
+大公报	da gong bao	12580
+老龄工作	lao ling gong zuo	12580
+有说服力	you shuo fu li	12570
+请回	qing hui	12570
+说什么好	shuo shen me hao	12565
+奠基	dian ji	12560
+巢穴	chao xue	12560
+记不得	ji bu de	12560
+一进入	yi jin ru	12555
+从头到脚	cong tou dao jiao	12555
+在台北	zai tai bei	12555
+消灾	xiao zai	12555
+九十九	jiu shi jiu	12550
+在文学	zai wen xue	12550
+我回答	wo hui da	12550
+有味	you wei	12550
+我知道的	wo zhi dao de	12545
+浑然	hun ran	12545
+公开信	gong kai xin	12540
+成双	cheng shuang	12540
+做这些	zuo zhe xie	12530
+五金制品	wu jin zhi pin	12525
+今宵	jin xiao	12525
+千分之	qian fen zhi	12525
+可通	ke tong	12525
+以自然	yi zi ran	12520
+提不起	ti bu qi	12515
+不愧	bu kui	12505
+中日韩	zhong ri han	12505
+河山	he shan	12505
+一汽四环	yi qi si huan	12500
+不收回	bu shou hui	12500
+东华实业	dong hua shi ye	12500
+东大阿派	dong da a pai	12500
+东新电碳	dong xin dian tan	12500
+丝绸股份	si chou gu fen	12500
+九龙电力	jiu long dian li	12500
+交大南洋	jiao da nan yang	12500
+交大博通	jiao da bo tong	12500
+保定天鹅	bao ding tian e	12500
+兴业房产	xing ye fang chan	12500
+兴业聚酯	xing ye ju zhi	12500
+北大科技	bei da ke ji	12500
+南京中北	nan jing zhong bei	12500
+南京中商	nan jing zhong shang	12500
+南京医	nan jing yi	12500
+南通机床	nan tong ji chuang	12500
+后半个	hou ban ge	12500
+咸阳偏转	xian yang pian zhuan	12500
+国泰股份	guo tai gu fen	12500
+国药科技	guo yao ke ji	12500
+大庆联谊	da qing lian yi	12500
+大江股份	da jiang gu fen	12500
+大理造纸	da li zao zhi	12500
+太原刚玉	tai yuan gang yu	12500
+太行水泥	tai hang shui ni	12500
+威尔科技	wei er ke ji	12500
+宝华实业	bao hua shi ye	12500
+巴士股份	ba shi gu fen	12500
+开元控股	kai yuan kong gu	12500
+开开实业	kai kai shi ye	12500
+把握这个	ba wo zhe ge	12500
+新天国际	xin tian guo ji	12500
+新潮实业	xin chao shi ye	12500
+波尔山羊	bo er shan yang	12500
+洞庭水殖	dong ting shui zhi	12500
+济南百货	ji nan bai huo	12500
+淄博基金	zi bo ji jin	12500
+王家岭	wang jia ling	12500
+珠江控股	zhu jiang kong gu	12500
+红河光明	hong he guang ming	12500
+西安民生	xi an min sheng	12500
+金牛实业	jin niu shi ye	12500
+金牛能源	jin niu neng yuan	12500
+间谍剧	jian die ju	12500
+鞍山信托	an shan xin tuo	12500
+鞍山合成	an shan he cheng	12500
+满怀信心	man huai xin xin	12495
+入梦	ru meng	12490
+偏转	pian zhuan	12485
+新思维	xin si wei	12485
+医科	yi ke	12470
+师资	shi zi	12470
+世贸中心	shi mao zhong xin	12465
+到这儿	dao zhe er	12465
+男主人	nan zhu ren	12465
+杏花村	xing hua cun	12461
+可转债	ke zhuan zhai	12460
+小脚	xiao jiao	12460
+在第二次	zai di er ci	12455
+定数	ding shu	12455
+小红花	xiao hong hua	12455
+计量标准	ji liang biao zhun	12450
+甲等	jia deng	12445
+真漂亮	zhen piao liang	12445
+上篮	shang lan	12440
+谋利	mou li	12440
+在考察	zai kao cha	12430
+除此	chu ci	12425
+顺滑	shun hua	12425
+命名规则	ming ming gui ze	12412
+毫不动摇	hao bu dong yao	12405
+民商	min shang	12390
+高跟	gao gen	12390
+一声声	yi sheng sheng	12385
+不亦	bu yi	12375
+着眼长远	zhuo yan chang yuan	12365
+高挑	gao tiao	12365
+后备箱	hou bei xiang	12355
+理发师	li fa shi	12355
+分不开	fen bu kai	12350
+多普勒	duo pu le	12350
+华东	hua dong	12346
+可移植性	ke yi zhi xing	12346
+在战斗	zai zhan dou	12345
+我当初	wo dang chu	12345
+新机遇	xin ji yu	12345
+滑冰	hua bing	12345
+碾压	nian ya	12345
+大中小型	da zhong xiao xing	12335
+短了	duan le	12335
+山海经	shan hai jing	12330
+监事	jian shi	12330
+看上了	kan shang le	12330
+在全球化	zai quan qiu hua	12325
+美的享受	mei de xiang shou	12325
+进退两难	jin tui liang nan	12325
+参加人	can jia ren	12320
+笑死	xiao si	12320
+自力	zi li	12320
+沙河口区	sha he kou qu	12315
+博物院	bo wu yuan	12310
+我相信你	wo xiang xin ni	12310
+鹌鹑	an chun	12310
+卖不出去	mai bu chu qu	12305
+印第安人	yin di an ren	12305
+在本单位	zai ben dan wei	12305
+安东尼奥	an dong ni ao	12305
+有感觉	you gan jue	12305
+努力的	nu li de	12276
+那怎么	na zen me	12275
+在很长	zai hen chang	12270
+没说话	mei shuo hua	12270
+并查集	bing cha ji	12269
+在推广	zai tui guang	12255
+飘摇	piao yao	12255
+五金模具	wu jin mu ju	12240
+成一团	cheng yi tuan	12240
+特异功能	te yi gong neng	12230
+麻醉药	ma zui yao	12230
+九龙坡区	jiu long po qu	12225
+在审计	zai shen ji	12220
+甜心	tian xin	12220
+在同学	zai tong xue	12215
+就这些	jiu zhe xie	12215
+尿道口	niao dao kou	12215
+自明	zi ming	12215
+与广州	yu guang zhou	12210
+异彩	yi cai	12210
+直航	zhi hang	12205
+大包围	da bao wei	12200
+已去	yi qu	12195
+新课改	xin ke gai	12195
+西洋参	xi yang shen	12190
+预编译	yu bian yi	12180
+景德镇市	jing de zhen shi	12175
+慢点	man dian	12165
+改过自新	gai guo zi xin	12163
+以全面	yi quan mian	12160
+有进有退	you jin you tui	12160
+喝一次	he yi ci	12155
+大礼堂	da li tang	12155
+不保	bu bao	12150
+天长	tian chang	12150
+新浪微博	xin lang wei bo	12150
+储藏室	chu cang shi	12145
+闪亮登场	shan liang deng chang	12145
+上千万	shang qian wan	12140
+凉凉	liang liang	12135
+单打独斗	dan da du dou	12135
+无垠	wu yin	12135
+顽固性	wan gu xing	12135
+嘉陵江	jia ling jiang	12130
+天水市	tian shui shi	12130
+二氧化硅	er yang hua gui	12125
+钱庄	qian zhuang	12120
+乡民	xiang min	12115
+大刀阔斧	da dao kuo fu	12115
+妇科疾病	fu ke ji bing	12115
+售货	shou huo	12110
+一上午	yi shang wu	12105
+两万元	liang wan yuan	12105
+分忧	fen you	12105
+在工厂	zai gong chang	12105
+性价比高	xing jia bi gao	12105
+像这种	xiang zhe zhong	12100
+北大荒	bei da huang	12095
+通州市	tong zhou shi	12090
+涂片	tu pian	12085
+出人	chu ren	12080
+酰胺	xian an	12080
+与环保	yu huan bao	12075
+在生物	zai sheng wu	12070
+人偶	ren ou	12060
+防盗链	fang dao lian	12060
+人和人	ren he ren	12050
+迅猛的	xun meng de	12050
+农牧区	nong mu qu	12040
+斯曼	si man	12040
+来来	lai lai	12040
+在同级	zai tong ji	12035
+推手	tui shou	12035
+橄榄球	gan lan qiu	12035
+更优秀	geng you xiu	12030
+引人注意	yin ren zhu yi	12025
+有信	you xin	12025
+矢量图	shi liang tu	12025
+在周围	zai zhou wei	12020
+杀人案	sha ren an	12015
+在天空	zai tian kong	12010
+大男孩	da nan hai	12010
+有责任感	you ze ren gan	12010
+挂号费	gua hao fei	12005
+有难	you nan	12005
+早知	zao zhi	11995
+红烧肉	hong shao rou	11995
+我希望你	wo xi wang ni	11985
+法拉	fa la	11980
+在战略	zai zhan lve	11975
+新风尚	xin feng shang	11975
+性生活中	xing sheng huo zhong	11970
+在平等	zai ping deng	11965
+白山市	bai shan shi	11960
+繁体版	fan ti ban	11960
+喝好	he hao	11955
+新民晚报	xin min wan bao	11950
+伶俐	ling li	11945
+数十	shu shi	11944
+与交通	yu jiao tong	11935
+魁梧	kui wu	11930
+除了你	chu le ni	11925
+亲爱	qin ai	11920
+棒棒糖	bang bang tang	11920
+真不是	zhen bu shi	11920
+直肠癌	zhi chang ai	11915
+别走	bie zou	11910
+巴拉圭	ba la gui	11905
+稳中有升	wen zhong you sheng	11905
+哗然	hua ran	11900
+工会法	gong hui fa	11900
+怪味	guai wei	11900
+风湿病	feng shi bing	11900
+信阳市	xin yang shi	11885
+大不	da bu	11885
+险境	xian jing	11885
+乌拉	wu la	11880
+在新浪	zai xin lang	11880
+有问题了	you wen ti le	11880
+市立	shi li	11875
+在电信	zai dian xin	11870
+省略了	sheng lve le	11855
+非同	fei tong	11855
+高尔基	gao er ji	11855
+一刹	yi cha	11850
+保卫战	bao wei zhan	11850
+高粱饴	gao liang yi	11850
+孟加拉国	meng jia la guo	11825
+斯坦福	si tan fu	11825
+无可救药	wu ke jiu yao	11825
+未完待续	wei wan dai xu	11825
+拉人	la ren	11820
+北斗星	bei dou xing	11815
+好好照顾	hao hao zhao gu	11815
+卷材	juan cai	11810
+数理化	shu li hua	11805
+电热毯	dian re tan	11805
+稽查局	ji cha ju	11805
+驰名中外	chi ming zhong wai	11805
+到哪	dao na	11800
+绝不	jue bu	11800
+萨斯	sa si	11800
+做什么事	zuo shen me shi	11795
+威尔斯	wei er si	11795
+二元结构	er yuan jie gou	11785
+点了	dian le	11784
+在自身	zai zi shen	11780
+九鼎	jiu ding	11775
+布拉德	bu la de	11775
+医务	yi wu	11770
+完成时	wan cheng shi	11770
+玩得开心	wan de kai xin	11770
+冰糖葫芦	bing tang hu lu	11766
+五角星	wu jiao xing	11760
+贵重金属	gui zhong jin shu	11760
+间歇性	jian xie xing	11760
+千山万水	qian shan wan shui	11755
+邮电局	you dian ju	11750
+上千个	shang qian ge	11745
+党人	dang ren	11745
+花糕	hua gao	11741
+一钱	yi qian	11740
+脸红了	lian hong le	11740
+辩证关系	bian zheng guan xi	11735
+大好时机	da hao shi ji	11725
+杀青	sha qing	11725
+杀青了	sha qing le	11725
+杀青了吗	sha qing le ma	11725
+杀青了吧	sha qing le ba	11725
+杀青了没	sha qing le mei	11725
+案发后	an fa hou	11725
+罗汉果	luo han guo	11722
+新浪科技	xin lang ke ji	11720
+乳腺增生	ru xian zeng sheng	11705
+不实行	bu shi xing	11700
+明智之举	ming zhi zhi ju	11685
+水利设施	shui li she shi	11685
+远不止	yuan bu zhi	11685
+吃不消	chi bu xiao	11675
+在中东	zai zhong dong	11670
+致命一击	zhi ming yi ji	11670
+迎新年	ying xin nian	11670
+近亲	jin qin	11670
+总务处	zong wu chu	11665
+新文章	xin wen zhang	11650
+华严经	hua yan jing	11645
+五金交电	wu jin jiao dian	11640
+每平米	mei ping mi	11630
+没出息	mei chu xi	11630
+舞女	wu nv	11630
+低音炮	di yin pao	11625
+卡斯特罗	ka si te luo	11625
+膜炎	mo yan	11620
+密封性	mi feng xing	11605
+留神	liu shen	11605
+临界点	lin jie dian	11595
+侨胞	qiao bao	11590
+忘了自己	wang le zi ji	11590
+总面积达	zong mian ji da	11590
+苦海	ku hai	11585
+七条	qi tiao	11580
+病原菌	bing yuan jun	11575
+防治技术	fang zhi ji shu	11575
+数十人	shu shi ren	11570
+没听见	mei ting jian	11565
+百花园	bai hua yuan	11565
+修士	xiu shi	11555
+在江湖	zai jiang hu	11555
+无可争辩	wu ke zheng bian	11555
+讲一下	jiang yi xia	11555
+滴定	di ding	11545
+小毛病	xiao mao bing	11540
+变老	bian lao	11520
+画板	hua ban	11520
+在机身	zai ji shen	11515
+没听说过	mei ting shuo guo	11515
+成千	cheng qian	11510
+天亮了	tian liang le	11505
+开了门	kai le men	11505
+国务	guo wu	11500
+我回头	wo hui tou	11500
+更重视	geng zhong shi	11500
+大商场	da shang chang	11495
+六七十	liu qi shi	11490
+在自家	zai zi jia	11490
+黄埔军校	huang pu jun xiao	11490
+与公众	yu gong zhong	11480
+不包	bu bao	11475
+不值钱	bu zhi qian	11470
+你干什么	ni gan shen me	11470
+你知道的	ni zhi dao de	11455
+农用车	nong yong che	11450
+一声叹息	yi sheng tan xi	11445
+到哪儿	dao na er	11445
+史蒂芬	shi di fen	11445
+在各项	zai ge xiang	11445
+失实	shi shi	11445
+安民	an min	11435
+雨花石	yu hua shi	11435
+明早	ming zao	11430
+暴富	bao fu	11430
+有自信	you zi xin	11430
+没感觉	mei gan jue	11430
+复合管	fu he guan	11420
+在长达	zai chang da	11415
+齐心	qi xin	11410
+有保护	you bao hu	11400
+大肠菌	da chang jun	11395
+武陵源	wu ling yuan	11395
+礼教	li jiao	11395
+淋浴器	lin yu qi	11390
+在等着	zai deng zhe	11385
+汇演	hui yan	11380
+治军	zhi jun	11375
+二进制数	er jin zhi shu	11370
+大半年	da ban nian	11365
+斯巴达	si ba da	11365
+北大方正	bei da fang zheng	11360
+导航栏	dao hang lan	11356
+临终前	lin zhong qian	11355
+稀有的	xi you de	11350
+维尼	wei ni	11350
+移动端	yi dong duan	11342
+无证无照	wu zheng wu zhao	11340
+见怪	jian guai	11335
+无损检测	wu sun jian ce	11330
+在基金	zai ji jin	11325
+大客车	da ke che	11325
+在充满	zai chong man	11320
+好嘛	hao ma	11320
+吃不饱	chi bu bao	11315
+四分之三	si fen zhi san	11315
+复合板	fu he ban	11310
+妇科检查	fu ke jian cha	11310
+高校后勤	gao xiao hou qin	11310
+数码城	shu ma cheng	11305
+非公有	fei gong you	11305
+级联	ji lian	11300
+心电	xin dian	11295
+我往	wo wang	11295
+至善	zhi shan	11295
+选修课程	xuan xiu ke cheng	11295
+本单元	ben dan yuan	11290
+提示问题	ti shi wen ti	11285
+一丝一毫	yi si yi hao	11280
+外环线	wai huan xian	11275
+非经常性	fei jing chang xing	11275
+遭殃	zao yang	11260
+长生不老	chang sheng bu lao	11260
+无路	wu lu	11255
+矿业集团	kuang ye ji tuan	11255
+行车路线	xing che lu xian	11255
+设岗	she gang	11245
+五金机电	wu jin ji dian	11240
+在最新	zai zui xin	11235
+家书	jia shu	11235
+腐化	fu hua	11235
+有才华	you cai hua	11225
+油气田	you qi tian	11225
+硫化氢	liu hua qing	11225
+即时战略	ji shi zhan lve	11220
+吸收率	xi shou lv	11220
+在规范	zai gui fan	11220
+各行	ge hang	11210
+搞笑图片	gao xiao tu pian	11210
+唐家璇	tang jia xuan	11205
+在多数	zai duo shu	11205
+布莱恩	bu lai en	11200
+民商法	min shang fa	11200
+算数	suan shu	11200
+建国路	jian guo lu	11195
+裨益	bi yi	11190
+初步成效	chu bu cheng xiao	11185
+在新时期	zai xin shi qi	11180
+不化	bu hua	11170
+防雷工程	fang lei gong cheng	11165
+不相称	bu xiang chen	11160
+大通道	da tong dao	11160
+这方	zhe fang	11160
+在天涯	zai tian ya	11155
+复合式	fu he shi	11155
+密封圈	mi feng quan	11155
+流下来	liu xia lai	11155
+事例	shi li	11150
+不振	bu zhen	11145
+票面利率	piao mian li lv	11145
+金丝猴	jin si hou	11145
+心肌炎	xin ji yan	11135
+洗面	xi mian	11135
+统治者的	tong zhi zhe de	11130
+行不通的	xing bu tong de	11125
+恢宏	hui hong	11120
+搞不清	gao bu qing	11115
+防空导弹	fang kong dao dan	11115
+幅画	fu hua	11111
+无极	wu ji	11111
+工业城	gong ye cheng	11110
+本系	ben xi	11110
+自给	zi ji	11110
+绘画作品	hui hua zuo pin	11105
+万事达	wan shi da	11090
+党籍	dang ji	11090
+黄埔区	huang pu qu	11080
+三五年	san wu nian	11065
+提示性	ti shi xing	11065
+吃一些	chi yi xie	11060
+在自主	zai zi zhu	11055
+在审查	zai shen cha	11050
+所趋	suo qu	11050
+挺胸	ting xiong	11050
+东山再起	dong shan zai qi	11040
+水利工作	shui li gong zuo	11025
+你老婆	ni lao po	11020
+知道啊	zhi dao a	11020
+程控电话	cheng kong dian hua	11020
+这个数	zhe ge shu	11020
+笑着	xiao zhe	11012
+就我们	jiu wo men	11000
+工业局	gong ye ju	11000
+不周	bu zhou	10990
+请回答	qing hui da	10990
+越近	yue jin	10990
+没办法了	mei ban fa le	10985
+海角	hai jiao	10985
+直言不讳	zhi yan bu hui	10985
+三季	san ji	10980
+正处	zheng chu	10975
+特困生	te kun sheng	10970
+英特	ying te	10970
+最上面	zui shang mian	10965
+不胜感激	bu sheng gan ji	10960
+买一些	mai yi xie	10960
+十字绣	shi zi xiu	10960
+多深	duo shen	10955
+这有利于	zhe you li yu	10950
+大行	da xing	10945
+承租方	cheng zu fang	10945
+不稳定性	bu wen ding xing	10940
+在近日	zai jin ri	10940
+所动	suo dong	10940
+大吃	da chi	10935
+折射率	zhe she lv	10935
+不支付	bu zhi fu	10920
+不透明度	bu tou ming du	10920
+不顺利	bu shun li	10920
+在巴西	zai ba xi	10915
+有目标	you mu biao	10915
+红绿	hong lv	10910
+不提倡	bu ti chang	10905
+不自信	bu zi xin	10905
+化验室	hua yan shi	10905
+想一下	xiang yi xia	10905
+炎炎	yan yan	10905
+局域网络	ju yu wang luo	10900
+煤业	mei ye	10900
+哈欠	ha qian	10885
+无邪	wu xie	10885
+方方	fang fang	10880
+经不住	jing bu zhu	10875
+与大陆	yu da lu	10870
+不懈奋斗	bu xie fen dou	10865
+拓扑结构	tuo pu jie gou	10860
+正轨	zheng gui	10860
+在东南亚	zai dong nan ya	10855
+在天上	zai tian shang	10855
+是呢	shi ne	10855
+辈出	bei chu	10855
+中文字	zhong wen zi	10850
+在保障	zai bao zhang	10850
+同学会	tong xue hui	10840
+品行端正	pin xing duan zheng	10840
+宏伟蓝图	hong wei lan tu	10840
+早退	zao tui	10840
+打个比方	da ge bi fang	10835
+为主业	wei zhu ye	10830
+这几年来	zhe ji nian lai	10815
+海湾战争	hai wan zhan zheng	10805
+万事大吉	wan shi da ji	10800
+大吃大喝	da chi da he	10800
+第十三	di shi san	10800
+了不得	liao bu de	10795
+在推出	zai tui chu	10795
+代位权	dai wei quan	10785
+应注重	ying zhu zhong	10785
+新欢	xin huan	10785
+自满	zi man	10785
+走马观花	zou ma guan hua	10785
+一搏	yi bo	10780
+残留物	can liu wu	10780
+加以改进	jia yi gai jin	10775
+帕尔马	pa er ma	10775
+谈笑风生	tan xiao feng sheng	10775
+一转眼	yi zhuan yan	10770
+不顺眼	bu shun yan	10770
+五花	wu hua	10770
+大东区	da dong qu	10770
+带回来	dai hui lai	10770
+张国立	zhang guo li	10770
+要走了	yao zou le	10770
+婚前财产	hun qian cai chan	10768
+先不要	xian bu yao	10765
+凛然	lin ran	10765
+小排量	xiao pai liang	10765
+冲锋衣	chong feng yi	10760
+碱性电池	jian xing dian chi	10760
+问津	wen jin	10750
+与梦想	yu meng xiang	10745
+到哪去	dao na qu	10745
+湿透	shi tou	10745
+物资回收	wu zi hui shou	10745
+在车站	zai che zhan	10740
+大放	da fang	10740
+玉皇大帝	yu huang da di	10740
+计生办	ji sheng ban	10740
+有几个人	you ji ge ren	10735
+太可怕了	tai ke pa le	10730
+崇文门	chong wen men	10710
+革命军	ge ming jun	10700
+王老吉	wang lao ji	10695
+一公司	yi gong si	10685
+殖民者	zhi min zhe	10685
+浪涌	lang yong	10680
+燎原	liao yuan	10680
+安居工程	an ju gong cheng	10675
+长方体	chang fang ti	10675
+首要问题	shou yao wen ti	10670
+更可能	geng ke neng	10665
+给孩子们	gei hai zi men	10665
+西安事变	xi an shi bian	10660
+三十一	san shi yi	10650
+沃尔夫	wo er fu	10645
+纪念版	ji nian ban	10645
+不顺心	bu shun xin	10640
+与国民	yu guo min	10640
+好得多	hao de duo	10635
+遇难者	yu nan zhe	10635
+不疼	bu teng	10630
+在旅途中	zai lv tu zhong	10630
+年收益率	nian shou yi lv	10625
+戏剧的	xi ju de	10625
+扎在	zha zai	10625
+书记处	shu ji chu	10620
+以最低	yi zui di	10620
+小工	xiao gong	10620
+调查局	diao cha ju	10620
+印机	yin ji	10615
+有更高	you geng gao	10615
+有更高的	you geng gao de	10615
+恒温恒湿	heng wen heng shi	10610
+相抵	xiang di	10610
+在办	zai ban	10605
+提示框	ti shi kuang	10600
+不法行为	bu fa xing wei	10595
+记不起	ji bu qi	10595
+高专	gao zhuan	10595
+无恙	wu yang	10590
+直升	zhi sheng	10590
+旗子	qi zi	10585
+枭雄	xiao xiong	10585
+与世无争	yu shi wu zheng	10580
+克里斯蒂	ke li si di	10580
+覆灭	fu mie	10580
+一波三折	yi bo san zhe	10565
+巴拉克	ba la ke	10560
+新出现	xin chu xian	10560
+无余	wu yu	10555
+车牌号码	che pai hao ma	10555
+奠基人	dian ji ren	10550
+真意	zhen yi	10545
+除了他	chu le ta	10535
+在开放	zai kai fang	10530
+防伪技术	fang wei ji shu	10530
+吃一顿	chi yi dun	10525
+长篇大论	chang pian da lun	10525
+闭口	bi kou	10525
+使唤	shi huan	10520
+在西北	zai xi bei	10520
+小山村	xiao shan cun	10520
+就等着	jiu deng zhe	10520
+天花乱坠	tian hua luan zhui	10515
+这三个字	zhe san ge zi	10505
+配不上	pei bu shang	10505
+在原处	zai yuan chu	10500
+外接电源	wai jie dian yuan	10495
+活化石	huo hua shi	10495
+不外	bu wai	10490
+不计较	bu ji jiao	10480
+在大力	zai da li	10475
+成一种	cheng yi zhong	10465
+可乐	ke le	10464
+以太网卡	yi tai wang ka	10460
+在重新	zai chong xin	10460
+找一份	zhao yi fen	10460
+新的一天	xin de yi tian	10460
+万泉河	wan quan he	10455
+上证综指	shang zheng zong zhi	10455
+大发雷霆	da fa lei ting	10450
+广安市	guang an shi	10450
+救起	jiu qi	10450
+热电联产	re dian lian chan	10450
+赫尔辛基	he er xin ji	10450
+十八世纪	shi ba shi ji	10445
+一开口	yi kai kou	10440
+有生以来	you sheng yi lai	10440
+一轮	yi lun	10438
+刚开始时	gang kai shi shi	10435
+得不好	de bu hao	10435
+上树	shang shu	10425
+辛勤耕耘	xin qin geng yun	10425
+与众多	yu zhong duo	10420
+在机器	zai ji qi	10420
+在长春	zai chang chun	10420
+一合	yi he	10410
+复选	fu xuan	10410
+一不留神	yi bu liu shen	10405
+越界	yue jie	10400
+酸碱度	suan jian du	10400
+射的	she de	10385
+大分子	da fen zi	10380
+半山腰	ban shan yao	10375
+在现行	zai xian xing	10375
+硅酸	gui suan	10375
+亲眼看到	qin yan kan dao	10370
+像我一样	xiang wo yi yang	10370
+日光浴	ri guang yu	10370
+昏昏	hun hun	10360
+人的本质	ren de ben zhi	10355
+买一部	mai yi bu	10350
+暗暗	an an	10350
+航空兵	hang kong bing	10350
+失色	shi se	10345
+牧羊人	mu yang ren	10345
+阿拉丁	a la ding	10345
+并肩作战	bing jian zuo zhan	10340
+新浪体育	xin lang ti yu	10340
+淋巴瘤	lin ba liu	10340
+之缘	zhi yuan	10335
+人啊	ren a	10332
+鸡毛	ji mao	10330
+智能系统	zhi neng xi tong	10325
+珠江	zhu jiang	10323
+泄漏	xie lou	10322
+去哪儿	qu na er	10320
+找工	zhao gong	10320
+付诸行动	fu zhu xing dong	10315
+外事办	wai shi ban	10315
+在合肥	zai he fei	10310
+图章	tu zhang	10305
+片子	pian zi	10305
+很可怕	hen ke pa	10300
+奋发图强	fen fa tu qiang	10295
+洛克菲勒	luo ke fei le	10295
+被分配	bei fen pei	10295
+阿拉法特	a la fa te	10295
+寄生虫病	ji sheng chong bing	10290
+无欲	wu yu	10290
+有机质	you ji zhi	10290
+三门峡市	san men xia shi	10285
+没听过	mei ting guo	10285
+真实感	zhen shi gan	10285
+前三位	qian san wei	10265
+布鲁诺	bu lu nuo	10260
+在资产	zai zi chan	10255
+一支笔	yi zhi bi	10250
+与现场	yu xian chang	10250
+伪劣	wei lie	10250
+国务卿	guo wu qing	10250
+治党	zhi dang	10245
+淄博	zi bo	10243
+已发表	yi fa biao	10235
+数十亿	shu shi yi	10235
+硅油	gui you	10235
+初七	chu qi	10230
+在商务	zai shang wu	10230
+浑然天成	hun ran tian cheng	10230
+护国	hu guo	10225
+新学	xin xue	10225
+冲锋陷阵	chong feng xian zhen	10215
+第十四	di shi si	10210
+第四十	di si shi	10210
+了之	liao zhi	10205
+被判刑	bei pan xing	10195
+失之交臂	shi zhi jiao bi	10190
+我哪里	wo na li	10190
+监理合同	jian li he tong	10190
+等一等	deng yi deng	10190
+亚麻酸	ya ma suan	10186
+大开发	da kai fa	10185
+石英砂	shi ying sha	10185
+这几句话	zhe ji ju hua	10185
+万事万物	wan shi wan wu	10180
+分水	fen shui	10180
+发不出	fa bu chu	10180
+资额	zi e	10180
+在法院	zai fa yuan	10175
+无话	wu hua	10175
+机号	ji hao	10175
+不佳	bu jia	10171
+双边贸易	shuang bian mao yi	10170
+梁家辉	liang jia hui	10165
+不锈钢板	bu xiu gang ban	10160
+好好把握	hao hao ba wo	10155
+看起来像	kan qi lai xiang	10155
+艾滋病毒	ai zi bing du	10150
+入冬	ru dong	10145
+大放异彩	da fang yi cai	10145
+香花	xiang hua	10145
+黯然失色	an ran shi se	10145
+留情	liu qing	10140
+受了	shou le	10136
+大排档	da pai dang	10135
+被国内	bei guo nei	10135
+马拉多纳	ma la duo na	10135
+学子	xue zi	10132
+湘莲	xiang lian	10131
+在周末	zai zhou mo	10130
+以德治国	yi de zhi guo	10125
+别忘记	bie wang ji	10120
+群英传	qun ying zhuan	10120
+名优产品	ming you chan pin	10110
+在提出	zai ti chu	10110
+女主人公	nv zhu ren gong	10110
+高能耗	gao neng hao	10105
+不热	bu re	10100
+在南昌	zai nan chang	10100
+忍不住要	ren bu zhu yao	10100
+敢死队	gan si dui	10100
+在考试中	zai kao shi zhong	10095
+在西南	zai xi nan	10090
+最可爱	zui ke ai	10090
+千百万	qian bai wan	10080
+斯坦利	si tan li	10080
+白头偕老	bai tou xie lao	10075
+等不到	deng bu dao	10075
+三五成群	san wu cheng qun	10070
+俗套	su tao	10070
+在成为	zai cheng wei	10070
+老小	lao xiao	10070
+失事	shi shi	10065
+载重量	zai zhong liang	10065
+天台山	tian tai shan	10060
+订票热线	ding piao re xian	10060
+二等功	er deng gong	10050
+十四届	shi si jie	10050
+德育教育	de yu jiao yu	10050
+有哪个	you na ge	10050
+在南宁	zai nan ning	10045
+高不可攀	gao bu ke pan	10045
+八宝粥	ba bao zhou	10044
+悬崖峭壁	xuan ya qiao bi	10040
+新时尚	xin shi shang	10040
+除害	chu hai	10035
+在本月	zai ben yue	10025
+超能	chao neng	10025
+勃勃	bo bo	10020
+硝酸盐	xiao suan yan	10020
+不移	bu yi	10010
+住人	zhu ren	10010
+低能	di neng	10005
+兴亡	xing wang	10005
+标识	biao shi	10000
+一直没	yi zhi mei	9999
+上不	shang bu	9999
+两用	liang yong	9999
+了不	le bu	9999
+了个	le ge	9999
+了他	le ta	9999
+了我	le wo	9999
+二次	er ci	9999
+人都有	ren dou you	9999
+今日	jin ri	9999
+你个	ni ge	9999
+你了	ni le	9999
+信你	xin ni	9999
+做客	zuo ke	9999
+健康码	jian kang ma	9999
+催催	cui cui	9999
+利害	li hai	9999
+到这	dao zhe	9999
+前的	qian de	9999
+十二	shi er	9999
+去哪	qu na	9999
+又看	you kan	9999
+可以看	ke yi kan	9999
+吃货	chi huo	9999
+合适的	he shi de	9999
+呱呱	gua gua	9999
+呱呱呱	gua gua gua	9999
+在的	zai de	9999
+地笑	de xiao	9999
+大哥大	da ge da	9999
+太冷	tai leng	9999
+套娃	tao wa	9999
+女主	nv zhu	9999
+娘的	niang de	9999
+婚房	hun fang	9999
+定会	ding hui	9999
+工会	gong hui	9999
+帮困	bang kun	9999
+常伴	chang ban	9999
+底料	di liao	9999
+开黑	kai hei	9999
+很不	hen bu	9999
+得我	de wo	9999
+得是	dei shi	9999
+得起	de qi	9999
+德州	de zhou	9999
+心儿	xin er	9999
+情景	qing jing	9999
+我觉	wo jue	9999
+拉满	la man	9999
+捂脸	wu lian	9999
+掠食者	lve shi zhe	9999
+搐搦	chu nuo	9999
+搬砖	ban zhuan	9999
+新冠	xin guan	9999
+日本	ri ben	9999
+是多	shi duo	9999
+是最	shi zui	9999
+有回	you hui	9999
+有差	you cha	9999
+有线电	you xian dian	9999
+本来	ben lai	9999
+查重	cha chong	9999
+求学	qiu xue	9999
+火爆	huo bao	9999
+点吗	dian ma	9999
+点清	dian qing	9999
+牛逼	niu bi	9999
+猫脸	mao lian	9999
+王炸	wang zha	9999
+男主	nan zhu	9999
+的他	de ta	9999
+的吧	de ba	9999
+的家	de jia	9999
+的心	de xin	9999
+的时候	de shi hou	9999
+的脸	de lian	9999
+的钱	de qian	9999
+盘旋	pan xuan	9999
+看不	kan bu	9999
+真不	zhen bu	9999
+社会	she hui	9999
+私生	si sheng	9999
+站起	zhan qi	9999
+老不	lao bu	9999
+肥宅	fei zhai	9999
+肥宅水	fei zhai shui	9999
+获得	huo de	9999
+被喷	bei pen	9999
+詹姆	zhan mu	9999
+说吗	shuo ma	9999
+越来	yue lai	9999
+过不	guo bu	9999
+这样的	zhe yang de	9999
+透漏	tou lou	9999
+都无	dou wu	9999
+里的	li de	9999
+钻研	zuan yan	9999
+阵地	zhen di	9999
+院儿	yuan er	9999
+预订	yu ding	9999
+首要	shou yao	9999
+高铁	gao tie	9999
+龙之	long zhi	9999
+私立	si li	9998
+三件套	san jian tao	9985
+其人	qi ren	9985
+无头	wu tou	9975
+善哉	shan zai	9965
+润色	run se	9965
+套子	tao zi	9960
+花谢	hua xie	9955
+报信	bao xin	9945
+金玉	jin yu	9945
+了台	le tai	9940
+六分	liu fen	9925
+卫视	wei shi	9918
+细语	xi yu	9915
+到时	dao shi	9911
+陆战队	lu zhan dui	9900
+不疑	bu yi	9895
+局势	ju shi	9888
+打底	da di	9885
+悲剧	bei ju	9880
+传送带	chuan song dai	9875
+难分	nan fen	9875
+采油	cai you	9855
+打雷	da lei	9850
+昭阳	zhao yang	9835
+公署	gong shu	9815
+狗粮	gou liang	9810
+玩不	wan bu	9800
+故事会	gu shi hui	9790
+两部	liang bu	9780
+五百万	wu bai wan	9745
+变现	bian xian	9741
+看花	kan hua	9740
+重负	zhong fu	9725
+确凿	que zao	9710
+药具	yao ju	9700
+掉的	diao de	9666
+议政	yi zheng	9650
+监理	jian li	9645
+同德	tong de	9630
+挡风	dang feng	9630
+一汽	yi qi	9612
+打扰了	da rao le	9600
+归一	gui yi	9595
+泡馍	pao mo	9585
+矿业	kuang ye	9585
+光度	guang du	9575
+无他	wu ta	9565
+好好	hao hao	9560
+二醇	er chun	9545
+扬声	yang sheng	9540
+小姑	xiao gu	9535
+老店	lao dian	9535
+交加	jiao jia	9530
+完了	wan le	9522
+中日	zhong ri	9520
+在案	zai an	9520
+观望	guan wang	9496
+剖腹	pou fu	9480
+之春	zhi chun	9470
+经审	jing shen	9465
+号码	hao ma	9407
+兮兮	xi xi	9405
+相争	xiang zheng	9405
+不冷	bu leng	9400
+微波	wei bo	9395
+地儿	di er	9390
+天高	tian gao	9390
+不定	bu ding	9389
+方位	fang wei	9387
+时宜	shi yi	9385
+分置	fen zhi	9355
+罗布	luo bu	9355
+杀了	sha le	9350
+阵子	zhen zi	9345
+有据	you ju	9330
+理查	li cha	9330
+颓势	tui shi	9320
+中的	zhong de	9307
+画押	hua ya	9300
+上达	shang da	9295
+不辞	bu ci	9295
+中国龙	zhong guo long	9290
+不倦	bu juan	9250
+瞎了	xia le	9235
+拟合	ni he	9225
+克朗	ke lang	9215
+大集	da ji	9215
+比高	bi gao	9215
+颇深	po shen	9215
+大寺	da si	9210
+天河	tian he	9207
+见了	jian le	9207
+节育	jie yu	9200
+四六	si liu	9195
+花白	hua bai	9195
+条文	tiao wen	9189
+好好的	hao hao de	9180
+小哥	xiao ge	9160
+死了	si le	9160
+之王	zhi wang	9159
+动车	dong che	9157
+北大	bei da	9155
+第十五	di shi wu	9135
+微博	wei bo	9119
+备份	bei fen	9111
+无息	wu xi	9080
+同意书	tong yi shu	9030
+满屋	man wu	9030
+跳远	tiao yuan	9025
+人的	ren de	9021
+卡了	ka le	9010
+直流电	zhi liu dian	9005
+受教	shou jiao	8999
+小鹤	xiao he	8999
+没那	mei na	8999
+斯人	si ren	8990
+公职	gong zhi	8963
+内燃	nei ran	8955
+净利	jing li	8932
+效劳	xiao lao	8930
+在眼里	zai yan li	8925
+野战军	ye zhan jun	8925
+迢迢	tiao tiao	8920
+向善	xiang shan	8915
+核武	he wu	8910
+写作业	xie zuo ye	8905
+利诱	li you	8890
+不喜	bu xi	8888
+事儿	shi er	8888
+二级	er ji	8888
+以保	yi bao	8888
+件件	jian jian	8888
+你知	ni zhi	8888
+公会	gong hui	8888
+复现	fu xian	8888
+收复	shou fu	8888
+洁净	jie jing	8888
+洗涤	xi di	8888
+灌饼	guan bing	8888
+的说	de shuo	8888
+稽查	ji cha	8888
+绘画	hui hua	8888
+风的	feng de	8888
+没干	mei gan	8875
+嘶哑	si ya	8865
+定局	ding ju	8845
+法外	fa wai	8840
+文化村	wen hua cun	8815
+新文	xin wen	8800
+苍苍	cang cang	8790
+核聚变	he ju bian	8785
+百出	bai chu	8770
+高新	gao xin	8763
+茶经	cha jing	8760
+支部	zhi bu	8755
+十多	shi duo	8737
+妮子	ni zi	8725
+玉皇	yu huang	8705
+加码	jia ma	8695
+文森	wen sen	8690
+错了	cuo le	8689
+乘务	cheng wu	8675
+仁儿	ren er	8673
+小辈	xiao bei	8660
+公演	gong yan	8650
+静听	jing ting	8650
+医师	yi shi	8630
+有为	you wei	8625
+险阻	xian zu	8605
+巴士	ba shi	8600
+闹闹	nao nao	8600
+拘禁	ju jin	8595
+测定法	ce ding fa	8595
+寒战	han zhan	8570
+寒窗	han chuang	8565
+粑粑	ba ba	8565
+切分	qie fen	8560
+发不	fa bu	8550
+斡旋	wo xuan	8550
+慢一点	man yi dian	8535
+手巾	shou jin	8530
+妇科	fu ke	8525
+已阅	yi yue	8525
+不弃	bu qi	8520
+得吃	dei chi	8515
+服务处	fu wu chu	8515
+保护法	bao hu fa	8510
+为数	wei shu	8490
+无爱	wu ai	8475
+舞娘	wu niang	8455
+援手	yuan shou	8435
+置疑	zhi yi	8434
+三时	san shi	8430
+悲欢	bei huan	8430
+他意	ta yi	8420
+无线网	wu xian wang	8420
+税票	shui piao	8420
+第十七	di shi qi	8410
+速递	su di	8392
+紧要	jin yao	8390
+八面	ba mian	8380
+打鱼	da yu	8375
+余晖	yu hui	8370
+地球仪	di qiu yi	8355
+补全	bu quan	8344
+收割机	shou ge ji	8335
+梗概	geng gai	8330
+灭口	mie kou	8315
+计生	ji sheng	8313
+饮片	yin pian	8305
+球蛋白	qiu dan bai	8300
+田鸡	tian ji	8300
+五角	wu jiao	8280
+愈好	yu hao	8280
+诉讼法	su song fa	8280
+县级	xian ji	8271
+年表	nian biao	8270
+防伪	fang wei	8269
+各不	ge bu	8265
+嬴政	ying zheng	8260
+鸡块	ji kuai	8255
+有责	you ze	8250
+小龙虾	xiao long xia	8245
+瓢虫	piao chong	8236
+第十六	di shi liu	8235
+史学	shi xue	8220
+负债率	fu zhai lv	8215
+庆典	qing dian	8209
+挺过	ting guo	8205
+改一下	gai yi xia	8175
+星斗	xing dou	8165
+秦皇	qin huang	8165
+运营官	yun ying guan	8165
+晃晃	huang huang	8160
+喉舌	hou she	8150
+烟瘾	yan yin	8150
+所好	suo hao	8145
+周转量	zhou zhuan liang	8130
+在望	zai wang	8130
+仄仄	ze ze	8125
+无雨	wu yu	8125
+用说	yong shuo	8125
+深长	shen chang	8110
+重围	chong wei	8110
+不失	bu shi	8105
+家财	jia cai	8105
+钢筋	gang jin	8104
+二时	er shi	8055
+残局	can ju	8050
+纷呈	fen cheng	8050
+无惧	wu ju	8045
+亚人	ya ren	8025
+不响	bu xiang	8020
+不堪	bu kan	8007
+三友	san you	8005
+少少	shao shao	8005
+怪不	guai bu	8005
+密密	mi mi	7995
+更生	geng sheng	7990
+看吗	kan ma	7986
+光合	guang he	7980
+阅兵	yue bing	7970
+关系人	guan xi ren	7960
+访美	fang mei	7930
+活着	huo zhe	7929
+互感器	hu gan qi	7925
+忙完	mang wan	7925
+变压	bian ya	7920
+回春	hui chun	7900
+八达	ba da	7895
+嘌呤	piao ling	7890
+多项式	duo xiang shi	7884
+下架	xia jia	7870
+理学	li xue	7857
+独一	du yi	7840
+第十八	di shi ba	7815
+有义	you yi	7810
+狂想曲	kuang xiang qu	7810
+铁青	tie qing	7810
+史克	shi ke	7800
+去的	qu de	7780
+无期	wu qi	7780
+飞渡	fei du	7780
+举世	ju shi	7777
+乳化	ru hua	7777
+利剑	li jian	7777
+官兵	guan bing	7777
+报表	bao biao	7777
+第七	di qi	7777
+行吧	xing ba	7775
+谈不	tan bu	7770
+两朵	liang duo	7760
+文斯	wen si	7760
+求异	qiu yi	7760
+药业	yao ye	7732
+卸甲	xie jia	7730
+水煮	shui zhu	7725
+好看吗	hao kan ma	7720
+省委	sheng wei	7712
+眼儿	yan er	7705
+乐业	le ye	7700
+横财	heng cai	7700
+一报	yi bao	7690
+金龟	jin gui	7690
+化了	hua le	7683
+白皮	bai pi	7680
+到尾	dao wei	7670
+上了	shang le	7666
+列国	lie guo	7660
+一换	yi huan	7655
+无措	wu cuo	7640
+一交	yi jiao	7635
+之用	zhi yong	7619
+滨海	bin hai	7617
+抬举	tai ju	7590
+给水	ji shui	7584
+啜泣	chuo qi	7575
+钟点	zhong dian	7565
+风风	feng feng	7550
+言中	yan zhong	7545
+不整	bu zheng	7535
+大名	da ming	7529
+之药	zhi yao	7510
+别忘	bie wang	7505
+航展	hang zhan	7505
+丁字	ding zi	7490
+诙谐	hui xie	7465
+来了啊	lai le a	7455
+三折	san zhe	7445
+四射	si she	7430
+没底	mei di	7400
+三番	san fan	7395
+住了	zhu le	7394
+忙吗	mang ma	7390
+独秀	du xiu	7375
+第十九	di shi jiu	7370
+排开	pai kai	7365
+面壁	mian bi	7360
+黄花	huang hua	7350
+刚玉	gang yu	7340
+岂不	qi bu	7337
+廉耻	lian chi	7335
+分光	fen guang	7330
+笑啊	xiao a	7325
+球菌	qiu jun	7320
+肉松	rou song	7320
+斐然	fei ran	7315
+匹克	pi ke	7300
+多动症	duo dong zheng	7300
+阑珊	lan shan	7265
+路滑	lu hua	7264
+大山	da shan	7259
+不调	bu tiao	7240
+竹荪	zhu sun	7236
+磁体	ci ti	7220
+可退	ke tui	7215
+玩了	wan le	7207
+伤神	shang shen	7205
+大排	da pai	7200
+反击战	fan ji zhan	7195
+易老	yi lao	7195
+是因	shi yin	7180
+不可分	bu ke fen	7165
+置之	zhi zhi	7160
+四边形	si bian xing	7155
+没电了	mei dian le	7155
+平天下	ping tian xia	7130
+纪念塔	ji nian ta	7130
+被打	bei da	7124
+油气	you qi	7120
+兴农	xing nong	7115
+无缺	wu que	7110
+原判	yuan pan	7100
+年收	nian shou	7100
+金星	jin xing	7091
+咫尺	zhi chi	7080
+敦厚	dun hou	7070
+反派	fan pai	7050
+祖玛	zu ma	7050
+地价	di jia	7045
+不决	bu jue	7035
+下着雨	xia zhe yu	7030
+四季豆	si ji dou	7030
+法兰克	fa lan ke	7025
+绿绿	lv lv	7020
+雾凇	wu song	7005
+大厦	da sha	7004
+理政	li zheng	7000
+无成	wu cheng	6990
+耐放	nai fang	6987
+公众号	gong zhong hao	6981
+匠心	jiang xin	6965
+怀胎	huai tai	6960
+驾到	jia dao	6940
+自新	zi xin	6925
+三刀	san dao	6920
+轰轰	hong hong	6910
+大同	da tong	6906
+不举	bu ju	6900
+一遇	yi yu	6898
+不相识	bu xiang shi	6895
+小排	xiao pai	6895
+球台	qiu tai	6895
+两不	liang bu	6875
+活上	huo shang	6875
+重机	zhong ji	6875
+济南	ji nan	6844
+非经	fei jing	6840
+师爷	shi ye	6819
+楚歌	chu ge	6815
+干干	gan gan	6800
+一夫	yi fu	6785
+无阻	wu zu	6780
+碎碎	sui sui	6780
+板上	ban shang	6777
+家外	jia wai	6765
+你的眼	ni de yan	6760
+得志	de zhi	6755
+词霸	ci ba	6745
+王府	wang fu	6740
+只眼	zhi yan	6735
+毒霸	du ba	6735
+维多	wei duo	6735
+雨打	yu da	6730
+转凉	zhuan liang	6720
+瞬息	shun xi	6715
+腐乳	fu ru	6715
+四份	si fen	6705
+第五十	di wu shi	6705
+代位	dai wei	6700
+这笔	zhe bi	6695
+良缘	liang yuan	6680
+一黑	yi hei	6666
+又痛	you tong	6666
+喝吗	he ma	6666
+学不	xue bu	6666
+清偿	qing chang	6666
+爱啊	ai a	6666
+结晶	jie jing	6666
+鸡粉	ji fen	6666
+不感	bu gan	6665
+糖尿	tang niao	6665
+隐情	yin qing	6665
+紧逼	jin bi	6645
+持家	chi jia	6635
+杀杀	sha sha	6630
+邯郸	han dan	6627
+联产	lian chan	6610
+悦达	yue da	6590
+得了吗	de le ma	6585
+意会	yi hui	6580
+济困	ji kun	6570
+气旋	qi xuan	6565
+太美	tai mei	6560
+将至	jiang zhi	6560
+老干	lao gan	6560
+没事干	mei shi gan	6550
+唯物论	wei wu lun	6540
+过海	guo hai	6540
+纲要	gang yao	6530
+智达	zhi da	6525
+微风	wei feng	6522
+交割	jiao ge	6520
+唯物	wei wu	6520
+腊肠	la chang	6515
+学界	xue jie	6512
+敌百虫	di bai chong	6510
+母舰	mu jian	6510
+周知	zhou zhi	6505
+皆非	jie fei	6505
+同位	tong wei	6495
+登天	deng tian	6490
+拉伤	la shang	6480
+识趣	shi qu	6470
+大富	da fu	6460
+他物	ta wu	6455
+内分	nei fen	6450
+中国法	zhong guo fa	6445
+商学	shang xue	6425
+本草经	ben cao jing	6425
+万代	wan dai	6420
+门儿	men er	6420
+忆江南	yi jiang nan	6415
+高坡	gao po	6400
+坠地	zhui di	6370
+不挂	bu gua	6350
+看错了	kan cuo le	6345
+神伤	shen shang	6330
+胀气	zhang qi	6315
+县医院	xian yi yuan	6311
+粉皮	fen pi	6308
+实实	shi shi	6290
+三百万	san bai wan	6285
+拿大	na da	6285
+洞开	dong kai	6275
+万邦	wan bang	6265
+没找	mei zhao	6265
+轮机	lun ji	6260
+中国海	zhong guo hai	6225
+农副	nong fu	6205
+车多	che duo	6205
+降耗	jiang hao	6205
+如春	ru chun	6195
+专用权	zhuan yong quan	6180
+雅士	ya shi	6180
+下药	xia yao	6175
+层析	ceng xi	6155
+东去	dong qu	6140
+顺水	shun shui	6140
+小卒	xiao zu	6120
+花饰	hua shi	6120
+黄石	huang shi	6111
+亢进	kang jin	6110
+度外	du wai	6110
+按语	an yu	6110
+山火	shan huo	6095
+进去吧	jin qu ba	6095
+平平	ping ping	6091
+捏合	nie he	6085
+卫城	wei cheng	6070
+香波	xiang bo	6060
+高精	gao jing	6060
+好转	hao zhuan	6050
+承运	cheng yun	6046
+单招	dan zhao	6030
+毛尖	mao jian	6030
+无纸	wu zhi	6020
+白白	bai bai	6011
+四绝	si jue	6010
+多端	duo duan	6000
+架子	jia zi	5990
+定位仪	ding wei yi	5980
+妖姬	yao ji	5975
+襄樊	xiang fan	5975
+卑微	bei wei	5970
+咬定	yao ding	5970
+防护网	fang hu wang	5965
+图强	tu qiang	5950
+单簧管	dan huang guan	5945
+合璧	he bi	5935
+向日	xiang ri	5935
+农产	nong chan	5930
+卓绝	zhuo jue	5930
+写好了	xie hao le	5920
+屠刀	tu dao	5915
+纷纭	fen yun	5915
+炒鸡蛋	chao ji dan	5905
+爱老	ai lao	5850
+迭起	die qi	5850
+下气	xia qi	5845
+各业	ge ye	5840
+有素	you su	5825
+酒力	jiu li	5825
+两旺	liang wang	5810
+大兴	da xing	5787
+峻岭	jun ling	5785
+禁运	jin yun	5780
+第六十	di liu shi	5780
+集美	ji mei	5768
+八门	ba men	5760
+天日	tian ri	5760
+教职	jiao zhi	5755
+曲直	qu zhi	5750
+吹雪	chui xue	5725
+富士	fu shi	5715
+门桥	men qiao	5695
+会来	hui lai	5683
+有识	you shi	5680
+职守	zhi shou	5670
+刮片	gua pian	5660
+为奇	wei qi	5655
+争艳	zheng yan	5650
+如流水	ru liu shui	5645
+通风机	tong feng ji	5645
+成冰	cheng bing	5640
+冠词	guan ci	5635
+大中	da zhong	5622
+不乐观	bu le guan	5615
+蓄积量	xu ji liang	5615
+有旧	you jiu	5610
+统计图	tong ji tu	5605
+婚外	hun wai	5600
+丁酸	ding suan	5596
+寡言	gua yan	5590
+有口	you kou	5590
+磊落	lei luo	5585
+市中	shi zhong	5578
+无义	wu yi	5575
+爆棚	bao peng	5565
+融券	rong quan	5565
+自若	zi ruo	5560
+从哪	cong na	5555
+们的	men de	5555
+前五	qian wu	5555
+加塞	jia sai	5555
+厨神	chu shen	5555
+发你	fa ni	5555
+发我	fa wo	5555
+啦啦	la la	5555
+在保	zai bao	5555
+地说	de shuo	5555
+地问	de wen	5555
+多瓦	duo wa	5555
+宝鸡	bao ji	5555
+并茂	bing mao	5555
+挺不	ting bu	5555
+搞不	gao bu	5555
+最简	zui jian	5555
+未分	wei fen	5555
+没办	mei ban	5555
+没发	mei fa	5555
+熊脸	xiong lian	5555
+爱不	ai bu	5555
+球馆	qiu guan	5555
+秘境	mi jing	5555
+经纪	jing ji	5555
+能是	neng shi	5555
+麦克	mai ke	5555
+不白	bu bai	5550
+烈度	lie du	5550
+入夏	ru xia	5520
+共犯	gong fan	5505
+不整齐	bu zheng qi	5495
+女战士	nv zhan shi	5490
+庭长	ting zhang	5490
+遇上你	yu shang ni	5485
+采购	cai gou	5483
+下学	xia xue	5480
+戏剧	xi ju	5478
+坝区	ba qu	5475
+不育	bu yu	5467
+苟同	gou tong	5465
+欲绝	yu jue	5455
+资源部	zi yuan bu	5450
+召集	zhao ji	5448
+二号线	er hao xian	5445
+火火	huo huo	5445
+观花	guan hua	5445
+子弟	zi di	5427
+一画	yi hua	5425
+不出门	bu chu men	5410
+无休	wu xiu	5395
+荡荡	dang dang	5395
+软件站	ruan jian zhan	5395
+害的	hai de	5394
+百家	bai jia	5390
+合作制	he zuo zhi	5380
+模量	mo liang	5380
+骤雨	zhou yu	5380
+海商	hai shang	5365
+王家	wang jia	5341
+征管法	zheng guan fa	5340
+慢行	man xing	5340
+太乱	tai luan	5320
+人马	ren ma	5316
+入微	ru wei	5310
+每分	mei fen	5310
+忘形	wang xing	5290
+殉国	xun guo	5280
+无产	wu chan	5275
+传译	chuan yi	5270
+暮年	mu nian	5265
+收视	shou shi	5261
+汉武	han wu	5255
+你真好	ni zhen hao	5245
+菌素	jun su	5235
+可数	ke shu	5230
+救亡	jiu wang	5225
+骨痛	gu tong	5220
+伊犁	yi li	5215
+无界	wu jie	5210
+一击	yi ji	5201
+用不用	yong bu yong	5200
+电动势	dian dong shi	5200
+同声	tong sheng	5195
+江北	jiang bei	5195
+停停	ting ting	5190
+莲子	lian zi	5183
+玄门	xuan men	5180
+一毫	yi hao	5175
+入时	ru shi	5165
+邮报	you bao	5165
+青霉	qing mei	5160
+歌女	ge nv	5150
+防卫	fang wei	5146
+解暑	jie shu	5140
+重号	chong hao	5125
+唐纳	tang na	5120
+如虹	ru hong	5110
+作乐	zuo le	5100
+泻火	xie huo	5100
+探探	tan tan	5060
+实说	shi shuo	5055
+宫颈	gong jing	5043
+读诗	du shi	5035
+有恒	you heng	5030
+遐迩	xia er	5015
+四大家	si da jia	5010
+统一	tong yi	5006
+登陆	deng lu	5005
+娱乐	yu le	5004
+同一	tong yi	5003
+线路	xian lu	5003
+防治	fang zhi	5002
+了吗	le ma	5000
+史观	shi guan	4995
+工本	gong ben	4995
+锦标	jin biao	4995
+限度	xian du	4991
+三夜	san ye	4990
+根儿	gen er	4980
+云散	yun san	4965
+啥样	sha yang	4965
+夹攻	jia gong	4960
+缩到	suo dao	4960
+土豆丝	tu dou si	4950
+衬套	chen tao	4950
+豆儿	dou er	4950
+别出	bie chu	4945
+大论	da lun	4945
+勒马	le ma	4940
+无产者	wu chan zhe	4940
+临着	lin zhe	4935
+大词典	da ci dian	4935
+似锦	si jin	4925
+量的	liang de	4921
+罗萨	luo sa	4910
+世态	shi tai	4900
+梦中人	meng zhong ren	4895
+待人	dai ren	4892
+心服	xin fu	4885
+省政	sheng zheng	4885
+莼菜	chun cai	4885
+联谊	lian yi	4882
+眼馋	yan chan	4880
+边聊	bian liao	4860
+兴国	xing guo	4859
+墨客	mo ke	4855
+住嘴	zhu zui	4840
+蛋汤	dan tang	4840
+乙烷	yi wan	4835
+岩茶	yan cha	4835
+第七十	di qi shi	4835
+取巧	qu qiao	4820
+独生	du sheng	4800
+不慌	bu huang	4795
+斯巴	si ba	4785
+专递	zhuan di	4775
+糊糊	hu hu	4775
+亚铁	ya tie	4770
+养路	yang lu	4770
+何求	he qiu	4765
+杂烩	za hui	4760
+大贵	da gui	4755
+学步	xue bu	4750
+相左	xiang zuo	4750
+职能	zhi neng	4742
+奇想	qi xiang	4740
+活性剂	huo xing ji	4735
+国史	guo shi	4729
+或缺	huo que	4710
+凡凡	fan fan	4700
+不用客气	bu yong ke qi	4695
+法权	fa quan	4695
+祸水	huo shui	4695
+上眼	shang yan	4689
+不得志	bu de zhi	4685
+啥呢	sha ne	4684
+软糖	ruan tang	4675
+测温仪	ce wen yi	4650
+评弹	ping tan	4650
+爷们儿	ye men er	4645
+十二条	shi er tiao	4643
+宅基	zhai ji	4640
+何干	he gan	4630
+居上	ju shang	4630
+手抄报	shou chao bao	4630
+脱垂	tuo chui	4625
+有小	you xiao	4604
+之城	zhi cheng	4598
+失聪	shi cong	4595
+次长	ci zhang	4595
+十日	shi ri	4590
+喷气式	pen qi shi	4590
+坡路	po lu	4580
+蹦蹦	beng beng	4580
+下下	xia xia	4575
+泥坑	ni keng	4560
+阿花	a hua	4560
+保定	bao ding	4555
+专用品	zhuan yong pin	4550
+有期	you qi	4545
+通勤	tong qin	4540
+谍报	die bao	4530
+成性	cheng xing	4529
+明天见	ming tian jian	4525
+可憎	ke zeng	4520
+枉法	wang fa	4510
+水笔	shui bi	4505
+渡桥	du qiao	4495
+热缩	re suo	4495
+雾水	wu shui	4485
+横道	heng dao	4465
+五份	wu fen	4450
+鸡尾	ji wei	4445
+无牌	wu pai	4444
+有更	you geng	4444
+瘦瘦	shou shou	4444
+的美	de mei	4444
+瞎吗	xia ma	4444
+祛湿	qu shi	4444
+请不	qing bu	4444
+那几	na ji	4444
+网盘	wang pan	4439
+语态	yu tai	4430
+奉公	feng gong	4425
+撑的	cheng de	4425
+湿疣	shi you	4420
+索然	suo ran	4420
+指示剂	zhi shi ji	4415
+马脚	ma jiao	4410
+可讲	ke jiang	4405
+此列	ci lie	4405
+时务	shi wu	4390
+齐放	qi fang	4390
+新乡	xin xiang	4384
+在审	zai shen	4380
+滴注	di zhu	4380
+既出	ji chu	4375
+找事	zhao shi	4355
+哪里人	na li ren	4350
+徇私	xun si	4340
+相成	xiang cheng	4335
+二大队	er da dui	4328
+氛围	fen wei	4316
+监护权	jian hu quan	4315
+来潮	lai chao	4310
+险别	xian bie	4310
+咧咧	lie lie	4280
+师表	shi biao	4270
+有其	you qi	4260
+量力	liang li	4255
+饽饽	bo bo	4255
+保龄	bao ling	4240
+投篮	tou lan	4239
+探亲	tan qin	4239
+放一放	fang yi fang	4235
+巷尾	xiang wei	4232
+世贸	shi mao	4228
+花花	hua hua	4225
+生成树	sheng cheng shu	4212
+没啊	mei a	4205
+主母	zhu mu	4195
+断案	duan an	4195
+法系	fa xi	4195
+县政	xian zheng	4190
+单元	dan yuan	4189
+链接库	lian jie ku	4174
+揽月	lan yue	4165
+医师法	yi shi fa	4164
+须眉	xu mei	4160
+倜傥	ti tang	4155
+下路	xia lu	4150
+整句	zheng ju	4150
+起搏器	qi bo qi	4150
+两制	liang zhi	4140
+众口	zhong kou	4140
+大面	da mian	4140
+有往	you wang	4140
+倒把	dao ba	4135
+陈规	chen gui	4135
+不返	bu fan	4120
+就义	jiu yi	4105
+枯槁	ku gao	4090
+疾呼	ji hu	4090
+泪下	lei xia	4085
+白了	bai le	4085
+昌平	chang ping	4083
+新课	xin ke	4073
+文字狱	wen zi yu	4070
+配电柜	pei dian gui	4060
+五院	wu yuan	4040
+古道	gu dao	4038
+碧水	bi shui	4037
+相让	xiang rang	4030
+求是	qiu shi	4026
+新事	xin shi	4020
+无闻	wu wen	4020
+誓约	shi yue	4015
+秘宝	mi bao	3999
+其词	qi ci	3995
+不端	bu duan	3990
+在肩	zai jian	3980
+无云	wu yun	3975
+累不累	lei bu lei	3970
+梗死	geng si	3965
+无道	wu dao	3961
+曲张	qu zhang	3940
+百名	bai ming	3937
+无脑	wu nao	3935
+痛痒	tong yang	3935
+同性	tong xing	3934
+画眉	hua mei	3934
+争利	zheng li	3915
+入目	ru mu	3915
+呈祥	cheng xiang	3915
+迷迷	mi mi	3915
+常性	chang xing	3905
+威登	wei deng	3890
+片儿	pian er	3885
+自流平	zi liu ping	3880
+殉职	xun zhi	3875
+不对吗	bu dui ma	3870
+君安	jun an	3870
+是那	shi na	3869
+舞者	wu zhe	3865
+分说	fen shuo	3855
+学家	xue jia	3830
+即用	ji yong	3827
+戴帽	dai mao	3820
+氢氧化	qing yang hua	3820
+请查	qing cha	3820
+为定	wei ding	3815
+世博	shi bo	3805
+切出	qie chu	3800
+狂犬	kuang quan	3785
+同舟	tong zhou	3780
+亚纳	ya na	3755
+烩面	hui mian	3755
+好大学	hao da xue	3750
+就变	jiu bian	3750
+托克	tuo ke	3750
+北站	bei zhan	3748
+有生	you sheng	3748
+过氧	guo yang	3740
+一叶	yi ye	3731
+不迭	bu die	3730
+榜首	bang shou	3722
+没见了	mei jian le	3720
+环氧	huan yang	3720
+行政处	xing zheng chu	3715
+匪浅	fei qian	3710
+通讯业	tong xun ye	3710
+分米	fen mi	3700
+后进	hou jin	3699
+抗氧	kang yang	3690
+青年节	qing nian jie	3690
+不睬	bu cai	3680
+公论	gong lun	3680
+毁誉	hui yu	3675
+如梭	ru suo	3650
+修房	xiu fang	3645
+邻舍	lin she	3645
+面儿	mian er	3645
+变深	bian shen	3640
+有弊	you bi	3640
+吃饭啊	chi fan a	3630
+笕桥	jian qiao	3630
+去哪了	qu na le	3620
+死绝	si jue	3610
+妇产	fu chan	3605
+毫厘	hao li	3595
+良言	liang yan	3595
+舞鞋	wu xie	3590
+出的	chu de	3583
+从快	cong kuai	3580
+大耳	da er	3560
+点啥	dian sha	3560
+自驾	zi jia	3560
+西下	xi xia	3555
+请命	qing ming	3555
+三大队	san da dui	3539
+伴儿	ban er	3535
+小商	xiao shang	3535
+捐躯	juan qu	3520
+偕老	xie lao	3515
+可待	ke dai	3515
+才干	cai gan	3510
+葱葱	cong cong	3505
+相许	xiang xu	3490
+迪迦	di jia	3485
+送终	song zhong	3465
+爱岗	ai gang	3460
+第八十	di ba shi	3460
+去了啊	qu le a	3440
+毛峰	mao feng	3435
+含义	han yi	3414
+酒吧	jiu ba	3405
+酥饼	su bing	3405
+钢管厂	gang guan chang	3405
+铁骨	tie gu	3405
+三四	san si	3400
+横祸	heng huo	3395
+胜数	sheng shu	3395
+四年	si nian	3393
+托孤	tuo gu	3390
+左旗	zuo qi	3380
+氢氧	qing yang	3380
+萝卜干	luo bo gan	3380
+急升	ji sheng	3365
+老婆饼	lao po bing	3354
+三段论	san duan lun	3350
+拿铁	na tie	3350
+阿甲	a jia	3340
+万利	wan li	3333
+不排	bu pai	3333
+之塔	zhi ta	3333
+像吗	xiang ma	3333
+加肥	jia fei	3333
+双亡	shuang wang	3333
+向好	xiang hao	3333
+大商	da shang	3333
+太可	tai ke	3333
+家子	jia zi	3333
+尼尔	ni er	3333
+差不	cha bu	3333
+巴巴	ba ba	3333
+带伞	dai san	3333
+建筑工	jian zhu gong	3333
+弄不	nong bu	3333
+把控	ba kong	3333
+拉不	la bu	3333
+括住	kuo zhu	3333
+摸不	mo bu	3333
+玩水球	wan shui qiu	3333
+的地方	de di fang	3333
+神宫	shen gong	3333
+等不	deng bu	3333
+答辩	da bian	3333
+舍不	she bu	3333
+东华	dong hua	3301
+增白剂	zeng bai ji	3300
+万壑	wan he	3290
+容身	rong shen	3290
+有势	you shi	3290
+证号码	zheng hao ma	3285
+之上	zhi shang	3272
+前些	qian xie	3270
+钢网	gang wang	3270
+瞪得	deng de	3250
+而回	er hui	3245
+便饭	bian fan	3240
+气站	qi zhan	3240
+开了	kai le	3216
+盈门	ying men	3215
+不告	bu gao	3210
+又猛	you meng	3210
+一言	yi yan	3209
+烈烈	lie lie	3205
+无钱	wu qian	3203
+牛津	niu jin	3201
+朝宗	chao zong	3200
+解调器	jie tiao qi	3200
+膨胀率	peng zhang lv	3195
+登高	deng gao	3186
+也没事	ye mei shi	3185
+理法	li fa	3185
+服人	fu ren	3182
+进销	jin xiao	3165
+嘴儿	zui er	3150
+两对半	liang dui ban	3145
+复合	fu he	3145
+脆脆	cui cui	3130
+就完	jiu wan	3125
+担待	dan dai	3125
+百分	bai fen	3125
+穆特	mu te	3125
+马坊	ma fang	3125
+担责任	dan ze ren	3120
+石油气	shi you qi	3115
+报文	bao wen	3111
+五霸	wu ba	3110
+回见	hui jian	3105
+好玩吗	hao wan ma	3090
+检疫局	jian yi ju	3090
+酰基	xian ji	3085
+蓬乱	peng luan	3075
+完备	wan bei	3070
+公决	gong jue	3065
+塔形	ta xing	3065
+是哪	shi na	3057
+磷酸化	lin suan hua	3045
+一班	yi ban	3030
+黑猪	hei zhu	3030
+兔头	tu tou	3025
+高效	gao xiao	3025
+一氧化	yi yang hua	3020
+透顶	tou ding	3015
+不逮	bu dai	3005
+风湿	feng shi	2999
+两夜	liang ye	2990
+八套	ba tao	2990
+诱变	you bian	2990
+拉丝	la si	2985
+怠工	dai gong	2965
+不懈	bu xie	2929
+无争	wu zheng	2915
+原点	yuan dian	2905
+恒湿	heng shi	2905
+顶球	ding qiu	2895
+明胶	ming jiao	2893
+平衡树	ping heng shu	2889
+东大街	dong da jie	2888
+四灵	si ling	2885
+温标	wen biao	2880
+侵占罪	qin zhan zui	2875
+我试试	wo shi shi	2875
+不语	bu yu	2871
+后富	hou fu	2870
+再聊	zai liao	2860
+喝足	he zu	2855
+李云	li yun	2853
+自慰	zi wei	2850
+令下	ling xia	2840
+鱼块	yu kuai	2835
+叉腰	cha yao	2825
+两船	liang chuan	2820
+皮艇	pi ting	2815
+纺织	fang zhi	2804
+二十八	er shi ba	2800
+特区报	te qu bao	2790
+花城	hua cheng	2782
+不苟	bu gou	2780
+常态化	chang tai hua	2780
+陈家	chen jia	2776
+无二	wu er	2775
+蓄电	xu dian	2775
+光度法	guang du fa	2755
+众望	zhong wang	2750
+授精	shou jing	2730
+多花	duo hua	2729
+事外	shi wai	2710
+小姐姐	xiao jie jie	2700
+叠叠	die die	2695
+炮竹	pao zhu	2695
+未平	wei ping	2690
+盘升	pan sheng	2690
+阅读网	yue du wang	2690
+光度计	guang du ji	2685
+搜星	sou xing	2680
+虫鱼	chong yu	2680
+计程	ji cheng	2680
+受敌	shou di	2670
+微词	wei ci	2670
+消毒机	xiao du ji	2670
+灶具	zao ju	2660
+投资法	tou zi fa	2655
+悲声	bei sheng	2650
+流火	liu huo	2650
+环翠	huan cui	2645
+万端	wan duan	2640
+刻刻	ke ke	2640
+迷航	mi hang	2640
+丽人	li ren	2631
+保量	bao liang	2625
+文卫	wen wei	2625
+相关者	xiang guan zhe	2625
+群书	qun shu	2625
+酱肉	jiang rou	2620
+飞行物	fei xing wu	2620
+下吧	xia ba	2614
+公墓	gong mu	2601
+发布日	fa bu ri	2590
+语言版	yu yan ban	2565
+概不	gai bu	2556
+期满	qi man	2555
+祭日	ji ri	2550
+小产	xiao chan	2545
+游神	you shen	2530
+菌群	jun qun	2530
+利人	li ren	2526
+绾起	wan qi	2526
+油糕	you gao	2508
+富姐	fu jie	2505
+测一下	ce yi xia	2505
+求偿	qiu chang	2500
+掸子	dan zi	2495
+混排	hun pai	2495
+先进性	xian jin xing	2494
+第九十	di jiu shi	2480
+中世	zhong shi	2475
+美的	mei de	2475
+花落	hua luo	2447
+收网	shou wang	2445
+哪里呢	na li ne	2431
+不饶人	bu rao ren	2425
+刑事法	xing shi fa	2425
+行期	xing qi	2415
+行空	xing kong	2410
+凋敝	diao bi	2385
+挺简单	ting jian dan	2385
+之核	zhi he	2380
+尊贤	zun xian	2380
+丧胆	sang dan	2370
+看到吗	kan dao ma	2370
+云涌	yun yong	2365
+透了	tou le	2365
+重定	chong ding	2365
+便鞋	bian xie	2360
+十三条	shi san tiao	2360
+电位	dian wei	2356
+不衰	bu shuai	2355
+手巧	shou qiao	2355
+奇谈	qi tan	2345
+狮吼	shi hou	2345
+丝绸	si chou	2336
+年销	nian xiao	2330
+几夜	ji ye	2320
+之计	zhi ji	2315
+为怪	wei guai	2305
+喊打	han da	2305
+损失险	sun shi xian	2300
+杀人罪	sha ren zui	2300
+扒鸡	pa ji	2295
+有点忙	you dian mang	2295
+未卜	wei bu	2295
+杂品	za pin	2280
+汹汹	xiong xiong	2270
+观止	guan zhi	2265
+外史	wai shi	2260
+干煸	gan bian	2260
+臆断	yi duan	2260
+灯下	deng xia	2259
+独酌	du zhuo	2255
+摸了	mo le	2252
+玩乐	wan le	2252
+前嫌	qian xian	2245
+宝地	bao di	2238
+一色	yi se	2236
+高校	gao xiao	2235
+大秘密	da mi mi	2230
+必答	bi da	2225
+越办越	yue ban yue	2225
+顺义	shun yi	2225
+一意	yi yi	2222
+为保	wei bao	2222
+九键	jiu jian	2222
+买不	mai bu	2222
+他指	ta zhi	2222
+你认	ni ren	2222
+可少	ke shao	2222
+如画	ru hua	2222
+无德	wu de	2222
+没关	mei guan	2222
+深了	shen le	2222
+滑滑	hua hua	2222
+男同	nan tong	2222
+穿不	chuan bu	2222
+胶原	jiao yuan	2222
+这两	zhe liang	2222
+证券报	zheng quan bao	2215
+块垒	kuai lei	2210
+望穿	wang chuan	2210
+寥寥	liao liao	2209
+与民	yu min	2204
+霉素	mei su	2203
+倡廉	chang lian	2185
+奇缘	qi yuan	2183
+不挠	bu nao	2180
+未泯	wei min	2180
+特产税	te chan shui	2165
+搜索树	sou suo shu	2164
+凡响	fan xiang	2160
+算术	suan shu	2158
+球桌	qiu zhuo	2155
+东大	dong da	2152
+克拉斯	ke la si	2145
+海尔	hai er	2134
+半刻	ban ke	2130
+儿啊	er a	2127
+京报	jing bao	2125
+无底	wu di	2124
+多娇	duo jiao	2115
+牧渔	mu yu	2115
+优胜	you sheng	2112
+酿豆腐	niang dou fu	2106
+为意	wei yi	2105
+排污管	pai wu guan	2105
+适从	shi cong	2095
+关系法	guan xi fa	2080
+赊欠	she qian	2080
+碧玉	bi yu	2079
+太原	tai yuan	2078
+蓝调	lan diao	2077
+鲈鱼	lu yu	2070
+实意	shi yi	2065
+四伏	si fu	2055
+不讳	bu hui	2035
+商检	shang jian	2035
+玄黄	xuan huang	2035
+为大	wei da	2033
+杂症	za zheng	2025
+全非	quan fei	2015
+房地	fang di	2013
+甚密	shen mi	2010
+救生	jiu sheng	2005
+社会公	she hui gong	2005
+覆没	fu mo	2005
+杂陈	za chen	2000
+氯化铝	lv hua lv	2000
+哈密	ha mi	1997
+要进	yao jin	1990
+蠢驴	chun lv	1975
+被分	bei fen	1975
+使用方	shi yong fang	1972
+所思	suo si	1966
+凌人	ling ren	1965
+兼施	jian shi	1960
+一辈	yi bei	1957
+既往	ji wang	1948
+白药	bai yao	1930
+两得	liang de	1920
+神助	shen zhu	1915
+不吭	bu keng	1910
+图报	tu bao	1895
+忌酒	ji jiu	1895
+柳巷	liu xiang	1895
+躲躲	duo duo	1895
+合作所	he zuo suo	1885
+鱼羹	yu geng	1880
+六份	liu fen	1875
+枫林	feng lin	1872
+土坝	tu ba	1870
+攘攘	rang rang	1870
+思议	si yi	1866
+花科	hua ke	1865
+奥拓	ao tuo	1860
+出版权	chu ban quan	1850
+巴林	ba lin	1850
+扎带	za dai	1850
+相告	xiang gao	1850
+别恋	bie lian	1845
+克林	ke lin	1840
+秋毫	qiu hao	1840
+融资券	rong zi quan	1835
+礼聘	li pin	1825
+贿赂罪	hui lu zui	1820
+质因数	zhi yin shu	1808
+装懂	zhuang dong	1805
+不济	bu ji	1797
+相斥	xiang chi	1795
+质体	zhi ti	1795
+垂范	chui fan	1790
+平谷	ping gu	1790
+当关	dang guan	1785
+至上	zhi shang	1783
+卓著	zhuo zhu	1781
+渔女	yu nv	1775
+散散	san san	1770
+余悸	yu ji	1765
+怒号	nu hao	1760
+标靶	biao ba	1755
+布厂	bu chang	1750
+之心	zhi xin	1747
+求偿权	qiu chang quan	1745
+久安	jiu an	1735
+好时	hao shi	1717
+楼区	lou qu	1715
+团员	tuan yuan	1710
+无策	wu ce	1705
+火急	huo ji	1705
+通考	tong kao	1705
+双皮奶	shuang pi nai	1700
+路上小心	lu shang xiao xin	1680
+大哗	da hua	1675
+脑儿	nao er	1665
+蒸肉	zheng rou	1665
+相待	xiang dai	1649
+大理	da li	1648
+不矮	bu ai	1645
+翻译官	fan yi guan	1645
+二致	er zhi	1640
+六强	liu qiang	1640
+渔利	yu li	1635
+诺基	nuo ji	1635
+性检查	xing jian cha	1630
+音像	yin xiang	1621
+之交	zhi jiao	1619
+艾滋	ai zi	1619
+杀戒	sha jie	1615
+月黑	yue hei	1605
+碗柜	wan gui	1600
+震天	zhen tian	1598
+之词	zhi ci	1594
+良苦	liang ku	1585
+用权	yong quan	1584
+负荷	fu he	1577
+无门	wu men	1562
+兴兴	xing xing	1560
+为政	wei zheng	1558
+万变	wan bian	1545
+动脚	dong jiao	1530
+起浪	qi lang	1530
+不显	bu xian	1519
+一中	yi zhong	1516
+独钟	du zhong	1515
+金字	jin zi	1504
+检疫	jian yi	1497
+啃骨头	ken gu tou	1495
+村店	cun dian	1495
+故我	gu wo	1494
+惩恶	cheng e	1485
+方根	fang gen	1485
+本善	ben shan	1480
+网谈	wang tan	1480
+资源法	zi yuan fa	1480
+汕头	shan tou	1475
+欲坠	yu zhui	1465
+报德	bao de	1460
+流量表	liu liang biao	1455
+反穿	fan chuan	1450
+八千里	ba qian li	1445
+党委	dang wei	1435
+眉睫	mei jie	1435
+之情	zhi qing	1430
+钢材	gang cai	1428
+儿童团	er tong tuan	1415
+十四	shi si	1414
+瘪瘪	bie bie	1410
+仰止	yang zhi	1395
+中山狼	zhong shan lang	1380
+美发	mei fa	1379
+前庭	qian ting	1376
+亚运	ya yun	1371
+不算贵	bu suan gui	1370
+伤害罪	shang hai zui	1370
+晒网	shai wang	1370
+组歌	zu ge	1370
+综指	zong zhi	1370
+最适	zui shi	1363
+非典	fei dian	1361
+一妻	yi qi	1360
+德育	de yu	1360
+韵事	yun shi	1360
+三杯鸡	san bei ji	1355
+多妻制	duo qi zhi	1353
+一无	yi wu	1346
+护人	hu ren	1345
+言谢	yan xie	1345
+一刮	yi gua	1340
+攒动	cuan dong	1335
+作梗	zuo geng	1315
+多磨	duo mo	1315
+白头	bai tou	1313
+附和	fu he	1312
+裁判权	cai pan quan	1305
+在中	zai zhong	1301
+水面	shui mian	1296
+中北	zhong bei	1295
+党风	dang feng	1295
+那算了	na suan le	1295
+南通	nan tong	1292
+备尝	bei chang	1290
+化合	hua he	1285
+强制令	qiang zhi ling	1285
+穿暖	chuan nuan	1285
+南大	nan da	1278
+银行学	yin hang xue	1265
+印书馆	yin shu guan	1255
+灵犀	ling xi	1242
+一眨	yi zha	1240
+工学	gong xue	1234
+年高	nian gao	1231
+北部	bei bu	1229
+部委员	bu wei yuan	1225
+老儿	lao er	1224
+爱河	ai he	1221
+同气	tong qi	1220
+根式	gen shi	1220
+就是这	jiu shi zhe	1185
+一发布	yi fa bu	1180
+下吗	xia ma	1180
+世世	shi shi	1180
+又一天	you yi tian	1180
+发布时	fa bu shi	1180
+外传	wai chuan	1180
+打磨	da mo	1180
+摇号	yao hao	1180
+爊鸭	ao ya	1180
+行车	xing che	1180
+道道	dao dao	1180
+赔偿法	pei chang fa	1175
+投足	tou zu	1170
+法兰	fa lan	1170
+工业大	gong ye da	1168
+专业学	zhuan ye xue	1167
+外商	wai shang	1165
+不丈夫	bu zhang fu	1150
+溜滑	liu hua	1145
+勾销	gou xiao	1140
+旖旎	yi ni	1137
+一灭	yi mie	1135
+不复返	bu fu fan	1135
+财务官	cai wu guan	1135
+与效率	yu xiao lv	1130
+之灵	zhi ling	1129
+乱投医	luan tou yi	1125
+让与	rang yu	1125
+不乐	bu le	1123
+所闻	suo wen	1123
+阿瑟	a se	1119
+感知机	gan zhi ji	1113
+乐乎	le hu	1111
+了一个	le yi ge	1111
+了她	le ta	1111
+了点	le dian	1111
+人和	ren hu	1111
+传不	chuan bu	1111
+你最	ni zui	1111
+做这	zuo zhe	1111
+制宜	zhi yi	1111
+卖不	mai bu	1111
+啥了	sha le	1111
+在一	zai yi	1111
+地看	de kan	1111
+女同	nv tong	1111
+家的	jia de	1111
+小盹	xiao dun	1111
+尼卡	ni ka	1111
+开你	kai ni	1111
+得一	de yi	1111
+得你	de ni	1111
+总代	zong dai	1111
+我一	wo yi	1111
+所悟	suo wu	1111
+新村	xin cun	1111
+方片	fang pian	1111
+望门	wang men	1111
+村超	cun chao	1111
+沃尔	wo er	1111
+沙河	sha he	1111
+没一	mei yi	1111
+混凝	hun ning	1111
+玩啊	wan a	1111
+琴曲	qin qu	1111
+的了	de le	1111
+的夜	de ye	1111
+的她	de ta	1111
+的好	de hao	1111
+的歌	de ge	1111
+瞧不	qiao bu	1111
+砍我	kan wo	1111
+神鹿	shen lu	1111
+科创	ke chuang	1111
+网信	wang xin	1111
+肝功	gan gong	1111
+茶泡	cha pao	1111
+被处	bei chu	1111
+被开	bei kai	1111
+被拆	bei chai	1111
+要成	yao cheng	1111
+起啊	qi a	1111
+越便宜	yue pian yi	1111
+这说	zhe shuo	1111
+送一	song yi	1111
+长点	zhang dian	1111
+海损	hai sun	1110
+相轻	xiang qing	1110
+轻工	qing gong	1104
+两断	liang duan	1100
+汽油弹	qi you dan	1100
+热死了	re si le	1100
+肌瘤	ji liu	1090
+催告	cui gao	1087
+长知识	zhang zhi shi	1080
+大字典	da zi dian	1075
+划一	hua yi	1071
+八绝	ba jue	1070
+得计	de ji	1070
+评话	ping hua	1070
+吹火	chui huo	1065
+连山	lian shan	1065
+豆花	dou hua	1063
+琴手	qin shou	1060
+莲子汤	lian zi tang	1055
+豆各庄	dou ge zhuang	1055
+之分	zhi fen	1053
+时报	shi bao	1049
+不遇	bu yu	1042
+购买权	gou mai quan	1040
+集中制	ji zhong zhi	1035
+沙哑	sha ya	1032
+预编	yu bian	1025
+字号	zi hao	1021
+战记	zhan ji	1021
+摇了	yao le	1006
+反诉	fan su	1004
+徒刑	tu xing	1000
+万状	wan zhuang	999
+不确	bu que	999
+亚于	ya yu	999
+喊我	han wo	999
+在在	zai zai	999
+大瓜	da gua	999
+干儿	gan er	999
+恶浪	e lang	999
+用费	yong fei	999
+着边	zhao bian	999
+舞团	wu tuan	999
+茬儿	cha er	999
+松松	song song	991
+蒜皮	suan pi	990
+东扩	dong kuo	987
+提的	ti de	985
+塔式	ta shi	981
+二等座	er deng zuo	980
+王蛇	wang she	970
+陷阵	xian zhen	970
+有知	you zhi	961
+涩涩	se se	954
+与共	yu gong	950
+复始	fu shi	940
+瓦全	wa quan	940
+为耻	wei chi	938
+七件事	qi jian shi	935
+小天	xiao tian	933
+哈尔	ha er	927
+池里	chi li	925
+航院	hang yuan	925
+湛江	zhan jiang	924
+犹新	you xin	920
+交臂	jiao bi	910
+数笔	shu bi	910
+坐的人	zuo de ren	905
+灯开关	deng kai guan	895
+解数	xie shu	892
+候命	hou ming	890
+其数	qi shu	882
+喝不喝	he bu he	880
+相欠	xiang qian	880
+入胜	ru sheng	870
+浅出	qian chu	865
+独斗	du dou	860
+相思意	xiang si yi	860
+科工委	ke gong wei	860
+千岛	qian dao	856
+万步	wan bu	855
+民安	min an	848
+爱幼	ai you	845
+成命	cheng ming	840
+自然码	zi ran ma	830
+太逗了	tai dou le	825
+区委	qu wei	824
+南菜园	nan cai yuan	815
+拉巴特	la ba te	810
+不支	bu zhi	807
+肥力	fei li	806
+牙祭	ya ji	800
+聊天啊	liao tian a	790
+鞑虏	da lu	790
+鞍山	an shan	784
+忙忙	mang mang	782
+与众	yu zhong	781
+救药	jiu yao	780
+上趟	shang tang	777
+怪气	guai qi	770
+释手	shi shou	770
+九龙	jiu long	758
+圆半径	yuan ban jing	755
+寡欢	gua huan	755
+之争	zhi zheng	753
+未闻	wei wen	753
+华尔	hua er	735
+解调	jie tiao	732
+望你	wang ni	731
+中低	zhong di	715
+七份	qi fen	707
+快译	kuai yi	705
+耳热	er re	705
+自治法	zi zhi fa	700
+焖子	men zi	697
+墨盒	mo he	690
+心裁	xin cai	690
+为主	wei zhu	685
+取闹	qu nao	680
+智丽	zhi li	680
+利亚人	li ya ren	670
+居易	ju yi	662
+公倍数	gong bei shu	660
+财会	cai kuai	654
+一夕	yi xi	649
+芜湖	wu hu	649
+鼎鼎	ding ding	644
+偃仰	yan yang	640
+有笑	you xiao	640
+尽意	jin yi	635
+莫过	mo guo	633
+不作美	bu zuo mei	630
+转让书	zhuan rang shu	630
+起子	qi zi	627
+安阳	an yang	625
+累进税	lei jin shui	610
+失据	shi ju	605
+同济	tong ji	602
+十八变	shi ba bian	590
+胃肠	wei chang	584
+试法	shi fa	575
+意表	yi biao	570
+居高	ju gao	568
+罗斯	luo si	567
+西亚队	xi ya dui	560
+赠与	zeng yu	559
+有死	you si	557
+在英	zai ying	555
+之五	zhi wu	554
+乘法表	cheng fa biao	554
+可以接	ke yi jie	554
+麻痹症	ma bi zheng	550
+所失	suo shi	545
+系了	ji le	545
+邪视	xie shi	543
+航空法	hang kong fa	540
+黄庄	huang zhuang	540
+斯坦	si tan	537
+大坝	da ba	536
+中人	zhong ren	535
+三五	san wu	534
+之年	zhi nian	534
+宋慈	song ci	531
+无几	wu ji	528
+三审制	san shen zhi	520
+无臭	wu xiu	517
+未来城	wei lai cheng	504
+挂齿	gua chi	500
+长辞	chang ci	500
+鸟飞绝	niao fei jue	495
+天水	tian shui	494
+泰安	tai an	490
+之功	zhi gong	485
+无忌	wu ji	482
+给力呀	gei li ya	480
+诸岛	zhu dao	480
+鬼推磨	gui tui mo	475
+松江	song jiang	474
+树遍历	shu bian li	474
+那我们	na wo men	464
+希尔	xi er	463
+区医院	qu yi yuan	459
+无虑	wu lv	458
+舟山	zhou shan	458
+之谜	zhi mi	457
+荇菜	xing cai	450
+豆花面	dou hua mian	434
+金沙	jin sha	434
+不法	bu fa	433
+茂名	mao ming	431
+阿拉	a la	431
+故犯	gu fan	425
+玉林	yu lin	424
+河口	he kou	423
+学徒制	xue tu zhi	420
+电化	dian hua	417
+淮安	huai an	414
+为鉴	wei jian	403
+何难	he nan	401
+天成	tian cheng	399
+百计	bai ji	399
+轮流转	lun liu zhuan	395
+金柚	jin you	385
+乡贤	xiang xian	373
+大发	da fa	373
+花岗	hua gang	373
+走单骑	zou dan qi	373
+少糖	shao tang	368
+软件类	ruan jian lei	368
+三省	san xing	366
+三角学	san jiao xue	365
+螺套	luo tao	365
+裂化	lie hua	365
+集约	ji yue	364
+正大	zheng da	362
+营口	ying kou	360
+与客体	yu ke ti	359
+走马	zou ma	359
+道了	dao le	356
+交瘁	jiao cui	350
+复性	fu xing	350
+姓家	xing jia	350
+释卷	shi juan	350
+不渝	bu yu	348
+束手	shu shou	345
+夜梦记	ye meng ji	339
+武夷	wu yi	338
+销案	xiao an	338
+连营	lian ying	333
+摩尼	mo ni	330
+暗沙	an sha	330
+行参数	hang can shu	330
+安安	an an	326
+醋鱼	cu yu	325
+到脚	dao jiao	322
+临安	lin an	316
+格中	ge zhong	312
+待会见	dai hui jian	310
+纸业	zhi ye	308
+二审	er shen	305
+镀锌	du xin	304
+新天	xin tian	303
+不老	bu lao	301
+有之	you zhi	296
+三轮儿	san lun er	295
+铸件	zhu jian	294
+醉白池	zui bai chi	290
+宏旨	hong zhi	285
+函复	han fu	282
+交困	jiao kun	280
+长白	chang bai	279
+不属	bu shu	276
+迷瞪	mi deng	275
+安顺	an shun	268
+一个一	yi ge yi	267
+滑冰鞋	hua bing xie	265
+相奸	xiang jian	265
+碧海	bi hai	260
+取利	qu li	259
+赫尔	he er	259
+小可	xiao ke	253
+梧州	wu zhou	253
+那一	na yi	253
+练达	lian da	252
+月明	yue ming	249
+攒劲	zan jin	246
+之主	zhi zhu	245
+划法	hua fa	235
+硫磷	liu lin	230
+金元	jin yuan	228
+楚楚	chu chu	225
+千万不	qian wan bu	222
+南渡	nan du	222
+库尔	ku er	222
+等一	deng yi	222
+马里	ma li	222
+发直	fa zhi	220
+专卖法	zhuan mai fa	215
+之辈	zhi bei	215
+豆焖饭	dou men fan	214
+三合	san he	213
+摄氏	she shi	213
+垒块	lei kuai	210
+郁金	yu jin	207
+小东	xiao dong	206
+茶馓	cha san	206
+万泉	wan quan	200
+道北	dao bei	197
+右旗	you qi	193
+共此时	gong ci shi	190
+烁烁	shuo shuo	190
+之行	zhi xing	186
+建通	jian tong	180
+羊肚	yang du	180
+诺贝利	nuo bei li	175
+提琴	ti qin	173
+武陵	wu ling	173
+建委	jian wei	172
+之变	zhi bian	171
+诸子	zhu zi	169
+如镜	ru jing	167
+三普	san pu	165
+机电	ji dian	164
+之才	zhi cai	154
+五连鞭	wu lian bian	153
+兴化	xing hua	153
+原药	yuan yao	153
+江大桥	jiang da qiao	149
+高密	gao mi	148
+杂的	za de	146
+泳场	yong chang	145
+争鸣	zheng ming	144
+海珠	hai zhu	144
+之星	zhi xing	143
+上世	shang shi	142
+罗马尼	luo ma ni	141
+新玛特	xin ma te	139
+之君	zhi jun	138
+多妻	duo qi	136
+攻击舰	gong ji jian	134
+问住了	wen zhu le	134
+腺癌	xian ai	132
+煎堆	jian dui	131
+投标法	tou biao fa	130
+森林猫	sen lin mao	129
+家用电	jia yong dian	126
+到下	dao xia	125
+柳梢头	liu shao tou	125
+火燎	huo liao	123
+谱号	pu hao	123
+就擒	jiu qin	122
+打工人	da gong ren	121
+方塔	fang ta	118
+分地区	fen di qu	112
+不息	bu xi	111
+你干	ni gan	111
+你觉	ni jue	111
+偕行	xie xing	111
+克莱	ke lai	111
+到庭	dao ting	111
+变星	bian xing	111
+句话	ju hua	111
+可想	ke xiang	111
+可耐	ke nai	111
+哪里啊	na li a	111
+天骄	tian jiao	111
+女大	nv da	111
+宝山	bao shan	111
+宠粉	chong fen	111
+小枣	xiao zao	111
+就那	jiu na	111
+律宗	lv zong	111
+得不	de bu	111
+忍不	ren bu	111
+我喜	wo xi	111
+我记	wo ji	111
+找不	zhao bu	111
+抗生	kang sheng	111
+援疆	yuan jiang	111
+新上	xin shang	111
+新进	xin jin	111
+有学	you xue	111
+本专	ben zhuan	111
+束脚	shu jiao	111
+柔柔	rou rou	111
+海拉	hai la	111
+灯亮	deng liang	111
+熊头	xiong tou	111
+牵羊	qian yang	111
+玄女	xuan nv	111
+的手	de shou	111
+的根	de gen	111
+的湖	de hu	111
+看一	kan yi	111
+章则	zhang ze	111
+被看	bei kan	111
+西亚	xi ya	111
+请点	qing dian	111
+际会	ji hui	111
+面的	mian di	111
+高不	gao bu	111
+汉姆	han mu	108
+不老药	bu lao yao	107
+大部	da bu	107
+嘉兴	jia xing	102
+一个好	yi ge hao	100
+一妻制	yi qi zhi	100
+下次注意	xia ci zhu yi	100
+不中留	bu zhong liu	100
+不起浪	bu qi lang	100
+两头儿	liang tou er	100
+个女人	ge nv ren	100
+个手机	ge shou ji	100
+个理由	ge li you	100
+中国最	zhong guo zui	100
+久等了	jiu deng le	100
+么意思	me yi si	100
+买罪受	mai zui shou	100
+二氧化	er yang hua	100
+人说话	ren shuo hua	100
+什么东	shen me dong	100
+什么地	shen me di	100
+你不知	ni bu zhi	100
+公司名	gong si ming	100
+关系啊	guan xi a	100
+力量大	li liang da	100
+办坏事	ban huai shi	100
+勒索罪	le suo zui	100
+包小肠	bao xiao chang	100
+单身狗	dan shen gou	100
+参考线	can kao xian	100
+发一下	fa yi xia	100
+变得更	bian de geng	100
+台地区	tai di qu	100
+听你的	ting ni de	100
+国家法	guo jia fa	100
+在这一	zai zhe yi	100
+型企业	xing qi ye	100
+处理器	chu li qi	100
+处理率	chu li lv	100
+多少事	duo shao shi	100
+奥利给	ao li gei	100
+如果你	ru guo ni	100
+存知己	cun zhi ji	100
+完全没	wan quan mei	100
+官方网	guan fang wang	100
+工商户	gong shang hu	100
+已经不	yi jing bu	100
+巴勒斯	ba le si	100
+应该的	ying gai de	100
+开头难	kai tou nan	100
+当令箭	dang ling jian	100
+心动图	xin dong tu	100
+性工作	xing gong zuo	100
+我不知	wo bu zhi	100
+我们一	wo men yi	100
+我们的	wo men de	100
+我们这	wo men zhe	100
+我的问题	wo de wen ti	100
+执行时	zhi xing shi	100
+执行的	zhi xing de	100
+掉馅饼	diao xian bing	100
+提交了	ti jiao le	100
+提醒我	ti xing wo	100
+操作系	cao zuo xi	100
+收藏本	shou cang ben	100
+早点休息	zao dian xiu xi	100
+是这样	shi zhe yang	100
+更新了	geng xin le	100
+最后一	zui hou yi	100
+机械工	ji xie gong	100
+杀人夜	sha ren ye	100
+椅子上	yi zi shang	100
+正能量	zheng neng liang	100
+段时间	duan shi jian	100
+每天都	mei tian dou	100
+永远不	yong yuan bu	100
+没好报	mei hao bao	100
+没有发	mei you fa	100
+注册时	zhu ce shi	100
+点个赞	dian ge zan	100
+点外卖	dian wai mai	100
+点子上	dian zi shang	100
+爱大米	ai da mi	100
+牟尼佛	mou ni fo	100
+生活会	sheng huo hui	100
+疏松症	shu song zheng	100
+的世界	de shi jie	100
+的回忆	de hui yi	100
+的女人	de nv ren	100
+的季节	de ji jie	100
+的态度	de tai du	100
+的恶魔	de e mo	100
+的成绩	de cheng ji	100
+的措施	de cuo shi	100
+的方向	de fang xiang	100
+的格式	de ge shi	100
+的爱情	de ai qing	100
+的男人	de nan ren	100
+的瞬间	de shun jian	100
+的秘密	de mi mi	100
+的竞争	de jing zheng	100
+的自己	de zi ji	100
+的衣服	de yi fu	100
+的证据	de zheng ju	100
+的速度	de su du	100
+的阶梯	de jie ti	100
+直接进	zhi jie jin	100
+破万卷	po wan juan	100
+磨一剑	mo yi jian	100
+社会科	she hui ke	100
+精细化	jing xi hua	100
+经济社	jing ji she	100
+美丽的	mei li de	100
+联系地	lian xi di	100
+联系我	lian xi wo	100
+自然科	zi ran ke	100
+行中	hang zhong	100
+行政部	xing zheng bu	100
+被蛇咬	bei she yao	100
+规划师	gui hua shi	100
+认真学	ren zhen xue	100
+记得吗	ji de ma	100
+记得带伞	ji de dai san	100
+详细地	xiang xi de	100
+贝叶斯	bei ye si	100
+负债表	fu zhai biao	100
+越多越	yue duo yue	100
+越容易	yue rong yi	100
+轻易地	qing yi de	100
+还是他	hai shi ta	100
+还没到	hai mei dao	100
+速度很快	su du hen kuai	100
+部主任	bu zhu ren	100
+都要硬	dou yao ying	100
+随时联系	sui shi lian xi	100
+音乐网	yin yue wang	100
+九地	jiu di	99
+牙子	ya zi	99
+剔透	ti tou	94
+技艺	ji yi	89
+八怪	ba guai	88
+捭阖	bai he	88
+能吧	neng ba	88
+南阳	nan yang	84
+优价	you jia	83
+七列	qi lie	77
+园路	yuan lu	75
+在开始	zai kai shi	75
+药制剂	yao zhi ji	75
+玉叶	yu ye	72
+舍人	she ren	70
+虚空	xu kong	70
+牢度	lao du	69
+和现在	he xian zai	68
+济柴	ji chai	67
+了什么	le shen me	65
+心重	xin zhong	65
+科技工	ke ji gong	65
+之夜	zhi ye	63
+的选择	de xuan ze	62
+共睹	gong du	61
+干酵母	gan jiao mu	60
+海信	hai xin	59
+故道	gu dao	53
+无华	wu hua	53
+经国	jing guo	53
+幕墙	mu qiang	51
+克难	ke nan	50
+哈子	ha zi	45
+无纺	wu fang	43
+信阳	xin yang	40
+造业	zao ye	40
+克里	ke li	39
+牟尼	mou ni	39
+青桥	qing qiao	38
+失措	shi cuo	37
+游乐	you le	34
+三列	san lie	33
+奥斯	ao si	33
+化性	hua xing	27
+自适	zi shi	27
+兼程	jian cheng	26
+大通	da tong	26
+起电	qi dian	23
+新大	xin da	22
+班主	ban zhu	22
+之滨	zhi bin	20
+土制品	tu zhi pin	20
+见古人	jian gu ren	20
+唐家	tang jia	19
+丙烯	bing xi	18
+合臣	he chen	18
+人意	ren yi	16
+恨不	hen bu	14
+挥部	hui bu	14
+奥林	ao lin	13
+左券	zuo quan	13
+每平	mei ping	12
+补充一下	bu chong yi xia	12
+他法	ta fa	11
+在第	zai di	11
+大庆	da qing	11
+宝安	bao an	11
+得的	de de	11
+振荡	zhen dang	11
+新报	xin bao	11
+月白	yue bai	11
+标的	biao di	11
+比亚	bi ya	11
+江汉	jiang han	11
+泰克	tai ke	11
+的你	de ni	11
+的我	de wo	11
+大客	da ke	10
+公助	gong zhu	9
+发网	fa wang	9
+文号	wen hao	9
+巴斯	ba si	8
+用事	yong shi	8
+长时	chang shi	8
+共青	gong qing	7
+安人	an ren	7
+待毙	dai bi	7
+我先看看	wo xian kan kan	7
+格宗	ge zong	7
+舒体	shu ti	7
+个小时	ge xiao shi	6
+布鲁	bu lu	6
+确认一下	que ren yi xia	6
+费县	fei xian	6
+之本	zhi ben	5
+五裂	wu lie	5
+尼斯	ni si	5
+糌粑	zan ba	5
+许国	xu guo	5
+之劳	zhi lao	4
+之恋	zhi lian	4
+烯醇	xi chun	4
+三联	san lian	3
+东关	dong guan	3
+丹尼	dan ni	3
+关键时	guan jian shi	3
+张家	zhang jia	3
+时起	shi qi	3
+武侯	wu hou	3
+波尔	bo er	3
+湘潭	xiang tan	3
+紫罗	zi luo	3
+胡豆	hu dou	3
+钠灯	na deng	3
+麻鸭	ma ya	3
+一尾	yi wei	2
+中不	zhong bu	2
+中大	zhong da	2
+丰县	feng xian	2
+临沂	lin yi	2
+于世	yu shi	2
+亚科	ya ke	2
+交电	jiao dian	2
+京华	jing hua	2
+从一	cong yi	2
+以德	yi de	2
+克日	ke ri	2
+利亚	li ya	2
+利权	li quan	2
+卡西	ka xi	2
+姚体	yao ti	2
+威尔	wei er	2
+宜昌	yi chang	2
+尼亚	ni ya	2
+崇文	chong wen	2
+开元	kai yuan	2
+徐家	xu jia	2
+扶疏	fu shu	2
+报怨	bao yuan	2
+新会	xin hui	2
+新发	xin fa	2
+新民	xin min	2
+株洲	zhu zhou	2
+梁家	liang jia	2
+河桥	he qiao	2
+源区	yuan qu	2
+漳州	zhang zhou	2
+特里	te li	2
+番禺	pan yu	2
+白山	bai shan	2
+石经	shi jing	2
+联程	lian cheng	2
+肯尼	ken ni	2
+英格	ying ge	2
+蒂亚	di ya	2
+赵家	zhao jia	2
+路卡	lu ka	2
+达卡	da ka	2
+金城	jin cheng	2
+金珠	jin zhu	2
+镇江	zhen jiang	2
+长治	chang zhi	2
+阿根	a gen	2
+陆家	lu jia	2
+陇西	long xi	2
+雨花	yu hua	2
+雷斯	lei si	2
+风清	feng qing	2
+麻麻	ma ma	2
+一世纪	yi shi ji	1
+下子	xia zi	1
+中新	zhong xin	1
+为目	wei mu	1
+之宝	zhi bao	1
+了啊	le a	1
+伊斯	yi si	1
+兼治	jian zhi	1
+北苑	bei yuan	1
+卓有	zhuo you	1
+卖解	mai xie	1
+即逝	ji shi	1
+原材	yuan cai	1
+吉安	ji an	1
+哈弗	ha fu	1
+在发	zai fa	1
+城关	cheng guan	1
+失之	shi zhi	1
+奥克	ao ke	1
+姆斯	mu si	1
+子书	zi shu	1
+子家	zi jia	1
+安东	an dong	1
+安庆	an qing	1
+宝华	bao hua	1
+小金	xiao jin	1
+展性	zhan xing	1
+巧巧	qiao qiao	1
+布兰	bu lan	1
+常州	chang zhou	1
+弗兰	fu lan	1
+得人	de ren	1
+扰扰	rao rao	1
+按不	an bu	1
+敖东	ao dong	1
+时人	shi ren	1
+本网	ben wang	1
+格兰	ge lan	1
+格达	ge da	1
+永嘉	yong jia	1
+海德	hai de	1
+潮州	chao zhou	1
+百通	bai tong	1
+禹城	yu cheng	1
+腺炎	xian yan	1
+般的	ban de	1
+萨克	sa ke	1
+诺夫	nuo fu	1
+贝克	bei ke	1
+达尔	da er	1
+量表	liang biao	1
+高科	gao ke	1

@@ -56,10 +56,10 @@ predictor:
 translator:
   dictionary: rime_ice
   enable_user_dict: true
-  enable_word_completion: true
+  enable_word_completion: false
   enable_completion: true
   enable_sentence: true
-  max_sentences: 1
+  max_sentences: 4
   initial_quality: 1.2
   preedit_format:
     - xform/([jqxy])v/$1u/
@@ -70,7 +70,8 @@ melt_eng:
   dictionary: melt_eng
   enable_sentence: false
   enable_user_dict: false
-  initial_quality: 0.8
+  enable_completion: false
+  initial_quality: 0.25
   comment_format:
     - xform/.*//
 

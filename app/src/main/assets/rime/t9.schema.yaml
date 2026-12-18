@@ -55,7 +55,7 @@ translator:
   dictionary: rime_ice
   prism: t9
   enable_user_dict: true
-  enable_word_completion: true
+  enable_word_completion: false
   enable_completion: true
   enable_sentence: true
   max_sentences: 4

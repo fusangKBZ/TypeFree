@@ -57,7 +57,7 @@ translator:
   dictionary: rime_ice
   prism: double_pinyin_flypy
   enable_user_dict: true
-  enable_word_completion: true
+  enable_word_completion: false
   enable_completion: true
   enable_sentence: true
   max_sentences: 1
@@ -104,7 +104,8 @@ melt_eng:
   dictionary: melt_eng
   enable_sentence: false
   enable_user_dict: false
-  initial_quality: 0.8
+  enable_completion: false
+  initial_quality: 0.25
   comment_format:
     - xform/.*//
 

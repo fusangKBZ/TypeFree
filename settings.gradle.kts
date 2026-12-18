@@ -17,5 +17,6 @@ dependencyResolutionManagement {
 rootProject.name = "TypeFree"
 include(":core")
 include(":rime")
+include(":ime-core-native")
 include(":localai-native")
 include(":app")

@@ -79,3 +79,9 @@ website/dist/
 scripts/qq-bridge/.env
 scripts/qq-bridge/appsettings.json
 scripts/qq-bridge/data/
+
+# Python bytecode & generated TypeNeo v2 binary lexicons
+__pycache__/
+*.py[cod]
+*.tdat
+
