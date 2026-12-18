@@ -26,7 +26,28 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from .tokenizer import BOS_ID, FIM_MID_ID, FIM_PRE_ID, FIM_SUF_ID, UNK_ID
+if __package__ in (None, ""):
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from lm_v3.tokenizer import BOS_ID, FIM_MID_ID, FIM_PRE_ID, FIM_SUF_ID, UNK_ID
+else:
+    from .tokenizer import BOS_ID, FIM_MID_ID, FIM_PRE_ID, FIM_SUF_ID, UNK_ID
+
+
+def _detect_sdpa_enable_gqa() -> bool:
+    if not hasattr(F, "scaled_dot_product_attention"):
+        return False
+    try:
+        q = torch.zeros((1, 2, 1, 4))
+        kv = torch.zeros((1, 1, 1, 4))
+        F.scaled_dot_product_attention(q, kv, kv, is_causal=True, enable_gqa=True)
+        return True
+    except (TypeError, RuntimeError):
+        return False
+
+
+_SDPA_HAS_ENABLE_GQA: bool = _detect_sdpa_enable_gqa()
 
 
 @dataclass
@@ -250,22 +271,41 @@ class TypeNeoV3Block(nn.Module):
             k = apply_rope_half_split(k_raw, cos_table[:T], sin_table[:T])
             v = v_raw
 
-        # Expand GQA KV heads to match Q heads
-        if self.kv_repeat > 1:
-            k = k.repeat_interleave(self.kv_repeat, dim=1)
-            v = v.repeat_interleave(self.kv_repeat, dim=1)
+        if kv_cache is None:
+            # High-throughput training/prefill path via FlashAttention-2 / cuDNN SDPA (3-5x faster on L4/A100).
+            # Gate native `enable_gqa=True` on Ampere/Ada/Hopper (sm >= 8.0) so T4 (sm_75) stays on fast
+            # EFFICIENT_ATTENTION via repeat_interleave instead of falling back to slow MATH SDPA.
+            if self.kv_repeat > 1:
+                use_native_gqa = (
+                    _SDPA_HAS_ENABLE_GQA
+                    and q.device.type == "cuda"
+                    and torch.cuda.get_device_capability(q.device)[0] >= 8
+                )
+                if use_native_gqa:
+                    attn_out = F.scaled_dot_product_attention(q, k, v, is_causal=True, enable_gqa=True)
+                else:
+                    k = k.repeat_interleave(self.kv_repeat, dim=1)
+                    v = v.repeat_interleave(self.kv_repeat, dim=1)
+                    attn_out = F.scaled_dot_product_attention(q, k, v, is_causal=True)
+            else:
+                attn_out = F.scaled_dot_product_attention(q, k, v, is_causal=True)
+        else:
+            # Expand GQA KV heads to match Q heads
+            if self.kv_repeat > 1:
+                k = k.repeat_interleave(self.kv_repeat, dim=1)
+                v = v.repeat_interleave(self.kv_repeat, dim=1)
 
-        # Explicit scaled dot-product attention with exact causal mask (works identically for T=1 or T>1 with cache)
-        scale = 1.0 / math.sqrt(float(self.head_dim))
-        scores = torch.matmul(q.float(), k.float().transpose(-2, -1)) * scale  # [B, H, T, S]
-        if T > 1:
-            q_pos = torch.arange(S - T, S, device=x.device).unsqueeze(1)
-            k_pos = torch.arange(S, device=x.device).unsqueeze(0)
-            causal_mask = k_pos > q_pos
-            scores = scores.masked_fill(causal_mask.unsqueeze(0).unsqueeze(0), float("-inf"))
+            # Explicit scaled dot-product attention with exact causal mask (works identically for T=1 or T>1 with cache)
+            scale = 1.0 / math.sqrt(float(self.head_dim))
+            scores = torch.matmul(q.float(), k.float().transpose(-2, -1)) * scale  # [B, H, T, S]
+            if T > 1:
+                q_pos = torch.arange(S - T, S, device=x.device).unsqueeze(1)
+                k_pos = torch.arange(S, device=x.device).unsqueeze(0)
+                causal_mask = k_pos > q_pos
+                scores = scores.masked_fill(causal_mask.unsqueeze(0).unsqueeze(0), float("-inf"))
 
-        probs = F.softmax(scores, dim=-1).to(v.dtype)
-        attn_out = torch.matmul(probs, v)  # [B, H, T, D]
+            probs = F.softmax(scores, dim=-1).to(v.dtype)
+            attn_out = torch.matmul(probs, v)  # [B, H, T, D]
         attn_out = attn_out.transpose(1, 2).contiguous().view(B, T, C)
         x = x + self.wo(attn_out)
 

@@ -42,9 +42,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
+import shutil
 import struct
 import sys
+import tempfile
 from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -59,12 +62,8 @@ else:
     from .model import PRESET_CONFIGS, TypeNeoLMv3, TypeNeoV3Config
     from .tokenizer import HybridImeTokenizer, build_tiny_test_tokenizer
 
-DEFAULT_SCRATCH_TINY_I8 = Path(
-    r"C:\Users\fusan\.gemini\antigravity\brain\fd8ae0b1-66b5-4232-8584-35868ed49a5e\scratch\test_tiny_v3.safetensors"
-)
-DEFAULT_SCRATCH_TINY_Q4 = Path(
-    r"C:\Users\fusan\.gemini\antigravity\brain\fd8ae0b1-66b5-4232-8584-35868ed49a5e\scratch\test_tiny_v3_q4.safetensors"
-)
+DEFAULT_SCRATCH_TINY_I8 = Path(tempfile.gettempdir()) / "typeneo_test_tiny_v3.safetensors"
+DEFAULT_SCRATCH_TINY_Q4 = Path(tempfile.gettempdir()) / "typeneo_test_tiny_v3_q4.safetensors"
 
 REQUIRED_METADATA_KEYS: Tuple[str, ...] = (
     "format",
@@ -183,11 +182,25 @@ def write_safetensors(path: Path, tensors: Dict[str, np.ndarray], metadata: Dict
         hdr_bytes += b" " * pad
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("wb") as fp:
-        fp.write(struct.pack("<Q", len(hdr_bytes)))
-        fp.write(hdr_bytes)
+    # Atomic crash-safe write (stage locally first, then copy to .tmp + fsync + os.replace for Drive FUSE safety)
+    tmp_dst = path.with_suffix(path.suffix + ".tmp")
+    with tempfile.NamedTemporaryFile(prefix="typeneo_st_", suffix=".tmp", delete=False) as local_fp:
+        local_tmp = Path(local_fp.name)
+        local_fp.write(struct.pack("<Q", len(hdr_bytes)))
+        local_fp.write(hdr_bytes)
         for b in blobs:
-            fp.write(b)
+            local_fp.write(b)
+        local_fp.flush()
+        os.fsync(local_fp.fileno())
+    try:
+        shutil.copyfile(local_tmp, tmp_dst)
+        with tmp_dst.open("rb+") as dfp:
+            dfp.flush()
+            os.fsync(dfp.fileno())
+        os.replace(tmp_dst, path)
+    finally:
+        if local_tmp.exists():
+            local_tmp.unlink()
     return 8 + len(hdr_bytes) + offset
 
 

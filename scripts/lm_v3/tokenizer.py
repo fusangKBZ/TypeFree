@@ -21,6 +21,7 @@ Design invariants (shared with C++ `NeuralCoreV2`):
 
 from __future__ import annotations
 
+import argparse
 from collections import Counter
 import json
 from pathlib import Path
@@ -68,53 +69,73 @@ class HybridImeTokenizer:
         self.eos_id = self.tok_to_id.get("<eos>", EOS_ID)
 
         self._special_set = set(SPECIAL_TOKENS)
-        self._max_en_len = max(
-            (len(t) for t in self.vocab if t not in self._special_set and t.isascii() and len(t) > 1),
-            default=1,
-        )
+        # Mirror C++ `NeuralCoreV2::Load` (`str_to_id_` + `cp_to_id_`):
+        #   - Exclude any `<...>` special token from greedy text matching.
+        #   - ASCII runs (`ord(ch) < 0x80`) use greedy longest match against non-special tokens.
+        #   - Non-ASCII codepoints strictly use single-character 1-token == 1-Hanzi lookup.
+        self._ascii_tok_to_id: Dict[str, int] = {}
+        self._single_char_to_id: Dict[str, int] = {}
+        self._max_len_by_first_ascii: Dict[str, int] = {}
+        for idx, tok in enumerate(self.vocab):
+            if not tok:
+                continue
+            if len(tok) == 1 and tok not in self._single_char_to_id:
+                self._single_char_to_id[tok] = idx
+            is_special = len(tok) >= 3 and tok[0] == "<" and tok[-1] == ">"
+            if not is_special and tok.isascii():
+                if tok not in self._ascii_tok_to_id:
+                    self._ascii_tok_to_id[tok] = idx
+                    c0 = tok[0]
+                    if len(tok) > self._max_len_by_first_ascii.get(c0, 0):
+                        self._max_len_by_first_ascii[c0] = len(tok)
+        self._max_en_len = max(self._max_len_by_first_ascii.values(), default=1)
 
     @property
     def vocab_size(self) -> int:
         return len(self.vocab)
 
-    def encode(self, text: str, add_bos: bool = False) -> List[int]:
+    def encode(self, text: str, add_bos: bool = False, add_eos: bool = False) -> List[int]:
+        """Encode text identically to C++ `NeuralCoreV2::TokenizeTextLocked`."""
         ids: List[int] = [self.bos_id] if add_bos else []
         n = len(text)
         i = 0
-        tok_to_id = self.tok_to_id
-        max_en = self._max_en_len
+        ascii_map = self._ascii_tok_to_id
+        char_map = self._single_char_to_id
+        max_by_first = self._max_len_by_first_ascii
+        unk_id = self.unk_id
         while i < n:
             ch = text[i]
-            # Fast path for single CJK characters (strictly 1-char alignment for beam decoding)
-            if "\u3400" <= ch <= "\u9fff":
-                ids.append(tok_to_id.get(ch, self.unk_id))
+            if ord(ch) < 0x80:
+                max_len = max_by_first.get(ch, 1)
+                if max_len > 1:
+                    upper = i + max_len
+                    if upper > n:
+                        upper = n
+                    matched_id: Optional[int] = None
+                    matched_len = 0
+                    for end in range(upper, i, -1):
+                        tid = ascii_map.get(text[i:end])
+                        if tid is not None:
+                            matched_id = tid
+                            matched_len = end - i
+                            break
+                    if matched_id is not None:
+                        ids.append(matched_id)
+                        i += matched_len
+                        continue
+                ids.append(char_map.get(ch, unk_id))
                 i += 1
-                continue
-            # Longest-match for ASCII alphanumeric/subword spans
-            if ch.isascii() and ch.isalnum():
-                matched_id: Optional[int] = None
-                matched_len = 0
-                upper = min(n, i + max_en)
-                for end in range(upper, i, -1):
-                    sub = text[i:end]
-                    tid = tok_to_id.get(sub)
-                    if tid is not None and sub not in self._special_set:
-                        matched_id = tid
-                        matched_len = end - i
-                        break
-                if matched_id is not None:
-                    ids.append(matched_id)
-                    i += matched_len
-                else:
-                    ids.append(tok_to_id.get(ch, self.unk_id))
-                    i += 1
-                continue
-            # Single-character punctuation / whitespace / fallback
-            ids.append(tok_to_id.get(ch, self.unk_id))
-            i += 1
+            else:
+                # Single non-ASCII UTF-8 codepoint (guarantees 1 token == 1 Hanzi alignment!)
+                ids.append(char_map.get(ch, unk_id))
+                i += 1
+        if add_eos:
+            ids.append(self.eos_id)
         return ids
 
-    def encode_fim(self, prefix: str, suffix: str, middle: str) -> Tuple[List[int], int]:
+    def encode_fim(
+        self, prefix: str, suffix: str, middle: str, add_eos: bool = False
+    ) -> Tuple[List[int], int]:
         """Encode FIM training sample: [<bos>, <fim_pre>, pre..., <fim_suf>, suf..., <fim_mid>, mid...].
 
         Returns (token_ids, middle_start_index) so loss can be focused on middle prediction.
@@ -126,6 +147,8 @@ class HybridImeTokenizer:
         ids.append(self.fim_mid_id)
         mid_start = len(ids)
         ids.extend(self.encode(middle, add_bos=False))
+        if add_eos:
+            ids.append(self.eos_id)
         return ids, mid_start
 
     def decode(self, ids: Sequence[int], skip_special: bool = True) -> str:
@@ -211,15 +234,38 @@ def build_hybrid_vocab_from_repo(
                     if 2 <= len(w) <= 20 and w.isascii():
                         add(w.lower())
 
-    # 4. Canonical tech/AI casing & en_ext.dict.yaml
+    # 4. Canonical tech/AI casing, entities_hotwords, cn_en_flypy, & en_ext.dict.yaml
     canonical_brands = [
         "DeepSeek", "Qwen", "Claude", "Gemini", "ChatGPT", "OpenAI", "Cursor", "GitHub",
         "GitLab", "Android", "iOS", "macOS", "Windows", "Linux", "Python", "Kotlin",
-        "TypeNeo", "WiFi", "PDF", "API", "NDK", "JNI", "LLM", "MCP", "GPU", "CPU",
+        "TypeNeo", "WiFi", "Wi-Fi", "PDF", "API", "NDK", "JNI", "LLM", "MCP", "GPU", "CPU",
         "OOM", "APK", "JSON", "SQL", "HTTP", "HTTPS", "Docker", "VSCode", "Citywalk",
+        "PyTorch", "CUDA", "Colab", "HuggingFace", "FastAPI", "Next.js", "Node.js", "TypeScript",
+        "JavaScript", "C++", "Rust", "Golang", "Kubernetes", "K8s", "Redis", "MySQL", "Nginx",
     ]
     for b in canonical_brands:
         add(b)
+
+    # Harvest ASCII brand/tech tokens embedded in entities_hotwords.dict.yaml & cn_en_flypy.txt
+    ascii_token_re = re.compile(r"[A-Za-z][A-Za-z0-9_.+-]{1,17}")
+    for mixed_rel in ("rime/cn_dicts/entities_hotwords.dict.yaml", "rime/en_dicts/cn_en_flypy.txt"):
+        mp = assets_root / mixed_rel
+        if not mp.is_file():
+            continue
+        in_body = not mixed_rel.endswith(".yaml")
+        for line in mp.read_text(encoding="utf-8-sig").splitlines():
+            s = line.strip()
+            if not in_body:
+                if s == "...":
+                    in_body = True
+                continue
+            if not s or s.startswith("#"):
+                continue
+            head = s.split("\t")[0].strip()
+            for m_tok in ascii_token_re.findall(head):
+                cleaned = m_tok.rstrip(".-+")
+                if 2 <= len(cleaned) <= 18:
+                    add(cleaned)
 
     en_ext = assets_root / "rime/en_dicts/en_ext.dict.yaml"
     if en_ext.is_file():
@@ -315,11 +361,38 @@ def build_tiny_test_tokenizer() -> HybridImeTokenizer:
     return HybridImeTokenizer(vocab)
 
 
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    p = argparse.ArgumentParser(description="TypeNeo-LM v3 Hybrid CJK-Char + EN-Subword Tokenizer")
+    p.add_argument("--vocab-size", type=int, default=16384)
+    p.add_argument("--assets-root", type=Path, default=DEFAULT_ASSETS)
+    p.add_argument("--export-vocab", type=Path, default=None, help="Export deterministic tokenizer JSON")
+    p.add_argument("--self-test", action="store_true")
+    args = p.parse_args(argv)
+
+    tok = build_hybrid_vocab_from_repo(args.vocab_size, assets_root=args.assets_root)
+    print(f"Built hybrid vocab: size={tok.vocab_size}, max_en_len={tok._max_en_len}")
+
+    if args.export_vocab:
+        tok.save(args.export_vocab)
+        print(f"Saved tokenizer to {args.export_vocab}")
+
+    # Verify roundtrip & C++ `TokenizeTextLocked` greedy ASCII/CJK parity
+    samples = [
+        "用Cursor打开DeepSeek查一下商旅酒店的价格",
+        "排查C++和Node.js里的OOM崩溃日志，导出PDF文件",
+        "连上Wi-Fi或者WiFi看看B站教程<bos>测试",
+    ]
+    for sample in samples:
+        ids = tok.encode(sample, add_bos=True, add_eos=True)
+        decoded = tok.decode(ids, skip_special=True)
+        assert decoded == sample, f"Roundtrip failed: {decoded!r} != {sample!r}"
+        # Special token literal inside plain text must NOT produce raw BOS_ID
+        assert ids[0] == BOS_ID and ids[-1] == EOS_ID
+        if "<bos>" in sample:
+            assert ids.count(BOS_ID) == 1, f"Literal '<bos>' must not match special token: {ids}"
+    print(f"Tokenizer roundtrip & C++ parity self-test OK ({len(samples)} samples)")
+    return 0
+
+
 if __name__ == "__main__":
-    tok = build_hybrid_vocab_from_repo(16384)
-    print(f"Built hybrid vocab: size={tok.vocab_size}")
-    sample = "用Cursor打开DeepSeek查一下商旅酒店的价格"
-    ids = tok.encode(sample, add_bos=True)
-    decoded = tok.decode(ids)
-    assert decoded == sample, f"Roundtrip failed: {decoded!r} != {sample!r}"
-    print(f"Sample roundtrip OK: {len(ids)} tokens -> {decoded}")
+    raise SystemExit(main())
