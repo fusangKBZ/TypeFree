@@ -103,6 +103,29 @@ object LlamaNativeBridge {
     external fun nativeAbort(handle: Long)
 
     /**
+     * Scores candidate suffixes conditioned on raw [prefixContext] (bypassing ChatML and
+     * `<think>` templates) while incrementally reusing prefix KV/recurrent state on `seq_id = 0`.
+     *
+     * Returns length-normalized exact conditional mean log-probability (`log_softmax`) matching
+     * [candidates] order, or an empty `FloatArray` if cancelled, timed out, or unavailable.
+     */
+    @JvmStatic
+    external fun nativeScoreCandidatesBatch(
+        handle: Long,
+        prefixContext: String,
+        candidates: Array<String>,
+        timeoutMs: Int,
+        requestId: Long
+    ): FloatArray
+
+    /**
+     * Cancels an active or pending [nativeScoreCandidatesBatch] request for [requestId].
+     * Thread-safe and safe to call even if [handle] has already been unloaded.
+     */
+    @JvmStatic
+    external fun nativeCancelScoreRequest(handle: Long, requestId: Long)
+
+    /**
      * Clears KV cache and linear-attention / recurrent state (`llama_memory_clear`).
      */
     @JvmStatic

@@ -17,8 +17,8 @@ android {
 
         externalNativeBuild {
             cmake {
-                cppFlags += listOf("-std=c++17", "-O2", "-ffunction-sections", "-fdata-sections")
-                cFlags += listOf("-O2", "-ffunction-sections", "-fdata-sections")
+                cppFlags += listOf("-std=c++17", "-O3", "-ffunction-sections", "-fdata-sections")
+                cFlags += listOf("-O3", "-ffunction-sections", "-fdata-sections")
                 arguments += listOf(
                     "-DCMAKE_BUILD_TYPE=Release",
                     "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",

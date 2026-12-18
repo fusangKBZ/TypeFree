@@ -7,8 +7,11 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -32,25 +35,169 @@ constexpr size_t kMaxPrefixCacheTotalBytes = 64u * 1024u * 1024u;
 constexpr size_t kMaxSinglePrefixBytes = 32u * 1024u * 1024u;
 constexpr int32_t kMinCachedPrefixTokens = 12;
 
+constexpr uint32_t kScoreMaxSeqs = 8;
+constexpr int32_t kMaxParallelScoreCandidates = 6;
+constexpr uint32_t kMaxBatchLogitOutputs = 64;
+constexpr int32_t kMaxScorePrefixTokens = 256;
+constexpr int32_t kMaxScoreCandidateTokens = 48;
+constexpr size_t kMaxTrackedCancelledScoreIds = 64;
+constexpr float kEmptyCandidateScore = -100.0f;
+
+enum class ActiveOpKind : int32_t {
+    NONE = 0,
+    GENERATE = 1,
+    SCORE = 2,
+};
+
+inline int64_t steady_now_ns() {
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+std::mutex g_backend_mutex;
+std::condition_variable g_backend_cv;
+bool g_backend_initialized = false;
+bool g_backend_freeing = false;
+int32_t g_active_loads = 0;
+int32_t g_live_sessions = 0;
+
 struct SlmSession {
     llama_model * model = nullptr;
     llama_context * ctx = nullptr;
     llama_adapter_lora * lora = nullptr;
     int32_t n_ctx = 2048;
     int32_t n_batch = 512;
+    int32_t n_seq_max = 1;
+    int32_t n_outputs_max = 64;
     int32_t n_threads = 4;
-    std::atomic<bool> abort_flag{false};
+    bool is_hybrid_or_recurrent = false;
+
+    // Lifecycle & per-request abort tracking.
+    std::atomic<bool> session_closing{false};
+    std::atomic<uint64_t> gen_seq{0};
+    std::atomic<uint64_t> aborted_through_gen{0};
+
+    // Active operation state read lock-free inside slm_abort_callback.
+    std::atomic<int32_t> active_op_kind{static_cast<int32_t>(ActiveOpKind::NONE)};
+    std::atomic<uint64_t> active_gen_id{0};
+    std::atomic<bool> active_score_aborted{false};
+    std::atomic<int64_t> active_score_deadline_ns{0};
+
+    // Per-request score cancellation set (synchronizes cancels before & during decode).
+    std::mutex score_cancel_mutex;
+    int64_t active_score_request_id = 0;
+    std::deque<int64_t> cancelled_score_ids;
+
+    // Serializes all llama_context operations on this session.
     std::mutex infer_mutex;
+
+    // Static prompt prefix cache for nativeGenerate (ChatML prompts).
     std::vector<PrefixCacheEntry> prefix_cache; // MRU at back()
     size_t prefix_cache_bytes = 0;
+
+    // Incremental raw-prefix KV/recurrent state tracking on seq_id = 0 for nativeScoreCandidatesBatch.
+    std::vector<llama_token> score_prefix_tokens;
+    std::vector<float> score_prefix_last_logits;
+    double score_prefix_last_log_z = 0.0;
+    bool score_prefix_valid = false;
+
+    SlmSession() {
+        std::lock_guard<std::mutex> lock(g_backend_mutex);
+        ++g_live_sessions;
+    }
+
+    void advance_aborted_through_gen(uint64_t target_gen) {
+        uint64_t cur = aborted_through_gen.load(std::memory_order_acquire);
+        while (cur < target_gen &&
+               !aborted_through_gen.compare_exchange_weak(
+                       cur,
+                       target_gen,
+                       std::memory_order_acq_rel,
+                       std::memory_order_acquire)) {
+        }
+    }
+
+    void abort_all_pending() {
+        const uint64_t latest_gen = gen_seq.load(std::memory_order_acquire);
+        advance_aborted_through_gen(latest_gen);
+        active_score_aborted.store(true, std::memory_order_release);
+    }
+
+    void mark_closing() {
+        session_closing.store(true, std::memory_order_release);
+        abort_all_pending();
+    }
+
+    bool is_gen_aborted(uint64_t my_gen_id) const {
+        return session_closing.load(std::memory_order_acquire) ||
+               aborted_through_gen.load(std::memory_order_acquire) >= my_gen_id;
+    }
+
+    bool is_score_aborted_or_timed_out() const {
+        if (session_closing.load(std::memory_order_acquire)) {
+            return true;
+        }
+        if (active_score_aborted.load(std::memory_order_acquire)) {
+            return true;
+        }
+        const int64_t deadline_ns = active_score_deadline_ns.load(std::memory_order_acquire);
+        return deadline_ns > 0 && steady_now_ns() >= deadline_ns;
+    }
+
+    void cancel_score_request(int64_t request_id) {
+        std::lock_guard<std::mutex> lock(score_cancel_mutex);
+        if (request_id <= 0 || active_score_request_id == request_id) {
+            active_score_aborted.store(true, std::memory_order_release);
+        }
+        if (request_id > 0) {
+            const auto it = std::find(cancelled_score_ids.begin(), cancelled_score_ids.end(), request_id);
+            if (it == cancelled_score_ids.end()) {
+                if (cancelled_score_ids.size() >= kMaxTrackedCancelledScoreIds) {
+                    cancelled_score_ids.pop_front();
+                }
+                cancelled_score_ids.push_back(request_id);
+            }
+        }
+    }
+
+    bool has_cancelled_score_id_locked(int64_t request_id) const {
+        if (request_id <= 0) return false;
+        return std::find(cancelled_score_ids.begin(), cancelled_score_ids.end(), request_id) !=
+               cancelled_score_ids.end();
+    }
+
+    void erase_cancelled_score_id_locked(int64_t request_id) {
+        if (request_id <= 0) return;
+        const auto it = std::find(cancelled_score_ids.begin(), cancelled_score_ids.end(), request_id);
+        if (it != cancelled_score_ids.end()) {
+            cancelled_score_ids.erase(it);
+        }
+    }
+
+    bool is_score_pre_cancelled(int64_t request_id) {
+        if (session_closing.load(std::memory_order_acquire)) {
+            return true;
+        }
+        std::lock_guard<std::mutex> lock(score_cancel_mutex);
+        return has_cancelled_score_id_locked(request_id);
+    }
 
     void clear_prefix_cache_locked() {
         prefix_cache.clear();
         prefix_cache_bytes = 0;
     }
 
-    ~SlmSession() {
+    void clear_score_prefix_state_locked() {
+        score_prefix_tokens.clear();
+        score_prefix_last_logits.clear();
+        score_prefix_last_log_z = 0.0;
+        score_prefix_valid = false;
+    }
+
+    // Must be called with infer_mutex held (or during destruction when no references remain).
+    void release_llama_resources_locked() {
         clear_prefix_cache_locked();
+        clear_score_prefix_state_locked();
         if (ctx != nullptr) {
             if (lora != nullptr) {
                 llama_set_adapters_lora(ctx, nullptr, 0, nullptr);
@@ -67,10 +214,61 @@ struct SlmSession {
             model = nullptr;
         }
     }
+
+    ~SlmSession() {
+        release_llama_resources_locked();
+        {
+            std::lock_guard<std::mutex> lock(g_backend_mutex);
+            --g_live_sessions;
+        }
+        g_backend_cv.notify_all();
+    }
 };
 
-std::mutex g_backend_mutex;
-bool g_backend_initialized = false;
+struct ActiveGenScope {
+    SlmSession & session;
+    ActiveGenScope(SlmSession & s, uint64_t gen_id) : session(s) {
+        session.active_gen_id.store(gen_id, std::memory_order_release);
+        session.active_op_kind.store(static_cast<int32_t>(ActiveOpKind::GENERATE), std::memory_order_release);
+    }
+    ~ActiveGenScope() {
+        session.active_op_kind.store(static_cast<int32_t>(ActiveOpKind::NONE), std::memory_order_release);
+        session.active_gen_id.store(0, std::memory_order_release);
+    }
+};
+
+struct ActiveScoreScope {
+    SlmSession & session;
+    int64_t request_id;
+    bool active = false;
+
+    ActiveScoreScope(SlmSession & s, int64_t rid, int64_t deadline_ns) : session(s), request_id(rid) {
+        {
+            std::lock_guard<std::mutex> lock(session.score_cancel_mutex);
+            if (session.has_cancelled_score_id_locked(request_id)) {
+                session.erase_cancelled_score_id_locked(request_id);
+                return;
+            }
+            session.active_score_request_id = request_id;
+            session.active_score_aborted.store(false, std::memory_order_release);
+        }
+        session.active_score_deadline_ns.store(deadline_ns, std::memory_order_release);
+        session.active_op_kind.store(static_cast<int32_t>(ActiveOpKind::SCORE), std::memory_order_release);
+        active = true;
+    }
+
+    ~ActiveScoreScope() {
+        if (!active) return;
+        session.active_op_kind.store(static_cast<int32_t>(ActiveOpKind::NONE), std::memory_order_release);
+        session.active_score_deadline_ns.store(0, std::memory_order_release);
+        std::lock_guard<std::mutex> lock(session.score_cancel_mutex);
+        if (session.active_score_request_id == request_id) {
+            session.active_score_request_id = 0;
+        }
+        session.active_score_aborted.store(false, std::memory_order_release);
+        session.erase_cancelled_score_id_locked(request_id);
+    }
+};
 
 std::mutex g_sessions_mutex;
 std::unordered_map<jlong, std::shared_ptr<SlmSession>> g_sessions;
@@ -87,8 +285,20 @@ void android_llama_log_callback(enum ggml_log_level level, const char * text, vo
 }
 
 bool slm_abort_callback(void * user_data) {
-    auto * flag = static_cast<std::atomic<bool> *>(user_data);
-    return flag != nullptr && flag->load(std::memory_order_acquire);
+    auto * session = static_cast<SlmSession *>(user_data);
+    if (session == nullptr) return false;
+    if (session->session_closing.load(std::memory_order_acquire)) {
+        return true;
+    }
+    const auto kind = static_cast<ActiveOpKind>(session->active_op_kind.load(std::memory_order_acquire));
+    if (kind == ActiveOpKind::GENERATE) {
+        const uint64_t gen_id = session->active_gen_id.load(std::memory_order_acquire);
+        return gen_id > 0 && session->aborted_through_gen.load(std::memory_order_acquire) >= gen_id;
+    }
+    if (kind == ActiveOpKind::SCORE) {
+        return session->is_score_aborted_or_timed_out();
+    }
+    return false;
 }
 
 std::shared_ptr<SlmSession> get_session(jlong handle) {
@@ -207,16 +417,14 @@ size_t complete_utf8_prefix_len(const std::string & buf) {
     for (size_t offset = 1; offset <= back; ++offset) {
         uint8_t b = static_cast<uint8_t>(buf[n - offset]);
         if ((b & 0x80) == 0) {
-            // ASCII byte -> everything up to the end is complete (or malformed continuation already past).
             return n;
         }
         if ((b & 0xC0) != 0x80) {
-            // Found leading byte of the final sequence at index (n - offset).
             size_t expected = 1;
             if ((b & 0xE0) == 0xC0) expected = 2;
             else if ((b & 0xF0) == 0xE0) expected = 3;
             else if ((b & 0xF8) == 0xF0) expected = 4;
-            else return n; // Invalid lead byte; emit as-is to avoid stalling.
+            else return n;
 
             return (offset < expected) ? (n - offset) : n;
         }
@@ -274,6 +482,10 @@ jobject make_generate_stats(
     return obj;
 }
 
+jfloatArray make_empty_float_array(JNIEnv * env) {
+    return env->NewFloatArray(0);
+}
+
 bool is_explicit_stop_piece(const std::string & piece) {
     return piece == "<|im_end|>" || piece == "<|endoftext|>" || piece == "<|end|>";
 }
@@ -293,7 +505,6 @@ size_t find_static_prefix_byte_len(const std::string & prompt) {
     const size_t scene_end_pos = prompt.find(kSceneEnd, user_body_start);
     if (scene_end_pos != std::string::npos) {
         size_t end_pos = scene_end_pos + kSceneEnd.size();
-        // If no <personal_dictionary> or <selected_text> precedes the opening tag, include it too.
         static const std::string kRawTag = "<raw_speech_transcript>\n";
         static const std::string kCursorTag = "<cursor_before_context>\n";
         if (prompt.compare(end_pos, kRawTag.size(), kRawTag) == 0) {
@@ -348,15 +559,95 @@ bool tokenize_prompt_str(
     return true;
 }
 
-int32_t decode_token_range(
+/**
+ * Raw plaintext tokenization for L2 scoring: bypasses ChatML, `<think>`, and all special-token
+ * parsing so arbitrary user text or candidate strings are tokenized purely as raw tokens.
+ */
+bool tokenize_raw_text(
+        const llama_vocab * vocab,
+        const std::string & text,
+        std::vector<llama_token> & out_tokens) {
+    out_tokens.clear();
+    if (text.empty()) return true;
+    const int32_t est = -llama_tokenize(
+            vocab,
+            text.c_str(),
+            static_cast<int32_t>(text.size()),
+            nullptr,
+            0,
+            false,
+            false);
+    if (est <= 0) return false;
+    out_tokens.resize(static_cast<size_t>(est));
+    const int32_t actual = llama_tokenize(
+            vocab,
+            text.c_str(),
+            static_cast<int32_t>(text.size()),
+            out_tokens.data(),
+            static_cast<int32_t>(out_tokens.size()),
+            false,
+            false);
+    if (actual < 0) return false;
+    out_tokens.resize(static_cast<size_t>(actual));
+    return true;
+}
+
+llama_token resolve_start_anchor_token(const llama_vocab * vocab) {
+    const llama_token bos = llama_vocab_bos(vocab);
+    if (bos != LLAMA_TOKEN_NULL) return bos;
+    const llama_token eos = llama_vocab_eos(vocab);
+    if (eos != LLAMA_TOKEN_NULL) return eos;
+    const llama_token eot = llama_vocab_eot(vocab);
+    if (eot != LLAMA_TOKEN_NULL) return eot;
+    const llama_token nl = llama_vocab_nl(vocab);
+    if (nl != LLAMA_TOKEN_NULL) return nl;
+    std::vector<llama_token> fallback;
+    if (tokenize_raw_text(vocab, "\n", fallback) && !fallback.empty()) {
+        return fallback.front();
+    }
+    return 0;
+}
+
+/**
+ * Exact log-partition function log(sum_v exp(logits[v])) with max-shift stability.
+ * Terms with (logits[v] - max_logit) <= -25.0f contribute < 1.4e-11 each (< 3.5e-6 total even at 250k vocab).
+ */
+double compute_log_z(const float * logits, int32_t n_vocab) {
+    if (logits == nullptr || n_vocab <= 0) return 0.0;
+    float max_logit = logits[0];
+    for (int32_t v = 1; v < n_vocab; ++v) {
+        if (logits[v] > max_logit) {
+            max_logit = logits[v];
+        }
+    }
+    double sum_exp = 0.0;
+    for (int32_t v = 0; v < n_vocab; ++v) {
+        const float diff = logits[v] - max_logit;
+        if (diff > -25.0f) {
+            sum_exp += static_cast<double>(std::exp(diff));
+        }
+    }
+    return static_cast<double>(max_logit) + std::log(sum_exp > 0.0 ? sum_exp : 1.0);
+}
+
+double exact_log_softmax_at(const float * logits, int32_t n_vocab, llama_token target_tok) {
+    if (logits == nullptr || n_vocab <= 0 || target_tok < 0 || target_tok >= n_vocab) {
+        return static_cast<double>(kEmptyCandidateScore);
+    }
+    const double log_z = compute_log_z(logits, n_vocab);
+    return static_cast<double>(logits[target_tok]) - log_z;
+}
+
+int32_t decode_token_range_gen(
         SlmSession & session,
+        uint64_t my_gen_id,
         llama_batch & batch,
         const std::vector<llama_token> & tokens,
         int32_t start_idx,
         int32_t end_idx,
         bool emit_last_logit) {
     for (int32_t offset = start_idx; offset < end_idx; offset += session.n_batch) {
-        if (session.abort_flag.load(std::memory_order_acquire)) {
+        if (session.is_gen_aborted(my_gen_id)) {
             return -2; // aborted
         }
         const int32_t chunk = std::min<int32_t>(session.n_batch, end_idx - offset);
@@ -370,7 +661,7 @@ int32_t decode_token_range(
             batch.logits[i] = (emit_last_logit && pos == end_idx - 1) ? 1 : 0;
         }
         const int32_t rc = llama_decode(session.ctx, batch);
-        if (session.abort_flag.load(std::memory_order_acquire)) {
+        if (session.is_gen_aborted(my_gen_id) || rc == 2) {
             return -2; // aborted
         }
         if (rc != 0) {
@@ -380,13 +671,268 @@ int32_t decode_token_range(
     return 0;
 }
 
+int32_t decode_token_range_score(
+        SlmSession & session,
+        llama_batch & batch,
+        const std::vector<llama_token> & tokens,
+        int32_t start_idx,
+        int32_t end_idx,
+        llama_seq_id seq_id,
+        int32_t base_pos,
+        bool emit_all_logits,
+        bool emit_last_logit) {
+    const int32_t max_chunk = emit_all_logits
+            ? std::max<int32_t>(1, std::min(session.n_batch, session.n_outputs_max))
+            : std::max<int32_t>(1, session.n_batch);
+
+    for (int32_t offset = start_idx; offset < end_idx; offset += max_chunk) {
+        if (session.is_score_aborted_or_timed_out()) {
+            return -2; // aborted/timeout
+        }
+        const int32_t chunk = std::min<int32_t>(max_chunk, end_idx - offset);
+        batch.n_tokens = chunk;
+        for (int32_t i = 0; i < chunk; ++i) {
+            const int32_t idx = offset + i;
+            batch.token[i] = tokens[static_cast<size_t>(idx)];
+            batch.pos[i] = base_pos + (idx - start_idx);
+            batch.n_seq_id[i] = 1;
+            batch.seq_id[i][0] = seq_id;
+            batch.logits[i] = (emit_all_logits || (emit_last_logit && idx == end_idx - 1)) ? 1 : 0;
+        }
+        const int32_t rc = llama_decode(session.ctx, batch);
+        if (session.is_score_aborted_or_timed_out() || rc == 2) {
+            return -2; // aborted/timeout
+        }
+        if (rc != 0) {
+            return rc;
+        }
+    }
+    return 0;
+}
+
+/**
+ * Ensures seq_id = 0 holds the exact KV/recurrent state for `prefix_tokens` (length >= 1)
+ * and populates `session.score_prefix_last_logits` & `session.score_prefix_last_log_z`.
+ *
+ * Uses incremental LCP reuse:
+ * - Exact match: 0 tokens decoded.
+ * - Pure extension: appends only delta tokens to seq_id = 0 (works natively on Qwen3.5 hybrid DeltaNet).
+ * - Divergence/shrink: tries partial `llama_memory_seq_rm(mem, 0, keep_len, -1)` (succeeds on pure KV
+ *   models); if partial removal returns false (hybrid/recurrent layers like Qwen3.5 DeltaNet), cleanly
+ *   resets and prefills seq_id = 0 from pos 0 without crashing.
+ */
+int32_t prepare_score_prefix_locked(
+        SlmSession & session,
+        llama_batch & batch,
+        const std::vector<llama_token> & prefix_tokens,
+        int32_t n_vocab) {
+    llama_memory_t mem = llama_get_memory(session.ctx);
+    const int32_t prefix_len = static_cast<int32_t>(prefix_tokens.size());
+
+    if (session.score_prefix_valid) {
+        const llama_pos actual_max = llama_memory_seq_pos_max(mem, 0);
+        const llama_pos expected_max = static_cast<llama_pos>(session.score_prefix_tokens.size()) - 1;
+        if (actual_max != expected_max ||
+            static_cast<int32_t>(session.score_prefix_last_logits.size()) != n_vocab) {
+            session.clear_score_prefix_state_locked();
+        }
+    }
+
+    size_t lcp = 0;
+    if (session.score_prefix_valid) {
+        const size_t min_len = std::min(session.score_prefix_tokens.size(), prefix_tokens.size());
+        while (lcp < min_len && session.score_prefix_tokens[lcp] == prefix_tokens[lcp]) {
+            ++lcp;
+        }
+    }
+
+    // Exact prefix cache hit: seq_id = 0 and last-token logits are already ready.
+    if (session.score_prefix_valid &&
+        lcp == session.score_prefix_tokens.size() &&
+        lcp == prefix_tokens.size()) {
+        llama_memory_seq_keep(mem, 0);
+        return 0;
+    }
+
+    int32_t decode_start = 0;
+    if (session.score_prefix_valid &&
+        lcp == session.score_prefix_tokens.size() &&
+        prefix_tokens.size() > lcp) {
+        // Pure prefix append: keep existing seq_id = 0 intact and decode only the newly added tail.
+        llama_memory_seq_keep(mem, 0);
+        decode_start = static_cast<int32_t>(lcp);
+    } else {
+        // Diverged or shortened prefix.
+        int32_t keep_len = static_cast<int32_t>(lcp);
+        if (keep_len == prefix_len && keep_len > 0) {
+            // Need last-token logits at position (prefix_len - 1), so re-decode the final token.
+            keep_len -= 1;
+        }
+        bool kept = false;
+        if (session.score_prefix_valid && keep_len > 0) {
+            llama_memory_seq_keep(mem, 0);
+            kept = llama_memory_seq_rm(mem, 0, static_cast<llama_pos>(keep_len), -1);
+        }
+        if (kept) {
+            decode_start = keep_len;
+        } else {
+            // Hybrid/recurrent layers cannot partially erase a mid-sequence state -> clean full reset.
+            llama_memory_clear(mem, true);
+            decode_start = 0;
+        }
+    }
+
+    const int32_t rc = decode_token_range_score(
+            session,
+            batch,
+            prefix_tokens,
+            decode_start,
+            prefix_len,
+            /*seq_id=*/0,
+            /*base_pos=*/decode_start,
+            /*emit_all_logits=*/false,
+            /*emit_last_logit=*/true);
+    if (rc != 0) {
+        llama_memory_clear(mem, true);
+        session.clear_score_prefix_state_locked();
+        return rc;
+    }
+
+    const float * last_logits = llama_get_logits_ith(session.ctx, -1);
+    if (last_logits == nullptr) {
+        llama_memory_clear(mem, true);
+        session.clear_score_prefix_state_locked();
+        return -3;
+    }
+
+    session.score_prefix_last_logits.assign(last_logits, last_logits + n_vocab);
+    session.score_prefix_last_log_z = compute_log_z(last_logits, n_vocab);
+    session.score_prefix_tokens = prefix_tokens;
+    session.score_prefix_valid = true;
+    return 0;
+}
+
+/**
+ * Safe sequential fallback for scoring multi-token candidates on seq_id = 0 via state snapshot
+ * restore (used if context fell back to n_seq_max == 1 or if a multi-seq batch ever fails).
+ */
+bool score_candidates_sequential_fallback_locked(
+        SlmSession & session,
+        llama_batch & batch,
+        const std::vector<llama_token> & prefix_tokens,
+        const std::vector<std::vector<llama_token>> & cand_tokens,
+        const std::vector<size_t> & indices,
+        int32_t n_vocab,
+        std::vector<float> & scores) {
+    llama_memory_t mem = llama_get_memory(session.ctx);
+    const int32_t prefix_len = static_cast<int32_t>(prefix_tokens.size());
+
+    // Ensure seq_id = 0 is cleanly at exact prefix_tokens state before snapshotting.
+    if (llama_memory_seq_pos_max(mem, 0) != prefix_len - 1) {
+        session.clear_score_prefix_state_locked();
+        if (prepare_score_prefix_locked(session, batch, prefix_tokens, n_vocab) != 0) {
+            return false;
+        }
+    } else {
+        llama_memory_seq_keep(mem, 0);
+    }
+
+    std::vector<uint8_t> prefix_snapshot;
+    const size_t snap_size = llama_state_seq_get_size(session.ctx, 0);
+    if (snap_size > 0 && snap_size <= kMaxSinglePrefixBytes) {
+        prefix_snapshot.resize(snap_size);
+        const size_t written = llama_state_seq_get_data(
+                session.ctx, prefix_snapshot.data(), prefix_snapshot.size(), 0);
+        if (written > 0) {
+            prefix_snapshot.resize(written);
+        } else {
+            prefix_snapshot.clear();
+        }
+    }
+
+    auto restore_prefix = [&]() -> bool {
+        if (session.is_score_aborted_or_timed_out()) return false;
+        if (!prefix_snapshot.empty()) {
+            llama_memory_clear(mem, true);
+            const size_t restored = llama_state_seq_set_data(
+                    session.ctx, prefix_snapshot.data(), prefix_snapshot.size(), 0);
+            if (restored > 0) {
+                return true;
+            }
+            prefix_snapshot.clear();
+        }
+        llama_memory_clear(mem, true);
+        session.clear_score_prefix_state_locked();
+        return prepare_score_prefix_locked(session, batch, prefix_tokens, n_vocab) == 0;
+    };
+
+    for (size_t idx_pos = 0; idx_pos < indices.size(); ++idx_pos) {
+        if (session.is_score_aborted_or_timed_out()) {
+            restore_prefix();
+            return false;
+        }
+        if (idx_pos > 0 && !restore_prefix()) {
+            return false;
+        }
+
+        const size_t cand_idx = indices[idx_pos];
+        const auto & toks = cand_tokens[cand_idx];
+        const int32_t m = static_cast<int32_t>(toks.size());
+        if (m < 2) continue;
+
+        double sum_logp = (toks[0] >= 0 && toks[0] < n_vocab)
+                ? (static_cast<double>(session.score_prefix_last_logits[static_cast<size_t>(toks[0])]) -
+                   session.score_prefix_last_log_z)
+                : static_cast<double>(kEmptyCandidateScore);
+
+        const int32_t max_chunk = std::max<int32_t>(1, std::min(session.n_batch, session.n_outputs_max));
+        for (int32_t off = 0; off < m - 1; off += max_chunk) {
+            if (session.is_score_aborted_or_timed_out()) {
+                restore_prefix();
+                return false;
+            }
+            const int32_t chunk = std::min<int32_t>(max_chunk, (m - 1) - off);
+            batch.n_tokens = chunk;
+            for (int32_t i = 0; i < chunk; ++i) {
+                batch.token[i] = toks[static_cast<size_t>(off + i)];
+                batch.pos[i] = prefix_len + off + i;
+                batch.n_seq_id[i] = 1;
+                batch.seq_id[i][0] = 0;
+                batch.logits[i] = 1;
+            }
+            const int32_t rc = llama_decode(session.ctx, batch);
+            if (rc != 0 || session.is_score_aborted_or_timed_out()) {
+                restore_prefix();
+                return false;
+            }
+            for (int32_t i = 0; i < chunk; ++i) {
+                const float * logits = llama_get_logits_ith(session.ctx, i);
+                if (logits == nullptr) {
+                    restore_prefix();
+                    return false;
+                }
+                sum_logp += exact_log_softmax_at(logits, n_vocab, toks[static_cast<size_t>(off + i + 1)]);
+            }
+        }
+        scores[cand_idx] = static_cast<float>(sum_logp / static_cast<double>(m));
+    }
+
+    // Restore clean prefix state on seq_id = 0 for the next incremental call.
+    if (!restore_prefix()) {
+        llama_memory_clear(mem, true);
+        session.clear_score_prefix_state_locked();
+    }
+    return true;
+}
+
 } // namespace
 
 extern "C" {
 
 JNIEXPORT void JNICALL
 Java_com_typefree_pro_localai_LlamaNativeBridge_nativeInitBackend(JNIEnv * /*env*/, jclass /*clazz*/) {
-    std::lock_guard<std::mutex> lock(g_backend_mutex);
+    std::unique_lock<std::mutex> lock(g_backend_mutex);
+    g_backend_cv.wait(lock, []() { return !g_backend_freeing; });
     if (!g_backend_initialized) {
         llama_log_set(android_llama_log_callback, nullptr);
         llama_backend_init();
@@ -397,19 +943,47 @@ Java_com_typefree_pro_localai_LlamaNativeBridge_nativeInitBackend(JNIEnv * /*env
 
 JNIEXPORT void JNICALL
 Java_com_typefree_pro_localai_LlamaNativeBridge_nativeFreeBackend(JNIEnv * /*env*/, jclass /*clazz*/) {
+    // 1. Block new loads/backend frees and drain any in-flight nativeLoadModel calls.
+    {
+        std::unique_lock<std::mutex> lock(g_backend_mutex);
+        g_backend_cv.wait(lock, []() { return !g_backend_freeing; });
+        g_backend_freeing = true;
+        g_backend_cv.wait(lock, []() { return g_active_loads == 0; });
+    }
+
+    // 2. Detach all live sessions and signal immediate abort before draining infer locks.
+    std::vector<std::shared_ptr<SlmSession>> drained;
     {
         std::lock_guard<std::mutex> lock(g_sessions_mutex);
+        drained.reserve(g_sessions.size());
         for (auto & kv : g_sessions) {
-            kv.second->abort_flag.store(true, std::memory_order_release);
+            if (kv.second) {
+                kv.second->mark_closing();
+                drained.push_back(std::move(kv.second));
+            }
         }
         g_sessions.clear();
     }
-    std::lock_guard<std::mutex> lock(g_backend_mutex);
-    if (g_backend_initialized) {
-        llama_backend_free();
-        g_backend_initialized = false;
-        LOGI("llama.cpp backend freed");
+
+    // 3. Wait for every in-flight generate/score/clear call to exit and destroy llama objects.
+    for (auto & session : drained) {
+        std::lock_guard<std::mutex> infer_lock(session->infer_mutex);
+        session->release_llama_resources_locked();
     }
+    drained.clear();
+
+    // 4. Wait until every external shared_ptr<SlmSession> has been destroyed before freeing backend.
+    {
+        std::unique_lock<std::mutex> lock(g_backend_mutex);
+        g_backend_cv.wait(lock, []() { return g_live_sessions == 0; });
+        if (g_backend_initialized) {
+            llama_backend_free();
+            g_backend_initialized = false;
+            LOGI("llama.cpp backend freed cleanly after draining all sessions");
+        }
+        g_backend_freeing = false;
+    }
+    g_backend_cv.notify_all();
 }
 
 JNIEXPORT jlong JNICALL
@@ -430,13 +1004,25 @@ Java_com_typefree_pro_localai_LlamaNativeBridge_nativeLoadModel(
     }
 
     {
-        std::lock_guard<std::mutex> lock(g_backend_mutex);
+        std::unique_lock<std::mutex> lock(g_backend_mutex);
+        g_backend_cv.wait(lock, []() { return !g_backend_freeing; });
         if (!g_backend_initialized) {
             llama_log_set(android_llama_log_callback, nullptr);
             llama_backend_init();
             g_backend_initialized = true;
         }
+        ++g_active_loads;
     }
+
+    struct ActiveLoadGuard {
+        ~ActiveLoadGuard() {
+            {
+                std::lock_guard<std::mutex> lock(g_backend_mutex);
+                --g_active_loads;
+            }
+            g_backend_cv.notify_all();
+        }
+    } load_guard;
 
     auto session = std::make_shared<SlmSession>();
     session->n_ctx = std::max<int32_t>(512, static_cast<int32_t>(n_ctx_j));
@@ -453,24 +1039,49 @@ Java_com_typefree_pro_localai_LlamaNativeBridge_nativeLoadModel(
         return 0;
     }
 
+    session->is_hybrid_or_recurrent =
+            llama_model_is_hybrid(session->model) || llama_model_is_recurrent(session->model);
+
+    // Configure n_seq_max = 8 with kv_unified = true so:
+    //  1) seq_id = 0 holds the full n_ctx sequence (no n_ctx / 8 truncation for nativeGenerate),
+    //  2) attention KV layers share a single unified buffer across seq_id = 0..7 (zero extra KV RAM),
+    //  3) Qwen3.5 hybrid DeltaNet uses non-sequential split_equal + copy-on-write recurrent cells,
+    //  4) n_outputs_max = 64 caps logits buffer RAM while allowing up to 6 candidates in one batch.
     llama_context_params cparams = llama_context_default_params();
     cparams.n_ctx = static_cast<uint32_t>(session->n_ctx);
     cparams.n_batch = static_cast<uint32_t>(session->n_batch);
     cparams.n_ubatch = std::min<uint32_t>(256u, cparams.n_batch);
-    cparams.n_seq_max = 1;
+    cparams.n_seq_max = kScoreMaxSeqs;
+    cparams.n_outputs_max = std::min<uint32_t>(kMaxBatchLogitOutputs, cparams.n_batch);
+    cparams.n_outputs_max_per_seq = 0;
+    cparams.kv_unified = true;
     cparams.n_threads = session->n_threads;
     cparams.n_threads_batch = session->n_threads;
     cparams.no_perf = true;
     cparams.abort_callback = &slm_abort_callback;
-    cparams.abort_callback_data = &session->abort_flag;
+    cparams.abort_callback_data = session.get();
 
     session->ctx = llama_init_from_model(session->model, cparams);
+    if (session->ctx == nullptr) {
+        LOGW("nativeLoadModel: llama_init_from_model with n_seq_max=%u failed; retrying with n_seq_max=1 fallback",
+             static_cast<unsigned>(cparams.n_seq_max));
+        cparams.n_seq_max = 1;
+        cparams.kv_unified = false;
+        cparams.n_outputs_max = 32;
+        cparams.n_outputs_max_per_seq = 0;
+        session->ctx = llama_init_from_model(session->model, cparams);
+    }
     if (session->ctx == nullptr) {
         LOGE("nativeLoadModel: llama_init_from_model failed for %s", model_path.c_str());
         return 0;
     }
 
-    llama_set_abort_callback(session->ctx, &slm_abort_callback, &session->abort_flag);
+    session->n_ctx = static_cast<int32_t>(llama_n_ctx_seq(session->ctx));
+    session->n_batch = static_cast<int32_t>(llama_n_batch(session->ctx));
+    session->n_seq_max = static_cast<int32_t>(llama_n_seq_max(session->ctx));
+    session->n_outputs_max = std::min<int32_t>(session->n_batch, static_cast<int32_t>(cparams.n_outputs_max));
+
+    llama_set_abort_callback(session->ctx, &slm_abort_callback, session.get());
 
     if (!lora_path.empty()) {
         session->lora = llama_adapter_lora_init(session->model, lora_path.c_str());
@@ -489,16 +1100,22 @@ Java_com_typefree_pro_localai_LlamaNativeBridge_nativeLoadModel(
     }
 
     const jlong handle = g_next_handle.fetch_add(1, std::memory_order_relaxed);
+    const int32_t actual_ctx = session->n_ctx;
+    const int32_t actual_seq_max = session->n_seq_max;
+    const bool actual_hybrid = session->is_hybrid_or_recurrent;
     {
         std::lock_guard<std::mutex> lock(g_sessions_mutex);
         g_sessions.emplace(handle, std::move(session));
     }
 
-    LOGI("nativeLoadModel: handle=%lld loaded model=%s (mmap=%d, nCtx=%d, threads=%d, lora=%d)",
+    LOGI("nativeLoadModel: handle=%lld loaded model=%s (mmap=%d, nCtxSeq=%d, nSeqMax=%d, kvUnified=%d, hybrid=%d, threads=%d, lora=%d)",
          static_cast<long long>(handle),
          model_path.c_str(),
          use_mmap_j == JNI_TRUE ? 1 : 0,
-         static_cast<int>(n_ctx_j),
+         static_cast<int>(actual_ctx),
+         static_cast<int>(actual_seq_max),
+         cparams.kv_unified ? 1 : 0,
+         actual_hybrid ? 1 : 0,
          static_cast<int>(n_threads_j),
          lora_path.empty() ? 0 : 1);
     return handle;
@@ -522,8 +1139,28 @@ Java_com_typefree_pro_localai_LlamaNativeBridge_nativeGenerate(
         return make_generate_stats(env, "", 0, 0, 0, false, "Invalid or unloaded SLM handle");
     }
 
+    // Allocate a unique monotonic generation ID BEFORE blocking on infer_mutex so any
+    // nativeAbort() arriving while waiting on infer_mutex cancels this request instead of being lost.
+    const uint64_t my_gen_id = session->gen_seq.fetch_add(1, std::memory_order_acq_rel) + 1;
+
     std::lock_guard<std::mutex> infer_lock(session->infer_mutex);
-    session->abort_flag.store(false, std::memory_order_release);
+
+    auto elapsed_ms = [&t_start]() -> int64_t {
+        const auto now = std::chrono::steady_clock::now();
+        return std::chrono::duration_cast<std::chrono::milliseconds>(now - t_start).count();
+    };
+
+    if (session->session_closing.load(std::memory_order_acquire) ||
+        session->ctx == nullptr ||
+        session->model == nullptr) {
+        return make_generate_stats(env, "", 0, elapsed_ms(), 0, true, "SLM handle unloaded");
+    }
+
+    if (session->is_gen_aborted(my_gen_id)) {
+        return make_generate_stats(env, "", 0, elapsed_ms(), 0, true, "");
+    }
+
+    ActiveGenScope gen_scope(*session, my_gen_id);
 
     const bool allow_prefix_cache = (allow_prefix_cache_j == JNI_TRUE);
     const std::string sys = jstring_to_utf8(env, system_prompt_j);
@@ -578,11 +1215,6 @@ Java_com_typefree_pro_localai_LlamaNativeBridge_nativeGenerate(
     // Reusable batch for chunked prefill and single-token decode.
     llama_batch batch = llama_batch_init(session->n_batch, 0, 1);
 
-    auto elapsed_ms = [&t_start]() -> int64_t {
-        const auto now = std::chrono::steady_clock::now();
-        return std::chrono::duration_cast<std::chrono::milliseconds>(now - t_start).count();
-    };
-
     // 1. Static prefix KV/recurrent state cache lookup/capture (hybrid Qwen3.5 + Qwen3 safe).
     int32_t prefill_start = 0;
     bool prefix_hit = false;
@@ -611,7 +1243,8 @@ Java_com_typefree_pro_localai_LlamaNativeBridge_nativeGenerate(
         }
     }
 
-    // Clear KV cache and recurrent/DeltaNet state before restoring or prefilling.
+    // Clear KV cache, recurrent/DeltaNet state, and any scoring prefix cache before prefill.
+    session->clear_score_prefix_state_locked();
     llama_memory_clear(llama_get_memory(session->ctx), true);
 
     if (allow_prefix_cache && prefix_len >= kMinCachedPrefixTokens) {
@@ -629,7 +1262,6 @@ Java_com_typefree_pro_localai_LlamaNativeBridge_nativeGenerate(
                     prefix_hit = true;
                     prefill_start = prefix_len;
                     cached_state_kb = session->prefix_cache[i].state.size() / 1024u;
-                    // Promote to MRU at back().
                     if (i + 1 < session->prefix_cache.size()) {
                         PrefixCacheEntry hit_entry = std::move(session->prefix_cache[i]);
                         session->prefix_cache.erase(session->prefix_cache.begin() + static_cast<ptrdiff_t>(i));
@@ -645,7 +1277,7 @@ Java_com_typefree_pro_localai_LlamaNativeBridge_nativeGenerate(
         }
 
         if (!prefix_hit) {
-            const int32_t rc_prefix = decode_token_range(*session, batch, prompt_tokens, 0, prefix_len, false);
+            const int32_t rc_prefix = decode_token_range_gen(*session, my_gen_id, batch, prompt_tokens, 0, prefix_len, false);
             if (rc_prefix == -2) {
                 llama_batch_free(batch);
                 return make_generate_stats(env, "", 0, elapsed_ms(), 0, true, "");
@@ -680,7 +1312,7 @@ Java_com_typefree_pro_localai_LlamaNativeBridge_nativeGenerate(
     }
 
     // Prefill remaining suffix tokens (or full prompt if prefix caching disabled/ineligible).
-    const int32_t rc_suffix = decode_token_range(*session, batch, prompt_tokens, prefill_start, n_prompt, true);
+    const int32_t rc_suffix = decode_token_range_gen(*session, my_gen_id, batch, prompt_tokens, prefill_start, n_prompt, true);
     if (rc_suffix == -2) {
         llama_batch_free(batch);
         return make_generate_stats(env, "", 0, elapsed_ms(), 0, true, "");
@@ -720,7 +1352,7 @@ Java_com_typefree_pro_localai_LlamaNativeBridge_nativeGenerate(
     std::string error_msg;
 
     for (int32_t step = 0; step < max_gen; ++step) {
-        if (session->abort_flag.load(std::memory_order_acquire)) {
+        if (session->is_gen_aborted(my_gen_id)) {
             aborted = true;
             break;
         }
@@ -764,13 +1396,11 @@ Java_com_typefree_pro_localai_LlamaNativeBridge_nativeGenerate(
             }
         }
 
-        // Check abort again after callback (callback may have triggered nativeAbort).
-        if (session->abort_flag.load(std::memory_order_acquire)) {
+        if (session->is_gen_aborted(my_gen_id)) {
             aborted = true;
             break;
         }
 
-        // Stop if we've reached max_gen before running an unnecessary decode step.
         if (step + 1 >= max_gen) {
             break;
         }
@@ -783,7 +1413,7 @@ Java_com_typefree_pro_localai_LlamaNativeBridge_nativeGenerate(
         batch.logits[0] = 1;
 
         const int32_t rc = llama_decode(session->ctx, batch);
-        if (session->abort_flag.load(std::memory_order_acquire)) {
+        if (session->is_gen_aborted(my_gen_id) || rc == 2) {
             aborted = true;
             break;
         }
@@ -837,6 +1467,328 @@ Java_com_typefree_pro_localai_LlamaNativeBridge_nativeGenerate(
             error_msg);
 }
 
+JNIEXPORT jfloatArray JNICALL
+Java_com_typefree_pro_localai_LlamaNativeBridge_nativeScoreCandidatesBatch(
+        JNIEnv * env,
+        jclass /*clazz*/,
+        jlong handle,
+        jstring prefix_context_j,
+        jobjectArray candidates_j,
+        jint timeout_ms_j,
+        jlong request_id_j) {
+    if (candidates_j == nullptr || timeout_ms_j <= 0) {
+        return make_empty_float_array(env);
+    }
+    const jsize num_candidates_j = env->GetArrayLength(candidates_j);
+    if (num_candidates_j <= 0) {
+        return make_empty_float_array(env);
+    }
+
+    auto session = get_session(handle);
+    if (!session) {
+        return make_empty_float_array(env);
+    }
+
+    const int64_t request_id = static_cast<int64_t>(request_id_j);
+    const int64_t start_ns = steady_now_ns();
+    const int64_t deadline_ns = start_ns + static_cast<int64_t>(timeout_ms_j) * 1'000'000LL;
+
+    if (session->is_score_pre_cancelled(request_id) || steady_now_ns() >= deadline_ns) {
+        return make_empty_float_array(env);
+    }
+
+    // Extract Java strings before acquiring infer_mutex to minimize JNI overhead under lock.
+    const std::string raw_prefix = jstring_to_utf8(env, prefix_context_j);
+    const size_t num_candidates = static_cast<size_t>(num_candidates_j);
+    std::vector<std::string> raw_candidates(num_candidates);
+    for (jsize i = 0; i < num_candidates_j; ++i) {
+        auto * elem = static_cast<jstring>(env->GetObjectArrayElement(candidates_j, i));
+        if (elem != nullptr) {
+            raw_candidates[static_cast<size_t>(i)] = jstring_to_utf8(env, elem);
+            env->DeleteLocalRef(elem);
+        }
+    }
+
+    std::lock_guard<std::mutex> infer_lock(session->infer_mutex);
+
+    if (session->session_closing.load(std::memory_order_acquire) ||
+        session->ctx == nullptr ||
+        session->model == nullptr ||
+        steady_now_ns() >= deadline_ns) {
+        return make_empty_float_array(env);
+    }
+
+    ActiveScoreScope score_scope(*session, request_id, deadline_ns);
+    if (!score_scope.active || session->is_score_aborted_or_timed_out()) {
+        return make_empty_float_array(env);
+    }
+
+    const llama_vocab * vocab = llama_model_get_vocab(session->model);
+    if (vocab == nullptr) {
+        return make_empty_float_array(env);
+    }
+    const int32_t n_vocab = llama_vocab_n_tokens(vocab);
+    if (n_vocab <= 0) {
+        return make_empty_float_array(env);
+    }
+
+    // Tokenize raw candidates directly (bypassing ChatML and <think> templates).
+    std::vector<std::vector<llama_token>> cand_tokens(num_candidates);
+    int32_t max_single_cand_tokens = 1;
+    for (size_t i = 0; i < num_candidates; ++i) {
+        if (raw_candidates[i].empty()) continue;
+        if (!tokenize_raw_text(vocab, raw_candidates[i], cand_tokens[i])) {
+            cand_tokens[i].clear();
+            continue;
+        }
+        if (static_cast<int32_t>(cand_tokens[i].size()) > kMaxScoreCandidateTokens) {
+            cand_tokens[i].resize(static_cast<size_t>(kMaxScoreCandidateTokens));
+        }
+        max_single_cand_tokens = std::max<int32_t>(
+                max_single_cand_tokens,
+                static_cast<int32_t>(cand_tokens[i].size()));
+    }
+
+    // Tokenize raw prefix context directly; fall back to a single start anchor when prefix is empty.
+    std::vector<llama_token> prefix_tokens;
+    if (!raw_prefix.empty()) {
+        tokenize_raw_text(vocab, raw_prefix, prefix_tokens);
+    }
+    if (prefix_tokens.empty()) {
+        prefix_tokens.push_back(resolve_start_anchor_token(vocab));
+    }
+
+    // Keep trailing prefix tokens within budget so all candidates fit in n_ctx with unified KV.
+    const int32_t max_cand_reserve = std::min<int32_t>(
+            session->n_ctx / 2,
+            std::max<int32_t>(max_single_cand_tokens * kMaxParallelScoreCandidates, max_single_cand_tokens + 16));
+    const int32_t max_prefix_len = std::min<int32_t>(
+            kMaxScorePrefixTokens,
+            std::max<int32_t>(1, session->n_ctx - max_cand_reserve - 16));
+    if (static_cast<int32_t>(prefix_tokens.size()) > max_prefix_len) {
+        prefix_tokens.erase(
+                prefix_tokens.begin(),
+                prefix_tokens.end() - static_cast<ptrdiff_t>(max_prefix_len));
+    }
+    const int32_t prefix_len = static_cast<int32_t>(prefix_tokens.size());
+
+    llama_batch batch = llama_batch_init(session->n_batch, 0, 1);
+    struct BatchGuard {
+        llama_batch & b;
+        ~BatchGuard() { llama_batch_free(b); }
+    } batch_guard{batch};
+
+    // 1. Incrementally maintain seq_id = 0 prefix state + cached last-token logits.
+    const int32_t rc_prefix = prepare_score_prefix_locked(*session, batch, prefix_tokens, n_vocab);
+    if (rc_prefix != 0 || session->is_score_aborted_or_timed_out()) {
+        return make_empty_float_array(env);
+    }
+
+    // 2. Score token 0 of every candidate in O(1) from cached prefix last logits; collect multi-token candidates.
+    std::vector<float> scores(num_candidates, kEmptyCandidateScore);
+    std::vector<double> sum_logp(num_candidates, 0.0);
+    std::vector<size_t> multi_indices;
+    multi_indices.reserve(num_candidates);
+
+    for (size_t i = 0; i < num_candidates; ++i) {
+        if (cand_tokens[i].empty()) {
+            scores[i] = kEmptyCandidateScore;
+            continue;
+        }
+        const llama_token tok0 = cand_tokens[i][0];
+        const double logp0 = (tok0 >= 0 && tok0 < n_vocab)
+                ? (static_cast<double>(session->score_prefix_last_logits[static_cast<size_t>(tok0)]) -
+                   session->score_prefix_last_log_z)
+                : static_cast<double>(kEmptyCandidateScore);
+        sum_logp[i] = logp0;
+        if (cand_tokens[i].size() == 1) {
+            scores[i] = static_cast<float>(logp0);
+        } else {
+            multi_indices.push_back(i);
+        }
+    }
+
+    // 3. Score multi-token candidates in parallel shared-prefix batches (seq_id = 1..6), or safe fallback.
+    if (!multi_indices.empty()) {
+        llama_memory_t mem = llama_get_memory(session->ctx);
+
+        if (session->n_seq_max < 2) {
+            if (!score_candidates_sequential_fallback_locked(
+                        *session, batch, prefix_tokens, cand_tokens, multi_indices, n_vocab, scores)) {
+                return make_empty_float_array(env);
+            }
+        } else {
+            const int32_t max_wave_seqs = std::min<int32_t>(
+                    kMaxParallelScoreCandidates,
+                    session->n_seq_max - 1);
+            const int32_t kv_headroom = std::max<int32_t>(1, session->n_ctx - prefix_len);
+            const int32_t max_wave_tokens = std::max<int32_t>(
+                    1,
+                    std::min({session->n_batch, session->n_outputs_max, kv_headroom}));
+
+            struct EvalSlot {
+                size_t cand_idx;
+                llama_token target_tok;
+                int32_t batch_idx;
+            };
+            std::vector<EvalSlot> eval_slots;
+            eval_slots.reserve(static_cast<size_t>(max_wave_tokens));
+
+            size_t cursor = 0;
+            while (cursor < multi_indices.size()) {
+                if (session->is_score_aborted_or_timed_out()) {
+                    llama_memory_seq_keep(mem, 0);
+                    return make_empty_float_array(env);
+                }
+
+                // Pack up to max_wave_seqs (6) candidates into a single llama_decode batch.
+                std::vector<size_t> wave;
+                wave.reserve(static_cast<size_t>(max_wave_seqs));
+                int32_t wave_tokens = 0;
+
+                while (cursor < multi_indices.size() &&
+                       static_cast<int32_t>(wave.size()) < max_wave_seqs) {
+                    const size_t cand_idx = multi_indices[cursor];
+                    const int32_t need = static_cast<int32_t>(cand_tokens[cand_idx].size()) - 1;
+                    if (!wave.empty() && wave_tokens + need > max_wave_tokens) {
+                        break;
+                    }
+                    if (need > max_wave_tokens) {
+                        // Single candidate exceeds one-shot batch budget -> score via sequential fallback.
+                        break;
+                    }
+                    wave.push_back(cand_idx);
+                    wave_tokens += need;
+                    ++cursor;
+                }
+
+                if (wave.empty()) {
+                    // Single oversized candidate fallback.
+                    std::vector<size_t> single{multi_indices[cursor++]};
+                    if (!score_candidates_sequential_fallback_locked(
+                                *session, batch, prefix_tokens, cand_tokens, single, n_vocab, scores)) {
+                        return make_empty_float_array(env);
+                    }
+                    continue;
+                }
+
+                // Ensure seq_id = 0 prefix state is intact before copying to seq_id = 1..wave.size().
+                if (!session->score_prefix_valid || llama_memory_seq_pos_max(mem, 0) != prefix_len - 1) {
+                    if (prepare_score_prefix_locked(*session, batch, prefix_tokens, n_vocab) != 0) {
+                        return make_empty_float_array(env);
+                    }
+                }
+                llama_memory_seq_keep(mem, 0);
+                for (size_t w = 0; w < wave.size(); ++w) {
+                    const llama_seq_id sid = static_cast<llama_seq_id>(w + 1);
+                    llama_memory_seq_cp(mem, 0, sid, 0, prefix_len);
+                }
+
+                batch.n_tokens = 0;
+                eval_slots.clear();
+                for (size_t w = 0; w < wave.size(); ++w) {
+                    const size_t cand_idx = wave[w];
+                    const auto & toks = cand_tokens[cand_idx];
+                    const int32_t m = static_cast<int32_t>(toks.size());
+                    const llama_seq_id sid = static_cast<llama_seq_id>(w + 1);
+                    for (int32_t j = 0; j < m - 1; ++j) {
+                        const int32_t b_idx = batch.n_tokens++;
+                        batch.token[b_idx] = toks[static_cast<size_t>(j)];
+                        batch.pos[b_idx] = prefix_len + j;
+                        batch.n_seq_id[b_idx] = 1;
+                        batch.seq_id[b_idx][0] = sid;
+                        batch.logits[b_idx] = 1;
+                        eval_slots.push_back(EvalSlot{cand_idx, toks[static_cast<size_t>(j + 1)], b_idx});
+                    }
+                }
+
+                const int32_t rc = llama_decode(session->ctx, batch);
+                if (rc == 2 || session->is_score_aborted_or_timed_out()) {
+                    llama_memory_seq_keep(mem, 0);
+                    if (llama_memory_seq_pos_max(mem, 0) != prefix_len - 1) {
+                        llama_memory_clear(mem, true);
+                        session->clear_score_prefix_state_locked();
+                    }
+                    return make_empty_float_array(env);
+                }
+
+                if (rc != 0) {
+                    LOGW("nativeScoreCandidatesBatch: parallel decode failed (rc=%d, hybrid=%d); falling back to sequential snapshot scoring",
+                         static_cast<int>(rc),
+                         session->is_hybrid_or_recurrent ? 1 : 0);
+                    llama_memory_seq_keep(mem, 0);
+                    if (!score_candidates_sequential_fallback_locked(
+                                *session, batch, prefix_tokens, cand_tokens, wave, n_vocab, scores)) {
+                        return make_empty_float_array(env);
+                    }
+                    continue;
+                }
+
+                bool logits_ok = true;
+                for (const EvalSlot & slot : eval_slots) {
+                    if (session->is_score_aborted_or_timed_out()) {
+                        llama_memory_seq_keep(mem, 0);
+                        return make_empty_float_array(env);
+                    }
+                    const float * logits = llama_get_logits_ith(session->ctx, slot.batch_idx);
+                    if (logits == nullptr) {
+                        logits_ok = false;
+                        break;
+                    }
+                    sum_logp[slot.cand_idx] += exact_log_softmax_at(logits, n_vocab, slot.target_tok);
+                }
+
+                // Release temporary candidate sequences while keeping incremental seq_id = 0 prefix intact.
+                llama_memory_seq_keep(mem, 0);
+                if (llama_memory_seq_pos_max(mem, 0) != prefix_len - 1) {
+                    llama_memory_clear(mem, true);
+                    session->clear_score_prefix_state_locked();
+                }
+
+                if (!logits_ok) {
+                    return make_empty_float_array(env);
+                }
+
+                for (size_t cand_idx : wave) {
+                    scores[cand_idx] = static_cast<float>(
+                            sum_logp[cand_idx] / static_cast<double>(cand_tokens[cand_idx].size()));
+                }
+            }
+        }
+    }
+
+    if (session->is_score_aborted_or_timed_out()) {
+        return make_empty_float_array(env);
+    }
+
+    const int64_t elapsed_ms = (steady_now_ns() - start_ns) / 1'000'000LL;
+    LOGI("nativeScoreCandidatesBatch: rid=%lld prefixToks=%d cands=%zu multi=%zu elapsedMs=%lld",
+         static_cast<long long>(request_id),
+         static_cast<int>(prefix_len),
+         num_candidates,
+         multi_indices.size(),
+         static_cast<long long>(elapsed_ms));
+
+    jfloatArray out = env->NewFloatArray(num_candidates_j);
+    if (out == nullptr) {
+        return make_empty_float_array(env);
+    }
+    env->SetFloatArrayRegion(out, 0, num_candidates_j, scores.data());
+    return out;
+}
+
+JNIEXPORT void JNICALL
+Java_com_typefree_pro_localai_LlamaNativeBridge_nativeCancelScoreRequest(
+        JNIEnv * /*env*/,
+        jclass /*clazz*/,
+        jlong handle,
+        jlong request_id_j) {
+    auto session = get_session(handle);
+    if (session) {
+        session->cancel_score_request(static_cast<int64_t>(request_id_j));
+    }
+}
+
 JNIEXPORT void JNICALL
 Java_com_typefree_pro_localai_LlamaNativeBridge_nativeAbort(
         JNIEnv * /*env*/,
@@ -844,7 +1796,7 @@ Java_com_typefree_pro_localai_LlamaNativeBridge_nativeAbort(
         jlong handle) {
     auto session = get_session(handle);
     if (session) {
-        session->abort_flag.store(true, std::memory_order_release);
+        session->abort_all_pending();
     }
 }
 
@@ -860,6 +1812,7 @@ Java_com_typefree_pro_localai_LlamaNativeBridge_nativeClearKvCache(
         llama_memory_clear(llama_get_memory(session->ctx), true);
     }
     session->clear_prefix_cache_locked();
+    session->clear_score_prefix_state_locked();
 }
 
 JNIEXPORT void JNICALL
@@ -876,9 +1829,10 @@ Java_com_typefree_pro_localai_LlamaNativeBridge_nativeUnloadModel(
         g_sessions.erase(it);
     }
     if (session) {
-        session->abort_flag.store(true, std::memory_order_release);
-        // Wait for any in-flight generation to exit before dropping final reference.
+        session->mark_closing();
+        // Wait for any in-flight generation/scoring to exit before destroying llama resources.
         std::lock_guard<std::mutex> infer_lock(session->infer_mutex);
+        session->release_llama_resources_locked();
         LOGI("nativeUnloadModel: handle=%lld unloaded", static_cast<long long>(handle));
     }
 }

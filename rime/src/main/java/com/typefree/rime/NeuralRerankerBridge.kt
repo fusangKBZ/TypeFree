@@ -1,6 +1,7 @@
 package com.typefree.rime
 
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.atomic.AtomicLong
 
 data class NeuralBeamCandidate(
     val text: String,
@@ -16,39 +17,124 @@ data class NeuralBeamCandidate(
  */
 object NeuralRerankerBridge {
 
+    private const val BMP_VOCAB_MASK_BYTES: Int = 8192
+
+    private val lifecycleLock = Any()
+    private val prefixReuseLock = Any()
+    private val modelGenerationRef = AtomicLong(0L)
+
     @Volatile
     private var loadedModelPath: String? = null
+
+    @Volatile
+    private var bmpVocabMask: ByteArray? = null
+
+    @Volatile
+    var flypy14PrefixReuseEnabled: Boolean = true
+        private set
+
+    @Volatile
+    private var flypy14Active: Boolean = false
+
+    @Volatile
+    private var lastSyncedNativePrefixReuse: Boolean? = null
+
+    /**
+     * Monotonic seqlock-style generation counter for model lifecycle transitions:
+     * - Even values denote a stable model state.
+     * - Odd values denote an in-flight [loadModel] or [unloadModel] transition.
+     * Incremented before and after every lifecycle operation so same-path reloads,
+     * weight switches, load failures, and unloads are all detectable without locking.
+     */
+    val modelGeneration: Long
+        get() = modelGenerationRef.get()
 
     val isNativeAvailable: Boolean
         get() = RimeBridge.isNativeLibraryReady
 
     fun loadModel(filePath: String): Boolean {
         if (filePath.isBlank() || !isNativeAvailable) return false
-        val ok = runCatching {
-            nativeLoadModel(filePath.toByteArray(StandardCharsets.UTF_8))
-        }.getOrDefault(false)
-        loadedModelPath = if (ok) filePath else null
-        return ok
+        synchronized(lifecycleLock) {
+            modelGenerationRef.incrementAndGet()
+            return try {
+                loadedModelPath = null
+                bmpVocabMask = null
+                ensureNativePrefixReuseSynced()
+                val ok = runCatching {
+                    nativeLoadModel(filePath.toByteArray(StandardCharsets.UTF_8))
+                }.getOrDefault(false)
+                if (ok) {
+                    val mask = runCatching { nativeGetBmpVocabMask() }.getOrNull()
+                    bmpVocabMask = if (mask != null && mask.size == BMP_VOCAB_MASK_BYTES) mask else null
+                    loadedModelPath = filePath
+                } else {
+                    bmpVocabMask = null
+                    loadedModelPath = null
+                }
+                ok
+            } finally {
+                modelGenerationRef.incrementAndGet()
+            }
+        }
     }
 
     fun unloadModel() {
-        loadedModelPath = null
-        if (!isNativeAvailable) return
-        runCatching { nativeUnloadModel() }
+        synchronized(lifecycleLock) {
+            modelGenerationRef.incrementAndGet()
+            try {
+                loadedModelPath = null
+                bmpVocabMask = null
+                if (isNativeAvailable) {
+                    runCatching { nativeUnloadModel() }
+                }
+            } finally {
+                modelGenerationRef.incrementAndGet()
+            }
+        }
     }
 
     fun isLoaded(): Boolean {
         if (!isNativeAvailable) return false
-        return runCatching { nativeIsLoaded() }.getOrDefault(false)
+        val genBefore = modelGenerationRef.get()
+        if ((genBefore and 1L) != 0L) return false
+        val loaded = runCatching { nativeIsLoaded() }.getOrDefault(false)
+        if (!loaded) return false
+        return modelGenerationRef.get() == genBefore
     }
 
-    fun currentLoadedModelPath(): String? = if (isLoaded()) loadedModelPath else null
+    fun currentLoadedModelPath(): String? {
+        if (!isNativeAvailable) return null
+        val genBefore = modelGenerationRef.get()
+        if ((genBefore and 1L) != 0L) return null
+        val path = loadedModelPath ?: return null
+        val loaded = runCatching { nativeIsLoaded() }.getOrDefault(false)
+        if (!loaded) return null
+        return if (modelGenerationRef.get() == genBefore) path else null
+    }
 
     fun lastLoadError(): String {
         if (!isNativeAvailable) return ""
         return runCatching {
             String(nativeGetLastLoadErrorUtf8(), StandardCharsets.UTF_8)
         }.getOrDefault("")
+    }
+
+    /**
+     * O(1) lock-free, zero-JNI lookup for whether a BMP character exists in the currently loaded
+     * neural reranker vocabulary.
+     *
+     * Returns `null` when no model is loaded, a load/unload transition is in flight or occurred
+     * concurrently, or the cached bitmap is absent/invalid; `true` if known; `false` if OOV.
+     */
+    fun isKnownBmpChar(ch: Char): Boolean? {
+        val genBefore = modelGenerationRef.get()
+        if ((genBefore and 1L) != 0L) return null
+        if (loadedModelPath == null) return null
+        val mask = bmpVocabMask ?: return null
+        if (mask.size != BMP_VOCAB_MASK_BYTES) return null
+        val code = ch.code
+        val known = ((mask[code ushr 3].toInt() and 0xFF) and (1 shl (code and 7))) != 0
+        return if (modelGenerationRef.get() == genBefore) known else null
     }
 
     /**
@@ -62,13 +148,18 @@ object NeuralRerankerBridge {
         exactLogZ: Boolean = false
     ): FloatArray {
         if (candidates.isEmpty() || !isNativeAvailable) return FloatArray(0)
+        val genBefore = modelGenerationRef.get()
+        if ((genBefore and 1L) != 0L) return FloatArray(0)
+        ensureNativePrefixReuseSynced()
         val ctxBytes = precedingContext.toByteArray(StandardCharsets.UTF_8)
         val candBytes = Array(candidates.size) { i ->
             candidates[i].toByteArray(StandardCharsets.UTF_8)
         }
-        return runCatching {
+        val scores = runCatching {
             nativeScoreCandidatesUtf8(ctxBytes, candBytes, exactLogZ)
         }.getOrDefault(FloatArray(0))
+        if (scores.isEmpty() || modelGenerationRef.get() != genBefore) return FloatArray(0)
+        return scores
     }
 
     /**
@@ -86,6 +177,9 @@ object NeuralRerankerBridge {
         bridgeWords: List<String>? = null
     ): List<NeuralBeamCandidate> {
         if (slotCharLists.isEmpty() || !isNativeAvailable) return emptyList()
+        val genBefore = modelGenerationRef.get()
+        if ((genBefore and 1L) != 0L) return emptyList()
+        ensureNativePrefixReuseSynced()
         val ctxBytes = precedingContext.toByteArray(StandardCharsets.UTF_8)
         val slotBytes = Array(slotCharLists.size) { i ->
             slotCharLists[i].toByteArray(StandardCharsets.UTF_8)
@@ -112,6 +206,7 @@ object NeuralRerankerBridge {
                 topK
             )
         }.getOrNull() ?: return emptyList()
+        if (rawRows.isEmpty() || modelGenerationRef.get() != genBefore) return emptyList()
 
         val out = ArrayList<NeuralBeamCandidate>(rawRows.size)
         for (rowBytes in rawRows) {
@@ -127,9 +222,67 @@ object NeuralRerankerBridge {
         return out
     }
 
+    /**
+     * In-process rollback switch for native changing-context common-prefix KV reuse.
+     * Applies across all input schemes (14-key, 26-key double-pinyin, full pinyin, and T9).
+     */
+    fun setFlypy14PrefixReuse(value: Boolean) {
+        synchronized(prefixReuseLock) {
+            flypy14PrefixReuseEnabled = value
+            syncNativePrefixReuseLocked()
+        }
+    }
+
+    /**
+     * Retained for caller compatibility. Native changing-context common-prefix KV reuse is
+     * enabled for all schemes whenever [flypy14PrefixReuseEnabled] is true.
+     */
+    fun setFlypy14Active(active: Boolean) {
+        synchronized(prefixReuseLock) {
+            flypy14Active = active
+            syncNativePrefixReuseLocked()
+        }
+    }
+
+    private fun ensureNativePrefixReuseSynced() {
+        if (!isNativeAvailable) return
+        val effective = flypy14PrefixReuseEnabled
+        if (lastSyncedNativePrefixReuse == effective) return
+        synchronized(prefixReuseLock) {
+            syncNativePrefixReuseLocked()
+        }
+    }
+
+    private fun syncNativePrefixReuseLocked() {
+        val effective = flypy14PrefixReuseEnabled
+        if (!isNativeAvailable) {
+            lastSyncedNativePrefixReuse = null
+            return
+        }
+        if (lastSyncedNativePrefixReuse == effective) return
+        val synced = runCatching {
+            nativeSetPrefixReuseEnabled(effective)
+            true
+        }.getOrDefault(false)
+        if (synced) {
+            lastSyncedNativePrefixReuse = effective
+        }
+    }
+
     fun clearBeamCache() {
         if (!isNativeAvailable) return
         runCatching { nativeClearBeamCache() }
+    }
+
+    /**
+     * Non-blocking signal from the input foreground to abort any in-flight native neural work
+     * and optionally clear cached prefix/KV state for privacy isolation.
+     * Always forwards to native atomics even during model load/unload transitions so active
+     * inference aborts promptly and privacy clears are never dropped.
+     */
+    fun cancelPending(clearPrefix: Boolean = false) {
+        if (!isNativeAvailable) return
+        runCatching { nativeCancelPending(clearPrefix) }
     }
 
     const val DEFAULT_EARLY_BEAM: Int = 20
@@ -140,6 +293,7 @@ object NeuralRerankerBridge {
     private external fun nativeLoadModel(pathUtf8: ByteArray): Boolean
     private external fun nativeUnloadModel()
     private external fun nativeIsLoaded(): Boolean
+    private external fun nativeGetBmpVocabMask(): ByteArray?
     private external fun nativeGetLastLoadErrorUtf8(): ByteArray
     private external fun nativeScoreCandidatesUtf8(
         contextUtf8: ByteArray,
@@ -157,4 +311,6 @@ object NeuralRerankerBridge {
         topK: Int
     ): Array<ByteArray>
     private external fun nativeClearBeamCache()
+    private external fun nativeCancelPending(clearPrefix: Boolean)
+    private external fun nativeSetPrefixReuseEnabled(enabled: Boolean)
 }

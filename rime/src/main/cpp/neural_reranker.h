@@ -3,8 +3,10 @@
 
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -60,27 +62,33 @@ struct BeamCandidateResult {
 };
 
 /**
- * Zero-dependency C++17 + ARM64 NEON character-level Transformer reranker for
+ * Zero-dependency C++17 + ARM64 NEON/SDOT character-level Transformer reranker for
  * `chinese-ime-lm` safetensors weights (e.g. `rerank-6x256.safetensors` 8.0 MB,
  * `rerank-8x448.safetensors` 24.5 MB).
  *
  * Key properties:
  * - Read-only `mmap` on Android/POSIX (zero Java heap footprint).
- * - Cross-keystroke prefix KV-cache + shared candidate common-prefix KV reuse.
- * - `self_normalized` fast scoring (1 single n_embd dot product per character, no vocab softmax).
+ * - Runtime ARMv8.2 ASIMDDP (`SDOT`) dispatch with exact baseline NEON fallback.
+ * - Zero-allocation persistent lightweight thread pool (2-4 threads) for wide GEMM & vocab logZ.
+ * - Cross-keystroke prefix KV-cache + prefix-sorted Trie 4-way batched candidate scoring.
+ * - Optional per-step batched exact `logZ` in beam search to eliminate self-normalization drift.
  * - Dedicated mutex with `try_to_lock` on scoring path so UI keystrokes are never blocked.
  */
 class NeuralReranker {
  public:
-  NeuralReranker() = default;
+  NeuralReranker();
   ~NeuralReranker();
 
   NeuralReranker(const NeuralReranker&) = delete;
   NeuralReranker& operator=(const NeuralReranker&) = delete;
 
+  static constexpr size_t kBmpVocabMaskBytes = 8192;
+  static constexpr float kOovTokenPenalty = -11.5f;
+
   bool Load(const std::string& file_path, std::string* error_out = nullptr);
   void Unload();
   bool IsLoaded() const;
+  std::vector<uint8_t> CopyBmpVocabMask() const;
 
   /**
    * Non-blocking batch scoring for candidate sentences given [preceding_context].
@@ -115,7 +123,8 @@ class NeuralReranker {
       int top_k = 6,
       const std::vector<std::vector<float>>* slot_priors = nullptr,
       bool exact_logz = true,
-      const std::vector<std::string>* bridge_words = nullptr);
+      const std::vector<std::string>* bridge_words = nullptr,
+      bool step_exact_logz = true);
 
   /**
    * Blocking variant of [BeamDecodeSlotsTryLock] for offline parity checks and tests.
@@ -129,11 +138,24 @@ class NeuralReranker {
       int top_k = 6,
       const std::vector<std::vector<float>>* slot_priors = nullptr,
       bool exact_logz = true,
-      const std::vector<std::string>* bridge_words = nullptr);
+      const std::vector<std::string>* bridge_words = nullptr,
+      bool step_exact_logz = true);
 
   void ClearBeamCache();
+  void CancelPending(bool clear_prefix) noexcept;
+  void SetPrefixReuseEnabled(bool enabled) noexcept;
+  bool IsPrefixReuseEnabled() const noexcept;
+  void SetStepExactLogZEnabled(bool enabled) noexcept;
+  bool IsStepExactLogZEnabled() const noexcept;
 
  private:
+  class MiniThreadPool;
+
+  struct RequestSnapshot {
+    uint64_t cancel_gen = 0;
+    uint64_t session_gen = 0;
+  };
+
   struct BeamNode {
     int32_t token_id = 0;
     int parent_idx = -1;
@@ -152,16 +174,25 @@ class NeuralReranker {
     std::vector<float> slot_priors;
     std::string bridge_words;
     int beam_width = 0;
+    bool step_exact_logz = false;
     size_t base_node_count = 0;
     std::vector<BeamNode> nodes;
   };
 
   void UnloadLocked();
+  RequestSnapshot CaptureRequestSnapshot() const noexcept;
+  bool IsRequestStale(const RequestSnapshot& snap) const noexcept;
+  bool IsRequestStale(const RequestSnapshot* snap) const noexcept;
+  void SyncSessionLocked();
+  void InvalidateCandidateCacheLocked();
+  void InvalidateDependentCachesLocked();
+  void InvalidateAllCachesLocked();
   std::vector<int32_t> BuildPrefixIdsLocked(const std::string& preceding_context) const;
   std::vector<float> ScoreCandidatesLocked(
       const std::string& preceding_context,
       const std::vector<std::string>& candidates,
-      bool exact_logz);
+      bool exact_logz,
+      const RequestSnapshot* snapshot = nullptr);
   std::vector<BeamCandidateResult> BeamDecodeSlotsLocked(
       const std::string& preceding_context,
       const std::vector<std::string>& slot_char_lists,
@@ -171,31 +202,69 @@ class NeuralReranker {
       int top_k,
       const std::vector<std::vector<float>>* slot_priors,
       bool exact_logz,
-      const std::vector<std::string>* bridge_words);
+      const std::vector<std::string>* bridge_words,
+      bool step_exact_logz,
+      const RequestSnapshot* snapshot = nullptr);
 
   void EncodeUtf8ToIds(const std::string& text, std::vector<int32_t>& out_ids) const;
-  void EnsurePrefixCachedLocked(const std::vector<int32_t>& prefix_ids);
-  void StepTokenLocked(int32_t token_id, int pos, float* out_ln_f_hidden);
-  void MaterializeBeamLevelLocked(int level_idx, int prefix_len);
-  void StepBeamNodeLocked(int level_idx, int node_idx, int prefix_len);
-  void StepBeamBatchLocked(int level_idx, const int* node_indices, int count, int prefix_len);
+  bool EnsurePrefixCachedLocked(
+      const std::vector<int32_t>& prefix_ids,
+      const RequestSnapshot* snapshot = nullptr);
+  bool StepTokenLocked(
+      int32_t token_id,
+      int pos,
+      float* out_ln_f_hidden,
+      const RequestSnapshot* snapshot = nullptr);
+  bool MaterializeBeamLevelLocked(
+      int level_idx,
+      int prefix_len,
+      const RequestSnapshot* snapshot = nullptr);
+  bool StepTreeNodesBatchLocked(
+      std::vector<BeamNode>* const* level_nodes,
+      int level_idx,
+      const int* node_indices,
+      int count,
+      int prefix_len,
+      const RequestSnapshot* snapshot = nullptr);
+  bool StepBeamBatchLocked(
+      int level_idx,
+      const int* node_indices,
+      int count,
+      int prefix_len,
+      const RequestSnapshot* snapshot = nullptr);
   float ScoreTargetTokenLocked(const float* ln_f_hidden, int32_t target_id);
   float ComputeVocabLogZLocked(const float* ln_f_hidden) const;
-  void ComputeVocabLogZBatchPaddedLocked(
+  bool ComputeVocabLogZCancellableLocked(
+      const float* ln_f_hidden,
+      float* out_log_z,
+      const RequestSnapshot* snapshot = nullptr) const;
+  bool ComputeVocabLogZBatchPaddedLocked(
       const float* const* hiddens,
       int count,
-      float* out_log_z) const;
+      float* out_log_z,
+      const RequestSnapshot* snapshot = nullptr) const;
   float RawTokenLogitLocked(const float* ln_f_hidden, int32_t safe_id) const;
   void DequantTokenRow(int32_t token_id, float* out_vec) const;
-  void ApplyLinear(const LinearLayer& layer, const float* input, float* output) const;
+  void ApplyLinear(
+      const LinearLayer& layer,
+      const float* input,
+      float* output,
+      const RequestSnapshot* snapshot = nullptr) const;
   void ApplyLinearBatch(
       const LinearLayer& layer,
       const float* const* inputs,
       float* const* outputs,
-      int batch) const;
+      int batch,
+      const RequestSnapshot* snapshot = nullptr) const;
 
   mutable std::mutex mutex_;
-  bool loaded_ = false;
+  mutable std::unique_ptr<MiniThreadPool> thread_pool_;
+  std::atomic<bool> loaded_{false};
+  std::atomic<bool> prefix_reuse_enabled_{true};
+  std::atomic<bool> step_exact_logz_enabled_{true};
+  std::atomic<uint64_t> cancel_gen_{0};
+  std::atomic<uint64_t> session_gen_{0};
+  uint64_t applied_session_gen_ = 0;
   std::string loaded_path_;
 
   // Backing file mapping (mmap on POSIX, heap buffer fallback on Windows)
@@ -211,6 +280,7 @@ class NeuralReranker {
   int32_t unk_id_ = 1;
   std::unordered_map<uint32_t, int32_t> cp_to_id_;
   std::vector<std::string> id_to_utf8_;
+  std::vector<uint8_t> bmp_vocab_mask_;
 
   // Model weights (non-owning pointers into mapped_ptr_)
   TensorView tok_w_{};
@@ -230,12 +300,12 @@ class NeuralReranker {
   bool cached_prefix_log_z_valid_ = false;
   float cached_prefix_log_z_ = 0.0f;
 
-  std::vector<int32_t> active_cand_ids_;
-  std::vector<std::vector<float>> cand_step_hidden_;
-  std::vector<float> cand_step_log_z_;
-  std::vector<uint8_t> cand_step_log_z_valid_;
+  // Prefix-Trie candidate rerank KV cache (isolated from beam_levels_)
+  std::vector<int32_t> cand_trie_prefix_ids_;
+  std::vector<std::vector<BeamNode>> cand_trie_levels_;
+  size_t cand_trie_node_count_ = 0;
 
-  // Incremental per-syllable beam decoder cache (isolated from candidate rerank suffix cache)
+  // Incremental per-syllable beam decoder cache (isolated from candidate rerank Trie cache)
   std::vector<int32_t> beam_cache_prefix_ids_;
   std::vector<BeamLevel> beam_levels_;
 
@@ -247,12 +317,16 @@ class NeuralReranker {
   std::vector<float> scratch_ffn_;
   std::vector<float> scratch_tok_row_;
 
-  // Reusable 4-way batch scratch buffers for memory-bandwidth-optimal beam materialization
+  // Reusable 4-way batch scratch buffers for memory-bandwidth-optimal beam & Trie materialization
   std::vector<float> batch_x_[4];
   std::vector<float> batch_y_[4];
   std::vector<float> batch_qkv_[4];
   std::vector<float> batch_attn_[4];
   std::vector<float> batch_ffn_[4];
+
+  // Reusable dynamic Dual-Q8 activation quantization scratch buffers (for ARMv8.2 SDOT)
+  mutable std::vector<int8_t> q8_hi_[4];
+  mutable std::vector<int8_t> q8_lo_[4];
 };
 
 }  // namespace typeneo

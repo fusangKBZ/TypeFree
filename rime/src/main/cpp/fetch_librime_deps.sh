@@ -13,11 +13,12 @@
 #      at the entry of `Memory::OnCommit`, `Memory::OnDeleteEntry`, and
 #      `Memory::OnUnhandledKey` so incognito/password sessions never write to or
 #      mutate `*.userdb` on disk.
-#    - Patch 3 (librime/src/rime/gear/script_translator.cc): Checks
-#      `!engine_->context()->get_option("fixed_candidate_order")` when computing
-#      `enable_user_dict` in `ScriptTranslator::Query`, allowing the user to
-#      toggle fixed vs dynamic candidate ordering at runtime via `RimeSetOption`
-#      without modifying or redeploying `*.schema.yaml`.
+#    - Patch 3 (librime/src/rime/gear/script_translator.cc & table_translator.cc):
+#      Checks `!engine_->context()->get_option("fixed_candidate_order")` and
+#      `!engine_->context()->get_option("_incognito")` when computing `enable_user_dict`
+#      so fixed candidate order works at runtime without redeploy and incognito mode
+#      neither writes nor reads personal `*.userdb` (while preserving readonly `stabledb`
+#      such as `cn_en` in `table_translator.cc`).
 # ==============================================================================
 set -euo pipefail
 
@@ -135,11 +136,26 @@ replace_once(
     "void Memory::OnUnhandledKey(Context* ctx, const KeyEvent& key) {\n  if (!user_dict_ || user_dict_->readonly() || (ctx && ctx->get_option(\"_incognito\")))\n    return;"
 )
 
-# 3. Allow runtime fixed_candidate_order option to dynamically bypass user_dict lookup
+# 3. Allow runtime fixed_candidate_order & _incognito to dynamically bypass personal user_dict lookup
 replace_once(
     os.path.join(cpp_dir, "librime/src/rime/gear/script_translator.cc"),
     "  bool enable_user_dict =\n      user_dict_ && user_dict_->loaded() && !IsUserDictDisabledFor(input);",
-    "  bool enable_user_dict =\n      user_dict_ && user_dict_->loaded() && !IsUserDictDisabledFor(input) &&\n      !(engine_ && engine_->context() && engine_->context()->get_option(\"fixed_candidate_order\"));"
+    "  bool enable_user_dict =\n      user_dict_ && user_dict_->loaded() && !IsUserDictDisabledFor(input) &&\n      !(engine_ && engine_->context() &&\n        (engine_->context()->get_option(\"fixed_candidate_order\") ||\n         engine_->context()->get_option(\"_incognito\")));"
+)
+replace_once(
+    os.path.join(cpp_dir, "librime/src/rime/gear/table_translator.cc"),
+    "  bool enable_user_dict =\n      user_dict_ && user_dict_->loaded() && !IsUserDictDisabledFor(input);",
+    "  bool incognito = engine_ && engine_->context() &&\n                   engine_->context()->get_option(\"_incognito\");\n  bool enable_user_dict =\n      user_dict_ && user_dict_->loaded() && !IsUserDictDisabledFor(input) &&\n      !(incognito && !user_dict_->readonly());"
+)
+replace_once(
+    os.path.join(cpp_dir, "librime/src/rime/gear/table_translator.cc"),
+    "  bool filter_by_charset = enable_charset_filter_ &&\n                           !engine_->context()->get_option(\"extended_charset\");\n  DictEntryCollector collector;\n  UserDictEntryCollector user_phrase_collector;\n  WordGraph graph;\n  hash_set<int> vertices = {0};\n  for (size_t start_pos = 0; start_pos < input.length(); ++start_pos) {\n    // find next reachable vertex in word graph\n    if (vertices.find(start_pos) == vertices.end())\n      continue;\n    string active_input = input.substr(start_pos);\n    string active_key = active_input + ' ';\n    auto& same_start_pos = graph[start_pos];\n    // lookup dictionaries\n    if (user_dict_ && user_dict_->loaded()) {",
+    "  bool filter_by_charset = enable_charset_filter_ &&\n                           !engine_->context()->get_option(\"extended_charset\");\n  bool incognito = engine_ && engine_->context() &&\n                   engine_->context()->get_option(\"_incognito\");\n  bool allow_user_dict =\n      user_dict_ && user_dict_->loaded() &&\n      !(incognito && !user_dict_->readonly());\n  DictEntryCollector collector;\n  UserDictEntryCollector user_phrase_collector;\n  WordGraph graph;\n  hash_set<int> vertices = {0};\n  for (size_t start_pos = 0; start_pos < input.length(); ++start_pos) {\n    // find next reachable vertex in word graph\n    if (vertices.find(start_pos) == vertices.end())\n      continue;\n    string active_input = input.substr(start_pos);\n    string active_key = active_input + ' ';\n    auto& same_start_pos = graph[start_pos];\n    // lookup dictionaries\n    if (allow_user_dict) {"
+)
+replace_once(
+    os.path.join(cpp_dir, "librime/src/rime/gear/table_translator.cc"),
+    "        if (resume_key > active_key &&\n            !boost::starts_with(resume_key, active_key))\n          break;\n      }\n    }\n    if (encoder_ && encoder_->loaded()) {",
+    "        if (resume_key > active_key &&\n            !boost::starts_with(resume_key, active_key))\n          break;\n      }\n    }\n    if (allow_user_dict && encoder_ && encoder_->loaded()) {"
 )
 PYEOF
 

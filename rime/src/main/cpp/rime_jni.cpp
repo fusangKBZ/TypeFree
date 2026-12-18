@@ -11,11 +11,16 @@
 
 #include "neural_reranker.h"
 
+#include <algorithm>
+#include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
+#include <locale>
 #include <mutex>
 #include <sstream>
 #include <string>
@@ -452,11 +457,104 @@ typeneo::NeuralReranker& globalNeuralReranker() {
 std::mutex g_neural_err_mutex;
 std::string g_neural_last_error;
 
+std::mutex g_jclass_mutex;
+std::atomic<jclass> g_string_class{nullptr};
+std::atomic<jclass> g_byte_array_class{nullptr};
+
+jclass getCachedClass(JNIEnv* env, std::atomic<jclass>& slot, const char* name) {
+  jclass cached = slot.load(std::memory_order_acquire);
+  if (cached != nullptr) return cached;
+  if (!env) return nullptr;
+  std::lock_guard<std::mutex> lock(g_jclass_mutex);
+  cached = slot.load(std::memory_order_relaxed);
+  if (cached != nullptr) return cached;
+  jclass local = env->FindClass(name);
+  if (!local) return nullptr;
+  jclass global = static_cast<jclass>(env->NewGlobalRef(local));
+  env->DeleteLocalRef(local);
+  if (!global) return nullptr;
+  slot.store(global, std::memory_order_release);
+  return global;
+}
+
+jclass getStringClass(JNIEnv* env) {
+  return getCachedClass(env, g_string_class, "java/lang/String");
+}
+
+jclass getByteArrayClass(JNIEnv* env) {
+  return getCachedClass(env, g_byte_array_class, "[B");
+}
+
+// Locale-independent fixed-6 decimal float formatter (always emits ASCII '.').
+size_t formatFloatFixed6(float v, char* buf, size_t buf_size) {
+  if (!buf || buf_size == 0) return 0;
+  if (!std::isfinite(v)) {
+    const char* s = std::isnan(v) ? "NaN" : (v < 0.0f ? "-Infinity" : "Infinity");
+    const size_t n = std::min(std::strlen(s), buf_size - 1);
+    std::memcpy(buf, s, n);
+    buf[n] = '\0';
+    return n;
+  }
+  double dv = static_cast<double>(v);
+  const bool neg = std::signbit(dv);
+  if (neg) dv = -dv;
+  if (dv < 1e12) {
+    const uint64_t scaled = static_cast<uint64_t>(std::llround(dv * 1000000.0));
+    uint64_t int_part = scaled / 1000000ULL;
+    const uint64_t frac_part = scaled % 1000000ULL;
+    char rev[32];
+    size_t rev_len = 0;
+    do {
+      rev[rev_len++] = static_cast<char>('0' + (int_part % 10ULL));
+      int_part /= 10ULL;
+    } while (int_part > 0 && rev_len < sizeof(rev));
+    size_t pos = 0;
+    if (neg && pos + 1 < buf_size) buf[pos++] = '-';
+    while (rev_len > 0 && pos + 1 < buf_size) buf[pos++] = rev[--rev_len];
+    if (pos + 7 < buf_size) {
+      buf[pos++] = '.';
+      uint64_t div = 100000ULL;
+      for (int d = 0; d < 6; ++d) {
+        buf[pos++] = static_cast<char>('0' + ((frac_part / div) % 10ULL));
+        div /= 10ULL;
+      }
+    }
+    buf[pos] = '\0';
+    return pos;
+  }
+  std::ostringstream oss;
+  oss.imbue(std::locale::classic());
+  oss << std::fixed << std::setprecision(6) << (neg ? -dv : dv);
+  const std::string s = oss.str();
+  const size_t n = std::min(s.size(), buf_size - 1);
+  std::memcpy(buf, s.data(), n);
+  buf[n] = '\0';
+  return n;
+}
+
 }  // namespace
 
-JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* /* jvm */, void* /* reserved */) {
+JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* jvm, void* /* reserved */) {
   declare_librime_module_dependencies();
+  JNIEnv* env = nullptr;
+  if (jvm && jvm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) == JNI_OK && env) {
+    getStringClass(env);
+    getByteArrayClass(env);
+  }
   return JNI_VERSION_1_6;
+}
+
+JNIEXPORT void JNICALL JNI_OnUnload(JavaVM* jvm, void* /* reserved */) {
+  JNIEnv* env = nullptr;
+  if (jvm && jvm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) == JNI_OK && env) {
+    std::lock_guard<std::mutex> lock(g_jclass_mutex);
+    if (jclass cls = g_string_class.exchange(nullptr, std::memory_order_acq_rel)) {
+      env->DeleteGlobalRef(cls);
+    }
+    if (jclass cls = g_byte_array_class.exchange(nullptr, std::memory_order_acq_rel)) {
+      env->DeleteGlobalRef(cls);
+    }
+  }
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
@@ -751,7 +849,8 @@ Java_com_typefree_rime_RimeBridge_nativeGetCandidates(
     jobject /* thiz */,
     jint maxCount) {
   std::unique_lock<std::mutex> lock(g_mutex, std::try_to_lock);
-  jclass strCls = env->FindClass("java/lang/String");
+  jclass strCls = getStringClass(env);
+  if (!strCls) return nullptr;
   if (!lock.owns_lock()) {
     return env->NewObjectArray(0, strCls, nullptr);
   }
@@ -763,10 +862,13 @@ Java_com_typefree_rime_RimeBridge_nativeGetCandidates(
 
   auto items = collectCandidateItemsLocked(api, sid, static_cast<int>(maxCount));
   jobjectArray arr = env->NewObjectArray(static_cast<jsize>(items.size()), strCls, nullptr);
+  if (!arr) return nullptr;
   for (size_t i = 0; i < items.size(); ++i) {
     jstring js = stdStringToJstring(env, items[i]);
-    env->SetObjectArrayElement(arr, static_cast<jsize>(i), js);
-    env->DeleteLocalRef(js);
+    if (js) {
+      env->SetObjectArrayElement(arr, static_cast<jsize>(i), js);
+      env->DeleteLocalRef(js);
+    }
   }
   return arr;
 }
@@ -777,7 +879,8 @@ Java_com_typefree_rime_RimeBridge_nativeGetCandidatesUtf8(
     jobject /* thiz */,
     jint maxCount) {
   std::unique_lock<std::mutex> lock(g_mutex, std::try_to_lock);
-  jclass byteArrCls = env->FindClass("[B");
+  jclass byteArrCls = getByteArrayClass(env);
+  if (!byteArrCls) return nullptr;
   if (!lock.owns_lock()) {
     return env->NewObjectArray(0, byteArrCls, nullptr);
   }
@@ -789,10 +892,13 @@ Java_com_typefree_rime_RimeBridge_nativeGetCandidatesUtf8(
 
   auto items = collectCandidateItemsLocked(api, sid, static_cast<int>(maxCount));
   jobjectArray arr = env->NewObjectArray(static_cast<jsize>(items.size()), byteArrCls, nullptr);
+  if (!arr) return nullptr;
   for (size_t i = 0; i < items.size(); ++i) {
     jbyteArray jb = stdStringToJByteArray(env, items[i]);
-    env->SetObjectArrayElement(arr, static_cast<jsize>(i), jb);
-    env->DeleteLocalRef(jb);
+    if (jb) {
+      env->SetObjectArrayElement(arr, static_cast<jsize>(i), jb);
+      env->DeleteLocalRef(jb);
+    }
   }
   return arr;
 }
@@ -809,7 +915,8 @@ Java_com_typefree_rime_RimeBridge_nativeProbeCandidatesForCodeUtf8(
     jbyteArray codeUtf8,
     jint maxCount) {
   std::unique_lock<std::mutex> lock(g_mutex, std::try_to_lock);
-  jclass byteArrCls = env->FindClass("[B");
+  jclass byteArrCls = getByteArrayClass(env);
+  if (!byteArrCls) return nullptr;
   if (!lock.owns_lock()) {
     return env->NewObjectArray(0, byteArrCls, nullptr);
   }
@@ -830,10 +937,13 @@ Java_com_typefree_rime_RimeBridge_nativeProbeCandidatesForCodeUtf8(
 
   auto texts = probeSingleCodeOnSessionLocked(api, probeSid, code, static_cast<int>(maxCount));
   jobjectArray arr = env->NewObjectArray(static_cast<jsize>(texts.size()), byteArrCls, nullptr);
+  if (!arr) return nullptr;
   for (size_t i = 0; i < texts.size(); ++i) {
     jbyteArray jb = stdStringToJByteArray(env, texts[i]);
-    env->SetObjectArrayElement(arr, static_cast<jsize>(i), jb);
-    env->DeleteLocalRef(jb);
+    if (jb) {
+      env->SetObjectArrayElement(arr, static_cast<jsize>(i), jb);
+      env->DeleteLocalRef(jb);
+    }
   }
   return arr;
 }
@@ -851,7 +961,8 @@ Java_com_typefree_rime_RimeBridge_nativeProbeBatchCodesUtf8(
     jobjectArray codesUtf8,
     jint maxCount) {
   std::unique_lock<std::mutex> lock(g_mutex, std::try_to_lock);
-  jclass byteArrCls = env->FindClass("[B");
+  jclass byteArrCls = getByteArrayClass(env);
+  if (!byteArrCls) return nullptr;
   if (!lock.owns_lock()) {
     return env->NewObjectArray(0, byteArrCls, nullptr);
   }
@@ -877,6 +988,10 @@ Java_com_typefree_rime_RimeBridge_nativeProbeBatchCodesUtf8(
   api->set_option(probeSid, "enable_user_dict", False);
 
   jobjectArray resultArr = env->NewObjectArray(total, byteArrCls, nullptr);
+  if (!resultArr) {
+    api->destroy_session(probeSid);
+    return nullptr;
+  }
   const int limit = static_cast<int>(maxCount);
   for (jsize i = 0; i < total; ++i) {
     auto* codeElem = static_cast<jbyteArray>(env->GetObjectArrayElement(codesUtf8, i));
@@ -892,8 +1007,8 @@ Java_com_typefree_rime_RimeBridge_nativeProbeBatchCodesUtf8(
       joined.append(texts[k]);
     }
     jbyteArray jb = stdStringToJByteArray(env, joined);
-    env->SetObjectArrayElement(resultArr, i, jb);
     if (jb) {
+      env->SetObjectArrayElement(resultArr, i, jb);
       env->DeleteLocalRef(jb);
     }
   }
@@ -1163,6 +1278,21 @@ Java_com_typefree_rime_NeuralRerankerBridge_nativeIsLoaded(
   return globalNeuralReranker().IsLoaded() ? JNI_TRUE : JNI_FALSE;
 }
 
+extern "C" JNIEXPORT jbyteArray JNICALL
+Java_com_typefree_rime_NeuralRerankerBridge_nativeGetBmpVocabMask(
+    JNIEnv* env,
+    jobject /* thiz */) {
+  std::vector<uint8_t> mask = globalNeuralReranker().CopyBmpVocabMask();
+  if (mask.size() != typeneo::NeuralReranker::kBmpVocabMaskBytes) {
+    return nullptr;
+  }
+  const jsize len = static_cast<jsize>(mask.size());
+  jbyteArray out = env->NewByteArray(len);
+  if (!out) return nullptr;
+  env->SetByteArrayRegion(out, 0, len, reinterpret_cast<const jbyte*>(mask.data()));
+  return out;
+}
+
 extern "C" JNIEXPORT jfloatArray JNICALL
 Java_com_typefree_rime_NeuralRerankerBridge_nativeScoreCandidatesUtf8(
     JNIEnv* env,
@@ -1210,7 +1340,8 @@ Java_com_typefree_rime_NeuralRerankerBridge_nativeBeamDecodeSlotsUtf8(
     jint lateBeam,
     jint earlySteps,
     jint topK) {
-  jclass byteArrCls = env->FindClass("[B");
+  jclass byteArrCls = getByteArrayClass(env);
+  if (!byteArrCls) return nullptr;
   if (!slotCharsUtf8) {
     return env->NewObjectArray(0, byteArrCls, nullptr);
   }
@@ -1270,17 +1401,19 @@ Java_com_typefree_rime_NeuralRerankerBridge_nativeBeamDecodeSlotsUtf8(
 
   jobjectArray out = env->NewObjectArray(static_cast<jsize>(decoded.size()), byteArrCls, nullptr);
   if (!out) return nullptr;
-  char scoreBuf[32];
+  char scoreBuf[64];
   for (size_t i = 0; i < decoded.size(); ++i) {
-    std::snprintf(scoreBuf, sizeof(scoreBuf), "%.6f", decoded[i].mean_score);
+    const size_t scoreLen = formatFloatFixed6(decoded[i].mean_score, scoreBuf, sizeof(scoreBuf));
     std::string packed;
-    packed.reserve(decoded[i].text.size() + 1 + std::strlen(scoreBuf));
+    packed.reserve(decoded[i].text.size() + 1 + scoreLen);
     packed.append(decoded[i].text);
     packed.push_back('\t');
-    packed.append(scoreBuf);
+    packed.append(scoreBuf, scoreLen);
     jbyteArray jb = stdStringToJByteArray(env, packed);
-    env->SetObjectArrayElement(out, static_cast<jsize>(i), jb);
-    if (jb) env->DeleteLocalRef(jb);
+    if (jb) {
+      env->SetObjectArrayElement(out, static_cast<jsize>(i), jb);
+      env->DeleteLocalRef(jb);
+    }
   }
   return out;
 }
@@ -1290,4 +1423,20 @@ Java_com_typefree_rime_NeuralRerankerBridge_nativeClearBeamCache(
     JNIEnv* /* env */,
     jobject /* thiz */) {
   globalNeuralReranker().ClearBeamCache();
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_typefree_rime_NeuralRerankerBridge_nativeCancelPending(
+    JNIEnv* /* env */,
+    jobject /* thiz */,
+    jboolean clearPrefix) {
+  globalNeuralReranker().CancelPending(clearPrefix == JNI_TRUE);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_typefree_rime_NeuralRerankerBridge_nativeSetPrefixReuseEnabled(
+    JNIEnv* /* env */,
+    jobject /* thiz */,
+    jboolean enabled) {
+  globalNeuralReranker().SetPrefixReuseEnabled(enabled == JNI_TRUE);
 }

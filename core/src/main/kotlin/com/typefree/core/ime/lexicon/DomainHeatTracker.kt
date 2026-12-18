@@ -40,7 +40,7 @@ class DomainHeatTracker(
         if (clean.length < 2) return
 
         commitTick++
-        val mask = wordToMask[clean] ?: 0
+        val mask = resolveDomainMask(clean)
         if (mask != 0) {
             for (slot in heatBySlot.indices) {
                 if ((mask and (1 shl slot)) != 0) {
@@ -126,11 +126,38 @@ class DomainHeatTracker(
         return false
     }
 
+    /**
+     * Resolves domain bitmask for a committed word or assembled sentence:
+     * - Fast O(1) exact lookup first for regular 2–4 char words.
+     * - For longer assembled sentences (`len >= 4`), runs an O(L) sliding window (4→3→2 chars)
+     *   to combine domain hits without double-heating any single domain within one commit.
+     */
+    private fun resolveDomainMask(clean: String): Int {
+        val exact = wordToMask[clean]
+        if (exact != null && exact != 0) return exact
+        if (clean.length < 4) return 0
+        val cappedLen = min(clean.length, MAX_SCAN_SENTENCE_LEN)
+        var combinedMask = 0
+        for (start in 0 until cappedLen) {
+            val maxWindow = min(4, cappedLen - start)
+            for (winLen in maxWindow downTo 2) {
+                val sub = clean.substring(start, start + winLen)
+                val subMask = wordToMask[sub]
+                if (subMask != null && subMask != 0) {
+                    combinedMask = combinedMask or subMask
+                    break
+                }
+            }
+        }
+        return combinedMask
+    }
+
     companion object {
         const val MAX_HEAT: Int = 4
         const val POINTS_PER_HEAT: Int = 10
         const val MAX_SCORE_BOOST: Int = 28
         const val DECAY_INTERVAL_COMMITS: Int = 10
+        const val MAX_SCAN_SENTENCE_LEN: Int = 32
 
         val DOMAIN_PACK_IDS: List<String> = listOf(
             CuratedLexiconCatalog.PACK_ID_SPORTS,
