@@ -1,0 +1,41 @@
+{
+  "schema_version": 2,
+  "optimizer": "mert_powell_v2",
+  "generated_utc": "2026-12-18T09:22:11Z",
+  "dev_cases": 211,
+  "weights": {
+    "w_sp": 0.338,
+    "w_nn": 1.0,
+    "w_lex": 0.267,
+    "w_pr": 0.25,
+    "w_cache": 0.855,
+    "w_user": 2.4317,
+    "w_dom": 2.2
+  },
+  "setScoringWeights_order": [
+    0.338,
+    1.0,
+    0.267,
+    0.25,
+    0.855,
+    2.4317,
+    2.2
+  ],
+  "dev_metrics": {
+    "before_top1": 0.7014,
+    "after_top1": 0.7393,
+    "before_macro_top1": 0.6634,
+    "after_macro_top1": 0.6988,
+    "before_top5": 0.7915,
+    "after_top5": 0.7962,
+    "per_axis_top1": {
+      "1_daily_chat": 0.7429,
+      "2_formal_work": 0.5143,
+      "3_tech_mixed": 0.2727,
+      "4_entities_hotwords": 0.6571,
+      "5_noisy_fuzzy": 0.871,
+      "6_after_cursor": 0.9714,
+      "7_multi_turn_replay": 0.8621
+    }
+  }
+}
