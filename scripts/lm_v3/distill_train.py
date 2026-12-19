@@ -90,6 +90,8 @@ FAILURE_REASON_WEIGHTS: Dict[str, float] = {
 
 # Clean non-benchmark IME disambiguation sanity probes (NEVER overlaps seed_cases.jsonl!)
 IME_SANITY_PROBES: Tuple[Tuple[str, str, str, str], ...] = (
+    ("empty_ctx_start", "", "请各位同事", "晴各味同室"),
+    ("nopunct_oral", "你好请问", "这附近有地铁吗", "者附近由地贴马"),
     ("spoken_oral", "你明天有空一起", "吃饭吗", "吃翻马"),
     ("formal_work", "请各位同事在周五前提交", "季度总结报告", "嫉妒总杰宝高"),
     ("tech_mixed", "刚才在服务器上用Docker", "部署了一套接口", "不熟了一逃界口"),

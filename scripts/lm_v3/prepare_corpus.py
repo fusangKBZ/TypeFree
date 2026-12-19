@@ -88,6 +88,12 @@ SCALE_PRESETS: Dict[str, Dict[str, int]] = {
         "stage2_train_tokens": 200_000_000,
         "stage2_val_tokens": 2_000_000,
     },
+    "stage2_v2_300m": {
+        "stage1_train_tokens": 1_500_000_000,
+        "stage1_val_tokens": 4_000_000,
+        "stage2_train_tokens": 300_000_000,
+        "stage2_val_tokens": 2_000_000,
+    },
     "full_3b": {
         "stage1_train_tokens": 3_000_000_000,
         "stage1_val_tokens": 6_000_000,
@@ -109,7 +115,17 @@ HF_DOMAIN_SOURCES: Dict[str, List[SourceSpec]] = {
         ("wikimedia/wikipedia", "20231101.zh", "train", False, None, True, False),
         ("opencsg/chinese-fineweb-edu-v2", None, "train", False, None, False, False),
     ],
+    "spoken_chat": [
+        ("xywang1/NaturalConv", None, "train", False, None, False, False),
+        ("wangrui6/Zhihu-KOL", None, "train", False, None, False, False),
+        ("m-a-p/COIG-CQIA", "douban", "train", False, None, False, False),
+        ("m-a-p/COIG-CQIA", "zhihu", "train", False, None, False, False),
+        ("YeungNLP/moss-003-sft-data", None, "train", False, None, False, False),
+        ("BelleGroup/train_3.5M_CN", None, "train", False, "refs/convert/parquet", False, False),
+    ],
     "chat_dialog": [
+        ("wangrui6/Zhihu-KOL", None, "train", False, None, False, False),
+        ("YeungNLP/moss-003-sft-data", None, "train", False, None, False, False),
         ("BelleGroup/train_3.5M_CN", None, "train", False, "refs/convert/parquet", False, False),
         ("m-a-p/COIG-CQIA", "zhihu", "train", False, None, False, False),
         ("m-a-p/COIG-CQIA", "douban", "train", False, None, False, False),
@@ -118,6 +134,7 @@ HF_DOMAIN_SOURCES: Dict[str, List[SourceSpec]] = {
     ],
     "tech_mixed": [
         ("m-a-p/COIG-CQIA", "segmentfault", "train", False, None, False, False),
+        ("Mxode/Chinese-Instruct", "coig-cqia", "train", True, None, False, False),
         ("opencsg/chinese-fineweb-edu-v2", None, "train", True, None, False, False),
         ("BelleGroup/train_3.5M_CN", None, "train", True, "refs/convert/parquet", False, False),
         ("HuggingFaceFW/fineweb-2", "cmn_Hani", "train", True, None, True, False),
@@ -125,18 +142,21 @@ HF_DOMAIN_SOURCES: Dict[str, List[SourceSpec]] = {
 }
 
 STAGE1_DOMAIN_MIX: Dict[str, float] = {
-    "web_zh": 0.55,
-    "wiki_formal": 0.20,
-    "chat_dialog": 0.18,
-    "tech_mixed": 0.07,
+    "web_zh": 0.50,
+    "wiki_formal": 0.18,
+    "spoken_chat": 0.24,
+    "tech_mixed": 0.08,
 }
 
 STAGE2_DOMAIN_MIX: Dict[str, float] = {
-    "chat_dialog": 0.45,
-    "wiki_formal": 0.20,
-    "tech_mixed": 0.25,
-    "web_zh": 0.10,
+    "spoken_chat": 0.42,
+    "tech_mixed": 0.23,
+    "wiki_formal": 0.18,
+    "web_zh": 0.17,
 }
+
+_IME_NOPUNCT_TABLE = str.maketrans("", "", "，。？！、；：,?!;“”‘’\"'")
+_CLAUSE_SPLIT_RE = re.compile(r"[，。！？!?；;\n]+")
 
 _URL_RE = re.compile(r"https?://\S+|www\.\S+", re.I)
 _MULTI_WS_RE = re.compile(r"[ \t\u3000]+")
@@ -310,30 +330,44 @@ def extract_text_from_row(row: Dict[str, object]) -> List[str]:
     """Extract clean text turns/paragraphs from diverse HF Parquet & JSONL schemas."""
     out: List[str] = []
 
-    for conv_key in ("conversations", "messages", "dialogue", "dialog"):
+    # 1. Multi-turn conversations: ShareGPT, MOSS-003 (`conversation`: [{human, assistant}]), NaturalConv (`content`: list[str])
+    for conv_key in ("conversations", "conversation", "messages", "dialogue", "dialog", "content"):
         val = row.get(conv_key)
         if isinstance(val, list) and val:
             turns: List[str] = []
             for turn in val:
                 if isinstance(turn, dict):
-                    raw_t = turn.get("value") or turn.get("content") or turn.get("text") or ""
-                    t = str(raw_t).strip()
-                    if t:
-                        turns.append(t)
+                    # Handle MOSS-003 `{human: ..., assistant: ...}` as well as `{value/content/text: ...}`
+                    if "human" in turn or "assistant" in turn:
+                        for role_k in ("human", "assistant"):
+                            rt = str(turn.get(role_k) or "").strip()
+                            if rt:
+                                turns.append(rt)
+                    else:
+                        raw_t = turn.get("value") or turn.get("content") or turn.get("text") or ""
+                        t = str(raw_t).strip()
+                        if t:
+                            turns.append(t)
                 elif isinstance(turn, str) and turn.strip():
                     turns.append(turn.strip())
             if turns:
                 out.extend(turns)
                 return out
 
-    if "instruction" in row or "output" in row or "response" in row:
-        for k in ("instruction", "input", "output", "response", "question", "answer"):
+    # 2. Q&A / Instruction pairs (COIG, Belle, Zhihu-KOL uppercase INSTRUCTION/RESPONSE, Chinese-Instruct prompt/response)
+    qa_keys = (
+        "INSTRUCTION", "RESPONSE",
+        "instruction", "prompt", "input", "output", "response", "question", "answer",
+    )
+    if any(k in row for k in ("INSTRUCTION", "RESPONSE", "instruction", "prompt", "output", "response")):
+        for k in qa_keys:
             v = row.get(k)
             if isinstance(v, str) and v.strip():
                 out.append(v.strip())
         if out:
             return out
 
+    # 3. LocalReplayCollector / eval schema
     if "expectedText" in row or "gold" in row:
         pre = str(row.get("precedingContext") or row.get("prefix_context") or "").strip()
         exp = str(row.get("expectedText") or row.get("gold") or "").strip()
@@ -342,8 +376,10 @@ def extract_text_from_row(row: Dict[str, object]) -> List[str]:
         if comb:
             return [comb]
 
+    # 4. Plain web / encyclopedia article
     title = str(row.get("title") or "").strip()
-    body = str(row.get("text") or row.get("content") or row.get("completion") or "").strip()
+    body_raw = row.get("text") or (row.get("content") if isinstance(row.get("content"), str) else None) or row.get("completion") or ""
+    body = str(body_raw).strip()
     if title and body and not body.startswith(title):
         out.append(f"{title}。{body}")
     elif body:
@@ -419,11 +455,13 @@ class PackedBlockWriter:
         context: int = 256,
         target_tokens: int = 1_000_000,
         flush_blocks: int = 4096,
+        max_fim_block_ratio: float = 0.20,
     ) -> None:
         self.out_path = out_path
         self.context = context
         self.target_tokens = max(context, (target_tokens // context) * context)
         self.flush_blocks = flush_blocks
+        self.max_fim_block_ratio = max(0.0, min(0.50, max_fim_block_ratio))
         self.out_path.parent.mkdir(parents=True, exist_ok=True)
         self._tmp_path = out_path.with_suffix(out_path.suffix + ".tmp")
         self._fp = self._tmp_path.open("wb")
@@ -432,6 +470,8 @@ class PackedBlockWriter:
         self._pending: List[np.ndarray] = []
         self.tokens_written = 0
         self.blocks_written = 0
+        self.fim_blocks_written = 0
+        self.l2r_blocks_written = 0
         self.fim_utterances = 0
         self.l2r_utterances = 0
 
@@ -444,6 +484,10 @@ class PackedBlockWriter:
             return
         arr = np.asarray(block[: self.context], dtype=np.uint16)
         assert arr.shape == (self.context,) and int(arr[0]) == BOS_ID
+        if len(arr) >= 2 and int(arr[1]) == FIM_PRE_ID:
+            self.fim_blocks_written += 1
+        else:
+            self.l2r_blocks_written += 1
         self._pending.append(arr)
         self.blocks_written += 1
         self.tokens_written += self.context
@@ -457,9 +501,18 @@ class PackedBlockWriter:
         self._fp.write(cat.tobytes())
         self._pending.clear()
 
+    def _can_start_fim_block(self) -> bool:
+        """Enforce hard block-level FIM ceiling so >= (1 - max_fim_block_ratio) blocks start with L2R Chinese!"""
+        if self.max_fim_block_ratio <= 0.0:
+            return False
+        # Require at least 1 L2R block first so slot-0 L2R is always initialized before FIM
+        total_next = self.blocks_written + 1
+        fim_next = self.fim_blocks_written + 1
+        return (fim_next / float(total_next)) <= self.max_fim_block_ratio
+
     def _start_next_block_from_fim_if_ready(self) -> None:
-        """Whenever a block boundary opens (`_cur == []`), drain queued FIM into slot 0 first."""
-        if not self._cur and self._fim_queue and not self.is_full:
+        """Whenever a block boundary opens (`_cur == []`), drain 1 queued FIM ONLY if under block-ratio cap."""
+        if not self._cur and self._fim_queue and not self.is_full and self._can_start_fim_block():
             fim_seq = self._fim_queue.popleft()
             self._cur = list(fim_seq[: self.context])
             self.fim_utterances += 1
@@ -477,15 +530,10 @@ class PackedBlockWriter:
             seq_with_bos_eos = seq_with_bos_eos[: self.context - 1] + [EOS_ID]
 
         if is_fim:
-            self._fim_queue.append(seq_with_bos_eos)
-            # Drain immediately if at a fresh block start or if queue grows large
+            # Cap queue instead of force-flushing L2R blocks (prevents 99.9% FIM slot-0 takeover!)
+            if len(self._fim_queue) < 32:
+                self._fim_queue.append(seq_with_bos_eos)
             self._start_next_block_from_fim_if_ready()
-            while len(self._fim_queue) > 32 and not self.is_full:
-                if self._cur:
-                    self._cur.extend([PAD_ID] * (self.context - len(self._cur)))
-                    self._emit_block(self._cur)
-                    self._cur = []
-                self._start_next_block_from_fim_if_ready()
             return
 
         # L2R utterance
@@ -532,12 +580,6 @@ class PackedBlockWriter:
                     self._start_next_block_from_fim_if_ready()
 
     def close(self) -> Dict[str, object]:
-        while self._fim_queue and not self.is_full:
-            if self._cur:
-                self._cur.extend([PAD_ID] * (self.context - len(self._cur)))
-                self._emit_block(self._cur)
-                self._cur = []
-            self._start_next_block_from_fim_if_ready()
         if self._cur and not self.is_full and len(self._cur) >= 16:
             self._cur.extend([PAD_ID] * (self.context - len(self._cur)))
             self._emit_block(self._cur)
@@ -547,9 +589,13 @@ class PackedBlockWriter:
         os.fsync(self._fp.fileno())
         self._fp.close()
         os.replace(self._tmp_path, self.out_path)
+        fim_ratio = round(self.fim_blocks_written / max(1, self.blocks_written), 4)
         return {
             "path": str(self.out_path),
             "blocks": self.blocks_written,
+            "l2r_blocks": self.l2r_blocks_written,
+            "fim_blocks": self.fim_blocks_written,
+            "fim_block_ratio": fim_ratio,
             "tokens": self.tokens_written,
             "size_bytes": self.out_path.stat().st_size,
             "l2r_utterances": self.l2r_utterances,
@@ -562,10 +608,12 @@ def make_encoded_utterance(
     tok: HybridImeTokenizer,
     rng: random.Random,
     fim_prob: float,
+    nopunct_prob: float = 0.0,
+    clause_slice_prob: float = 0.0,
     max_unk_ratio: float = 0.02,
     max_unk_abs: int = 2,
 ) -> Optional[Tuple[List[int], bool]]:
-    """Encode utterance (L2R or C++-aligned FIM), rejecting high-UNK Traditional/garbled text."""
+    """Encode utterance (L2R with optional zero-punct/clause IME aug, or C++-aligned FIM)."""
     if fim_prob > 0.0 and len(text) >= 8 and rng.random() < fim_prob:
         n = len(text)
         mid_len = rng.randint(2, max(2, min(12, n // 2)))
@@ -581,7 +629,23 @@ def make_encoded_utterance(
             ids = tok.encode(text, add_bos=True, add_eos=True)
             is_fim = False
     else:
-        ids = tok.encode(text, add_bos=True, add_eos=True)
+        proc_text = text
+        # Clause-start augmentation: let `<bos>` see natural mid-conversation clauses (4..36 chars)
+        if clause_slice_prob > 0.0 and len(proc_text) >= 24 and rng.random() < clause_slice_prob:
+            clauses = [c.strip() for c in _CLAUSE_SPLIT_RE.split(proc_text) if 4 <= len(c.strip()) <= 40]
+            if len(clauses) >= 2:
+                pick = rng.randrange(len(clauses))
+                # Randomly keep 1 or 2 adjacent clauses joined without punctuation (mirrors real mobile IME typing!)
+                if pick + 1 < len(clauses) and rng.random() < 0.55:
+                    proc_text = clauses[pick] + clauses[pick + 1]
+                else:
+                    proc_text = clauses[pick]
+        # Zero-punctuation continuous IME typing augmentation (keeps ASCII spaces intact)
+        if nopunct_prob > 0.0 and rng.random() < nopunct_prob:
+            stripped = proc_text.translate(_IME_NOPUNCT_TABLE).strip()
+            if len(stripped) >= 4:
+                proc_text = stripped
+        ids = tok.encode(proc_text, add_bos=True, add_eos=True)
         is_fim = False
 
     if len(ids) < 4:
@@ -644,8 +708,9 @@ def iter_hf_domain_utterances(
                     )
                     for row in ds:
                         raws = extract_text_from_row(row)
+                        min_c = 4 if domain in ("spoken_chat", "chat_dialog") else 8
                         for utt in clean_and_segment_ime_utterances(
-                            raws, require_mixed_ascii=req_mixed, t2s_fn=conv_fn
+                            raws, min_chars=min_c, require_mixed_ascii=req_mixed, t2s_fn=conv_fn
                         ):
                             any_yielded = True
                             yield utt
@@ -703,6 +768,9 @@ def build_stage_shards(
     context: int,
     fim_prob: float,
     leakage_guard: LeakageGuard,
+    max_fim_block_ratio: float = 0.20,
+    nopunct_prob: float = 0.0,
+    clause_slice_prob: float = 0.0,
     val_buckets: Sequence[int] = (0,),
     global_val_reserved_buckets: Sequence[int] = (0, 1, 2),
     replay_paths: Sequence[Path] = (),
@@ -712,8 +780,12 @@ def build_stage_shards(
 ) -> Dict[str, object]:
     """Interleave domain streams via deficit-based token balancing into disjoint train/val shards."""
     rng = random.Random(seed)
-    train_writer = PackedBlockWriter(train_out, context=context, target_tokens=train_tokens)
-    val_writer = PackedBlockWriter(val_out, context=context, target_tokens=val_tokens)
+    train_writer = PackedBlockWriter(
+        train_out, context=context, target_tokens=train_tokens, max_fim_block_ratio=max_fim_block_ratio
+    )
+    val_writer = PackedBlockWriter(
+        val_out, context=context, target_tokens=val_tokens, max_fim_block_ratio=max_fim_block_ratio
+    )
 
     eff_mix: Dict[str, float] = dict(domain_mix)
     streams = dict(domain_streams)
@@ -771,7 +843,11 @@ def build_stage_shards(
         if in_global_val:
             # Never fall through to train_writer! Only route to this stage's val_writer if bucket matches.
             if (h in val_bucket_set) and (not val_writer.is_full):
-                enc = make_encoded_utterance(text, tok, rng, fim_prob=fim_prob, max_unk_ratio=max_unk_ratio)
+                enc = make_encoded_utterance(
+                    text, tok, rng, fim_prob=fim_prob,
+                    nopunct_prob=nopunct_prob, clause_slice_prob=clause_slice_prob,
+                    max_unk_ratio=max_unk_ratio,
+                )
                 if enc is None:
                     unk_rejected += 1
                     consecutive_skips += 1
@@ -787,7 +863,11 @@ def build_stage_shards(
             consecutive_skips += 1
             continue
 
-        enc = make_encoded_utterance(text, tok, rng, fim_prob=fim_prob, max_unk_ratio=max_unk_ratio)
+        enc = make_encoded_utterance(
+            text, tok, rng, fim_prob=fim_prob,
+            nopunct_prob=nopunct_prob, clause_slice_prob=clause_slice_prob,
+            max_unk_ratio=max_unk_ratio,
+        )
         if enc is None:
             unk_rejected += 1
             consecutive_skips += 1
@@ -821,7 +901,8 @@ def build_stage_shards(
     token_ratios = {d: round(domain_tokens[d] / tot_dom_tok, 4) for d in domain_tokens}
     print(
         f"[{stage_name}] DONE in {elapsed:.1f}s: train={train_info['tokens']:,} tok "
-        f"({train_info['blocks']:,} blocks, fim={train_info['fim_utterances']:,}), "
+        f"({train_info['blocks']:,} blocks: l2r={train_info['l2r_blocks']:,}, "
+        f"fim={train_info['fim_blocks']:,} [{train_info['fim_block_ratio']*100:.1f}%]), "
         f"val={val_info['tokens']:,} tok, ratios={token_ratios}, "
         f"unk_drop={unk_rejected:,}, leakage_blocked={blocked_delta}"
     )
@@ -891,6 +972,9 @@ def run_self_test() -> None:
             val_tokens=512,
             context=64,
             fim_prob=0.35,
+            max_fim_block_ratio=0.20,
+            nopunct_prob=0.35,
+            clause_slice_prob=0.15,
             leakage_guard=guard2,
             val_buckets=tuple(range(20)),
             global_val_reserved_buckets=tuple(range(20)),
@@ -903,15 +987,23 @@ def run_self_test() -> None:
         del mm
         assert arr.shape == (32, 64), f"Unexpected shape: {arr.shape}"
         assert (arr[:, 0] == BOS_ID).all(), "Every block MUST start with BOS_ID at slot 0!"
-        # Verify 100% of FIM samples start at slot 0 (FIM_PRE_ID ONLY appears at index 1!)
+        # Verify 100% of FIM samples start at slot 0 AND hard FIM block ratio cap <= 20% (so >= 80% L2R slot-0!)
         fim_pre_locs = np.argwhere(arr == FIM_PRE_ID)
         assert len(fim_pre_locs) > 0, "Expected FIM tokens in packed training blocks!"
         assert (fim_pre_locs[:, 1] == 1).all(), f"FIM_PRE_ID appeared mid-block: {fim_pre_locs}"
+        fim_ratio = len(fim_pre_locs) / float(arr.shape[0])
+        assert 0.12 <= fim_ratio <= 0.22, f"Expected FIM block ratio ~20%, got {fim_ratio:.3f} ({len(fim_pre_locs)}/32)"
         assert res["leakage_blocked"] > 0, "Expected anti-leakage guard to filter leaked rows!"
+        # Verify schema extraction on MOSS-003, Zhihu-KOL uppercase, NaturalConv list[str], Chinese-Instruct prompt/response
+        assert extract_text_from_row({"INSTRUCTION": "你好", "RESPONSE": "挺好的"}) == ["你好", "挺好的"]
+        assert extract_text_from_row({"content": ["嗨！", "去吃饭吗"]}) == ["嗨！", "去吃饭吗"]
+        assert extract_text_from_row({"conversation": [{"human": "在吗", "assistant": "在的"}]}) == ["在吗", "在的"]
+        assert extract_text_from_row({"prompt": "怎么选", "response": "看需求"}) == ["怎么选", "看需求"]
         print(
-            f"  [PASS] Packed {arr.shape[0]}x{arr.shape[1]} uint16 blocks, 100% BOS slot-0 & "
-            f"100% FIM slot-0 ({len(fim_pre_locs)} FIM blocks), ratios={res['domain_token_ratios']}, "
-            f"leakage_blocked={res['leakage_blocked']}"
+            f"  [PASS] Packed {arr.shape[0]}x{arr.shape[1]} uint16 blocks, 100% BOS slot-0, "
+            f"FIM slot-0 capped at {len(fim_pre_locs)}/{arr.shape[0]} ({fim_ratio*100:.1f}%), "
+            f"L2R slot-0={(arr[:,1]!=FIM_PRE_ID).sum()}/{arr.shape[0]}, "
+            f"ratios={res['domain_token_ratios']}, leakage_blocked={res['leakage_blocked']}"
         )
     print("[self-test] prepare_corpus.py SELF-TEST PASSED!")
 
@@ -926,8 +1018,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p.add_argument("--context", type=int, default=256)
     p.add_argument("--stage1-tokens", type=int, default=None)
     p.add_argument("--stage2-tokens", type=int, default=None)
-    p.add_argument("--stage1-fim-prob", type=float, default=0.15)
-    p.add_argument("--stage2-fim-prob", type=float, default=0.25)
+    p.add_argument("--stage1-fim-prob", type=float, default=0.06)
+    p.add_argument("--stage2-fim-prob", type=float, default=0.08)
+    p.add_argument("--stage1-max-fim-blocks", type=float, default=0.15)
+    p.add_argument("--stage2-max-fim-blocks", type=float, default=0.20)
+    p.add_argument("--stage1-nopunct-prob", type=float, default=0.15)
+    p.add_argument("--stage2-nopunct-prob", type=float, default=0.35)
+    p.add_argument("--stage2-clause-slice-prob", type=float, default=0.15)
     p.add_argument("--max-unk-ratio", type=float, default=0.02)
     p.add_argument("--replay-jsonl", nargs="*", type=Path, default=[])
     p.add_argument("--replay-weight", type=float, default=0.12)
@@ -1035,6 +1132,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 val_tokens=s1_val_tok,
                 context=args.context,
                 fim_prob=args.stage1_fim_prob,
+                max_fim_block_ratio=args.stage1_max_fim_blocks,
+                nopunct_prob=args.stage1_nopunct_prob,
+                clause_slice_prob=0.05,
                 leakage_guard=guard,
                 val_buckets=s1_val_buckets,
                 global_val_reserved_buckets=global_reserved,
@@ -1059,6 +1159,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 val_tokens=s2_val_tok,
                 context=args.context,
                 fim_prob=args.stage2_fim_prob,
+                max_fim_block_ratio=args.stage2_max_fim_blocks,
+                nopunct_prob=args.stage2_nopunct_prob,
+                clause_slice_prob=args.stage2_clause_slice_prob,
                 leakage_guard=guard,
                 val_buckets=s2_val_buckets,
                 global_val_reserved_buckets=global_reserved,
@@ -1069,8 +1172,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             )
 
     meta_path.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
-    print(json.dumps(meta, indent=2, ensure_ascii=False))
-    return 0
+    print(json.dumps(meta, indent=2, ensure_ascii=False), flush=True)
+    sys.stdout.flush()
+    sys.stderr.flush()
+    # Hard-exit after clean fsync+flush so HuggingFace fsspec/aiohttp background threads never stall teardown!
+    os._exit(0)
 
 
 if __name__ == "__main__":
