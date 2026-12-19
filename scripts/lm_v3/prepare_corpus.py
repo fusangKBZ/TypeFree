@@ -142,17 +142,17 @@ HF_DOMAIN_SOURCES: Dict[str, List[SourceSpec]] = {
 }
 
 STAGE1_DOMAIN_MIX: Dict[str, float] = {
-    "web_zh": 0.50,
-    "wiki_formal": 0.18,
+    "web_zh": 0.48,
+    "wiki_formal": 0.20,
     "spoken_chat": 0.24,
     "tech_mixed": 0.08,
 }
 
 STAGE2_DOMAIN_MIX: Dict[str, float] = {
-    "spoken_chat": 0.42,
-    "tech_mixed": 0.23,
-    "wiki_formal": 0.18,
-    "web_zh": 0.17,
+    "spoken_chat": 0.38,
+    "wiki_formal": 0.22,
+    "tech_mixed": 0.22,
+    "web_zh": 0.18,
 }
 
 _IME_NOPUNCT_TABLE = str.maketrans("", "", "，。？！、；：,?!;“”‘’\"'")
@@ -1022,8 +1022,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p.add_argument("--stage2-fim-prob", type=float, default=0.08)
     p.add_argument("--stage1-max-fim-blocks", type=float, default=0.15)
     p.add_argument("--stage2-max-fim-blocks", type=float, default=0.20)
-    p.add_argument("--stage1-nopunct-prob", type=float, default=0.15)
-    p.add_argument("--stage2-nopunct-prob", type=float, default=0.35)
+    p.add_argument("--stage1-nopunct-prob", type=float, default=0.18)
+    p.add_argument("--stage2-nopunct-prob", type=float, default=0.32)
+    p.add_argument("--stage1-clause-slice-prob", type=float, default=0.08)
     p.add_argument("--stage2-clause-slice-prob", type=float, default=0.15)
     p.add_argument("--max-unk-ratio", type=float, default=0.02)
     p.add_argument("--replay-jsonl", nargs="*", type=Path, default=[])
@@ -1134,7 +1135,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 fim_prob=args.stage1_fim_prob,
                 max_fim_block_ratio=args.stage1_max_fim_blocks,
                 nopunct_prob=args.stage1_nopunct_prob,
-                clause_slice_prob=0.05,
+                clause_slice_prob=args.stage1_clause_slice_prob,
                 leakage_guard=guard,
                 val_buckets=s1_val_buckets,
                 global_val_reserved_buckets=global_reserved,
